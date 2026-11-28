@@ -142,6 +142,7 @@ export function SmsSettingsPage() {
   const [creditData, setCreditData] = useState({
     credits_rs: 0,
     formatted_rs: 'Rs. 0.00',
+    approx_sms: 0,
     status: 'loading',
     message: '',
     source: 'smssarara_sms_api',
@@ -185,6 +186,7 @@ export function SmsSettingsPage() {
         setCreditData({
           credits_rs: amountRs,
           formatted_rs: formatted,
+          approx_sms: res.approx_sms || (amountRs > 0 ? Math.floor(amountRs / 1.6) : 0),
           status: res.status || (amountRs > 0 ? 'active' : 'insufficient_balance'),
           message: res.message || '',
           source: res.source || 'smssarara_sms_api',
@@ -531,7 +533,7 @@ export function SmsSettingsPage() {
             </div>
             <div style={{ fontSize: '10.5px', color: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#fca5a5' : '#86efac', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
               <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#ef4444' : '#22c55e', display: 'inline-block' }}></span>
-              {creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? 'SMSsarara: Low / Rs. 0.00 Balance' : 'SMSsarara: Live API'}
+              {creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? 'SMSsarara: Low / Rs. 0.00 Balance' : `SMSsarara: Live API${creditData.approx_sms ? ` (~${creditData.approx_sms} SMS)` : ''}`}
             </div>
           </div>
         </div>

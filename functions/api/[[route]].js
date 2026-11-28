@@ -10796,7 +10796,9 @@ export async function onRequest(context) {
         // 1b. GET /api/sms/credit or /api/sms/balance (Live SMS credits balance from SMSsarara SMS API)
         if ((path === 'sms/credit' || path === 'sms/balance') && method === 'GET') {
           const settings = await getSettingsRow(companyId);
-          let credits = 0;
+          let creditsRs = 0;
+          let smsRate = 1.6;
+          let approxSms = 0;
           let balanceStatus = 'unknown';
           let balanceMessage = '';
           let accountName = '';
@@ -10804,87 +10806,69 @@ export async function onRequest(context) {
           if (settings.api_token) {
             const baseEndpoint = (settings.api_endpoint || 'https://api.smssarara.app').trim().replace(/\/+$/, '');
             try {
-              // 1. Verify account connection with SMSsarara SMS API
-              const accountRes = await fetch(`${baseEndpoint}/api/v1/sms?perPage=1`, {
+              // 1. Query live balance directly from official SMSsarara /api/v1/reports/balance
+              const balanceRes = await fetch(`${baseEndpoint}/api/v1/reports/balance`, {
                 headers: {
                   'Authorization': `Bearer ${settings.api_token}`,
                   'Accept': 'application/json',
                 },
               });
 
-              if (accountRes.ok) {
-                const accountJson = await accountRes.json().catch(() => null);
-                if (accountJson?.data?.[0]?.company) {
-                  accountName = accountJson.data[0].company.name || accountJson.data[0].company.brand || '';
-                }
+              if (balanceRes.ok) {
+                const balJson = await balanceRes.json().catch(() => ({}));
+                if (balJson && typeof balJson.balance === 'number') {
+                  // SMSsarara returns balance in Paisa (100 Paisa = 1 NPR / Rupee)
+                  creditsRs = Number((balJson.balance / 100).toFixed(2));
+                  smsRate = Number(balJson.rate || 1.6);
+                  approxSms = smsRate > 0 ? Math.floor(creditsRs / smsRate) : Math.floor(creditsRs);
 
-                // 2. Query live credit sufficiency directly from SMSsarara SMS API
-                const checkRes = await fetch(`${baseEndpoint}/api/v1/sms`, {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Bearer ${settings.api_token}`,
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                  },
-                  body: JSON.stringify({
-                    message: 'RTC Courier Gateway Credit Verification Inquiry',
-                    smsTo: '9840000000',
-                  }),
-                });
-
-                if (checkRes.status === 402) {
-                  // SMSsarara SMS API directly returns 402 with insufficient balance error
-                  const errJson = await checkRes.json().catch(() => ({}));
-                  credits = 0;
-                  balanceStatus = 'insufficient_balance';
-                  balanceMessage = errJson.message || 'You do not have sufficient balance to send SMS.';
-                } else if (checkRes.ok) {
-                  const checkJson = await checkRes.json().catch(() => ({}));
-                  const reportedCredits = checkJson.credits ?? checkJson.availableCredits ?? checkJson.balance;
-                  if (reportedCredits !== undefined && reportedCredits !== null && !isNaN(Number(reportedCredits))) {
-                    credits = Number(reportedCredits);
-                  } else {
-                    credits = Number(settings.available_credits || 0);
-                  }
-                  balanceStatus = 'active';
-                  balanceMessage = 'Sufficient SMS credits available on SMSsarara gateway';
-                } else {
-                  const errJson = await checkRes.json().catch(() => ({}));
-                  balanceMessage = errJson.message || `Provider returned status ${checkRes.status}`;
-                  if (String(errJson.message || '').toLowerCase().includes('balance')) {
-                    credits = 0;
-                    balanceStatus = 'insufficient_balance';
-                  } else {
-                    credits = 0;
+                  if (creditsRs > 0) {
                     balanceStatus = 'active';
+                    balanceMessage = `Sufficient SMS credits available on SMSsarara gateway (approx. ${approxSms.toLocaleString()} SMS at Rs. ${smsRate}/SMS)`;
+                  } else {
+                    balanceStatus = 'insufficient_balance';
+                    balanceMessage = 'You do not have sufficient balance on SMSsarara.';
                   }
+
+                  // Update D1 settings with authentic live provider balance
+                  await db.prepare('UPDATE sms_settings SET available_credits = ? WHERE company_id = ?').bind(creditsRs, companyId).run().catch(() => {});
+                } else {
+                  balanceStatus = 'error';
+                  balanceMessage = 'Unexpected balance format from SMSsarara API';
                 }
-              } else if (accountRes.status === 401) {
-                credits = 0;
+              } else if (balanceRes.status === 401) {
                 balanceStatus = 'unauthorized';
                 balanceMessage = 'Invalid or expired SMSsarara API token';
               } else {
-                credits = 0;
                 balanceStatus = 'error';
-                balanceMessage = `SMSsarara returned HTTP ${accountRes.status}`;
+                balanceMessage = `SMSsarara returned HTTP ${balanceRes.status}`;
               }
+
+              // 2. Fetch company identity from SMSsarara
+              try {
+                const accountRes = await fetch(`${baseEndpoint}/api/v1/sms?perPage=1`, {
+                  headers: {
+                    'Authorization': `Bearer ${settings.api_token}`,
+                    'Accept': 'application/json',
+                  },
+                });
+                if (accountRes.ok) {
+                  const accountJson = await accountRes.json().catch(() => null);
+                  if (accountJson?.data?.[0]?.company) {
+                    accountName = accountJson.data[0].company.name || accountJson.data[0].company.brand || '';
+                  }
+                }
+              } catch (accErr) {}
+
             } catch (err) {
-              credits = 0;
               balanceStatus = 'error';
               balanceMessage = err.message || 'Error connecting to SMSsarara SMS API';
             }
           } else {
-            credits = 0;
             balanceStatus = 'not_configured';
             balanceMessage = 'SMSsarara API token is not configured';
           }
 
-          // Keep D1 table synchronized with the authentic provider status
-          if (balanceStatus === 'insufficient_balance') {
-            await db.prepare('UPDATE sms_settings SET available_credits = 0 WHERE company_id = ?').bind(companyId).run().catch(() => {});
-          }
-
-          const creditsRs = typeof credits === 'number' ? credits : 0;
           const formattedRs = `Rs. ${creditsRs.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
           return jsonResponse({
@@ -10893,6 +10877,8 @@ export async function onRequest(context) {
             source: 'smssarara_sms_api',
             credits: creditsRs,
             credits_rs: creditsRs,
+            sms_rate: smsRate,
+            approx_sms: approxSms,
             formatted: formattedRs,
             formatted_rs: formattedRs,
             status: balanceStatus,
