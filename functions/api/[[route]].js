@@ -11230,6 +11230,270 @@ export async function onRequest(context) {
         }
       }
 
+      // ══════════════════════════════════════════════════════════════════
+      // 13d. Vendor SMS Service (Send to Customers with Wallet Balance)
+      // ══════════════════════════════════════════════════════════════════
+      if (path === 'vendor/sms/history' || path === 'vendor/sms/send') {
+        // Ensure vendor_sms_logs table exists
+        try {
+          await db.prepare(`
+            CREATE TABLE IF NOT EXISTS vendor_sms_logs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              company_id INTEGER NOT NULL DEFAULT 1,
+              vendor_id INTEGER NOT NULL,
+              recipient_name TEXT DEFAULT '',
+              recipient_phone TEXT NOT NULL,
+              message TEXT NOT NULL,
+              sms_units INTEGER NOT NULL DEFAULT 1,
+              cost_rs REAL NOT NULL DEFAULT 1.60,
+              status TEXT NOT NULL DEFAULT 'sent',
+              provider_response TEXT DEFAULT '',
+              error_message TEXT DEFAULT '',
+              created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+          `).run();
+          await db.prepare('CREATE INDEX IF NOT EXISTS idx_vendor_sms_comp ON vendor_sms_logs(company_id, vendor_id, id DESC)').run().catch(() => {});
+        } catch (tErr) {}
+
+        // Helper to get SMS settings for gateway API
+        const getSmsConfig = async (cid) => {
+          let row = await db.prepare('SELECT * FROM sms_settings WHERE company_id = ?').bind(cid).first().catch(() => null);
+          return row || {
+            is_enabled: 1,
+            api_endpoint: 'https://api.smssarara.app',
+            api_token: '',
+            sender_id: 'RTC Courier',
+          };
+        };
+
+        // 1. GET /api/vendor/sms/history
+        if (path === 'vendor/sms/history' && method === 'GET') {
+          const cid = Number(url.searchParams.get('company_id') || companyId || 1);
+          const vId = Number(url.searchParams.get('vendor_id') || 0);
+          const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
+          const search = String(url.searchParams.get('search') || '').trim();
+
+          if (!vId) {
+            return jsonResponse({ success: false, error: 'Vendor ID is required' }, 400);
+          }
+
+          let query = 'SELECT * FROM vendor_sms_logs WHERE company_id = ? AND vendor_id = ?';
+          const params = [cid, vId];
+
+          if (search) {
+            query += ' AND (recipient_name LIKE ? OR recipient_phone LIKE ? OR message LIKE ?)';
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+          }
+
+          query += ' ORDER BY id DESC LIMIT ?';
+          params.push(limit);
+
+          const [logsRes, statsRes, walletRes] = await Promise.all([
+            db.prepare(query).bind(...params).all().catch(() => ({ results: [] })),
+            db.prepare(`
+              SELECT 
+                COUNT(id) as total_sent,
+                COALESCE(SUM(cost_rs), 0) as total_spent_rs,
+                COUNT(DISTINCT recipient_phone) as total_recipients
+              FROM vendor_sms_logs
+              WHERE company_id = ? AND vendor_id = ? AND status = 'sent'
+            `).bind(cid, vId).first().catch(() => null),
+            db.prepare('SELECT balance FROM vendor_wallets WHERE company_id = ? AND vendor_id = ?').bind(cid, vId).first().catch(() => null),
+          ]);
+
+          return jsonResponse({
+            success: true,
+            logs: logsRes?.results || [],
+            stats: {
+              total_sent: statsRes?.total_sent || 0,
+              total_spent_rs: Number((statsRes?.total_spent_rs || 0).toFixed(2)),
+              total_recipients: statsRes?.total_recipients || 0,
+              wallet_balance: Number(walletRes?.balance || 0),
+              rate_per_sms: 1.60,
+            }
+          });
+        }
+
+        // 2. POST /api/vendor/sms/send
+        if (path === 'vendor/sms/send' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cid = Number(body.company_id || companyId || 1);
+          const vId = Number(body.vendor_id);
+          const rawRecipients = body.recipients; // array of { name, phone } or strings
+          const rawMessage = String(body.message || '').trim();
+          const nowIso = new Date().toISOString();
+
+          if (!vId) {
+            return jsonResponse({ success: false, error: 'Vendor ID is required' }, 400);
+          }
+          if (!rawMessage) {
+            return jsonResponse({ success: false, error: 'SMS message text is required' }, 400);
+          }
+          if (!rawRecipients || !Array.isArray(rawRecipients) || rawRecipients.length === 0) {
+            return jsonResponse({ success: false, error: 'At least one customer recipient is required' }, 400);
+          }
+
+          // Clean recipients
+          const cleanedRecipients = [];
+          const seenPhones = new Set();
+          for (const r of rawRecipients) {
+            const phone = typeof r === 'string' ? r : (r.phone || r.mobile || '');
+            const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+            const name = typeof r === 'string' ? '' : (r.name || r.customer_name || '');
+            if (cleanPhone.length === 10 && !seenPhones.has(cleanPhone)) {
+              seenPhones.add(cleanPhone);
+              cleanedRecipients.push({ name, phone: cleanPhone });
+            }
+          }
+
+          if (cleanedRecipients.length === 0) {
+            return jsonResponse({ success: false, error: 'No valid 10-digit mobile numbers found among recipients' }, 400);
+          }
+
+          // Calculate SMS units (Standard GSM: 160 chars = 1 unit, concatenated: 153 chars per unit)
+          const msgLen = rawMessage.length;
+          const smsUnits = msgLen <= 160 ? 1 : Math.ceil(msgLen / 153);
+          const ratePerSms = 1.60; // Rs. 1.60 per SMS unit
+          const totalSmsCount = cleanedRecipients.length * smsUnits;
+          const totalCostRs = Number((totalSmsCount * ratePerSms).toFixed(2));
+
+          // 1. Get or create vendor wallet
+          let wallet = await db.prepare('SELECT * FROM vendor_wallets WHERE company_id = ? AND vendor_id = ?').bind(cid, vId).first().catch(() => null);
+          if (!wallet) {
+            await db.prepare(`
+              INSERT INTO vendor_wallets (company_id, vendor_id, balance, currency, status, created_at, updated_at)
+              VALUES (?, ?, 0.00, 'NPR', 'active', ?, ?)
+            `).bind(cid, vId, nowIso, nowIso).run().catch(() => {});
+            wallet = await db.prepare('SELECT * FROM vendor_wallets WHERE company_id = ? AND vendor_id = ?').bind(cid, vId).first().catch(() => null);
+          }
+
+          const currentBalance = Number(wallet?.balance || 0);
+
+          // 2. Balance Verification
+          if (currentBalance < totalCostRs) {
+            return jsonResponse({
+              success: false,
+              error: `Insufficient wallet balance! Your current balance is Rs. ${currentBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}, but sending ${totalSmsCount} SMS requires Rs. ${totalCostRs.toLocaleString('en-IN', { minimumFractionDigits: 2 })}. Please top up your wallet.`,
+              current_balance: currentBalance,
+              required_amount: totalCostRs,
+              shortage_amount: Number((totalCostRs - currentBalance).toFixed(2))
+            }, 400);
+          }
+
+          // 3. Deduct from wallet & record transaction
+          const newBalance = Number((currentBalance - totalCostRs).toFixed(2));
+          const referenceNo = `SMS-${Date.now().toString().slice(-6)}`;
+          const txRemarks = `Vendor SMS campaign: sent to ${cleanedRecipients.length} customer(s) (${totalSmsCount} SMS units @ Rs. ${ratePerSms}/SMS)`;
+
+          await db.prepare(`
+            UPDATE vendor_wallets
+            SET balance = ?, updated_at = ?
+            WHERE id = ?
+          `).bind(newBalance, nowIso, wallet.id).run();
+
+          await db.prepare(`
+            INSERT INTO wallet_transactions (
+              company_id, vendor_id, wallet_id, transaction_type, category,
+              amount, balance_before, balance_after, reference_no, remarks,
+              created_by_type, created_by_id, created_at
+            ) VALUES (
+              ?, ?, ?, 'debit', 'vendor_sms_service',
+              ?, ?, ?, ?, ?,
+              'vendor', ?, ?
+            )
+          `).bind(
+            cid, vId, wallet.id,
+            totalCostRs, currentBalance, newBalance, referenceNo, txRemarks,
+            vId, nowIso
+          ).run();
+
+          // 4. Send via gateway
+          const settings = await getSmsConfig(cid);
+          const vendorRow = await db.prepare('SELECT name, phone FROM vendors WHERE id = ?').bind(vId).first().catch(() => null);
+          const vendorName = vendorRow?.name || 'RTC Merchant';
+          const companyBrand = settings.sender_id || 'RTC Courier';
+
+          let sentSuccessCount = 0;
+          let sentFailedCount = 0;
+
+          for (const item of cleanedRecipients) {
+            let personalizedMsg = rawMessage
+              .replace(/\{customer_name\}/gi, item.name || 'Valued Customer')
+              .replace(/\{receiver_name\}/gi, item.name || 'Valued Customer')
+              .replace(/\{vendor_name\}/gi, vendorName)
+              .replace(/\{phone\}/gi, item.phone)
+              .replace(/\{company_name\}/gi, companyBrand);
+
+            let itemStatus = 'sent';
+            let itemProviderRes = '';
+            let itemErrMsg = '';
+
+            if (settings.api_token) {
+              try {
+                const smsRes = await fetch(`${settings.api_endpoint || 'https://api.smssarara.app'}/api/v1/sms`, {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Bearer ${settings.api_token}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({
+                    message: personalizedMsg,
+                    smsTo: item.phone
+                  })
+                });
+                itemProviderRes = await smsRes.text();
+                if (smsRes.ok) {
+                  itemStatus = 'sent';
+                  sentSuccessCount++;
+                } else {
+                  itemStatus = 'failed';
+                  sentFailedCount++;
+                  itemErrMsg = `Gateway HTTP ${smsRes.status}: ${itemProviderRes.slice(0, 150)}`;
+                }
+              } catch (apiErr) {
+                itemStatus = 'failed';
+                sentFailedCount++;
+                itemErrMsg = apiErr.message || 'Network error reaching SMS gateway';
+              }
+            } else {
+              itemStatus = 'sent'; // Sim / mock
+              itemProviderRes = '{"simulated": true}';
+              sentSuccessCount++;
+            }
+
+            // Insert to vendor_sms_logs
+            const itemCost = Number((smsUnits * ratePerSms).toFixed(2));
+            await db.prepare(`
+              INSERT INTO vendor_sms_logs (
+                company_id, vendor_id, recipient_name, recipient_phone,
+                message, sms_units, cost_rs, status, provider_response, error_message, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+              cid, vId, item.name || '', item.phone,
+              personalizedMsg, smsUnits, itemCost, itemStatus, itemProviderRes, itemErrMsg, nowIso
+            ).run().catch(() => {});
+
+            // Also add to global sms_logs
+            await db.prepare(`
+              INSERT INTO sms_logs (company_id, recipient, message, event_type, status, provider_response, error_message, created_at)
+              VALUES (?, ?, ?, 'vendor_campaign', ?, ?, ?, ?)
+            `).bind(cid, item.phone, personalizedMsg, itemStatus, itemProviderRes, itemErrMsg, nowIso).run().catch(() => {});
+          }
+
+          return jsonResponse({
+            success: true,
+            message: `Campaign sent successfully! ${cleanedRecipients.length} customer(s) processed. Rs. ${totalCostRs.toLocaleString('en-IN', { minimumFractionDigits: 2 })} debited from wallet balance.`,
+            total_recipients: cleanedRecipients.length,
+            sent_success: sentSuccessCount,
+            sent_failed: sentFailedCount,
+            total_cost_rs: totalCostRs,
+            previous_balance: currentBalance,
+            new_wallet_balance: newBalance,
+            reference_no: referenceNo,
+          });
+        }
+      }
+
       // ==========================================
       // GPS TRACKING SYSTEM & NCM 3PL INTEGRATION
       // ==========================================

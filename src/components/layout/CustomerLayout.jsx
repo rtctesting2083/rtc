@@ -648,6 +648,30 @@ export function CustomerLayout() {
                 </NavLink>
               )}
 
+              {/* 8b. SMS Service */}
+              {(!isPortalMenuEnabled || isPortalMenuEnabled('vendor', 'sms_service')) && (
+                <NavLink
+                  to="/customer/sms"
+                  onClick={closeMobileMenu}
+                  title="SMS Service"
+                  className={({ isActive }) => `vendor-nav-item ${isActive || location.pathname.startsWith('/customer/sms') ? 'active' : ''}`}
+                >
+                  <span className="vendor-nav-icon"><MessageSquare size={16} strokeWidth={2} /></span>
+                  <span className="vendor-nav-label">SMS Service</span>
+                  <span style={{
+                    marginLeft: 'auto',
+                    fontSize: '10px',
+                    padding: '1px 6px',
+                    borderRadius: '10px',
+                    background: '#e0e7ff',
+                    color: '#3730a3',
+                    fontWeight: 700,
+                  }}>
+                    Wallet
+                  </span>
+                </NavLink>
+              )}
+
               {/* 9. Reports (collapsible) */}
               {(!isPortalMenuEnabled || isPortalMenuEnabled('vendor', 'reports')) && (
                 <div>

@@ -94,6 +94,7 @@ import { CustomerProfilePage } from './pages/customer/CustomerProfilePage';
 import { CustomerAddressBookPage } from './pages/customer/CustomerAddressBookPage';
 import { CustomerDetailsPage } from './pages/customer/CustomerDetailsPage';
 import { CustomerStaffPage } from './pages/customer/CustomerStaffPage';
+import { CustomerSmsServicePage } from './pages/customer/CustomerSmsServicePage';
 import { CustomerPlaceholderPage } from './pages/customer/CustomerPlaceholderPage';
 
 // Rider
@@ -282,6 +283,8 @@ export function App() {
                   <Route path="customers" element={<CustomerAddressBookPage />} />
                   <Route path="address-book" element={<CustomerAddressBookPage />} />
                   <Route path="customer-details" element={<CustomerDetailsPage />} />
+                  <Route path="sms" element={<CustomerSmsServicePage />} />
+                  <Route path="sms-service" element={<Navigate to="../sms" replace />} />
                   <Route path="staff" element={<CustomerStaffPage />} />
                   <Route path="check-rate" element={<CustomerCheckRatePage />} />
                   <Route path="reports" element={<Navigate to="reports/location-report" replace />} />

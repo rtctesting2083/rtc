@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { Users, Search, RefreshCw, Phone, MapPin, Package, CheckCircle2, RotateCcw } from 'lucide-react';
+import { useOutletContext, useNavigate } from 'react-router-dom';
+import { Users, Search, RefreshCw, Phone, MapPin, Package, CheckCircle2, RotateCcw, MessageSquare } from 'lucide-react';
 import { d1Api } from '../../utils/d1Api';
 
 export function CustomerDetailsPage() {
+  const navigate = useNavigate();
   const outletCtx = useOutletContext() || {};
   const currentCustomer = outletCtx.currentCustomer || { id: 1, name: 'Vendor' };
 
@@ -167,12 +168,13 @@ export function CustomerDetailsPage() {
                 <th style={{ padding: '14px 18px', fontWeight: 700, width: '120px' }}>Total Order</th>
                 <th style={{ padding: '14px 18px', fontWeight: 700, width: '130px' }}>Delivered Order</th>
                 <th style={{ padding: '14px 18px', fontWeight: 700, width: '120px' }}>Return Order</th>
+                <th style={{ padding: '14px 18px', fontWeight: 700, width: '130px', textAlign: 'center' }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>
+                  <td colSpan="8" style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                       <RefreshCw size={16} className="spin" />
                       <span>Loading customer list from Cloudflare D1...</span>
@@ -181,7 +183,7 @@ export function CustomerDetailsPage() {
                 </tr>
               ) : customers.length === 0 ? (
                 <tr>
-                  <td colSpan="7" style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>
+                  <td colSpan="8" style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>
                     <Users size={36} style={{ opacity: 0.35, marginBottom: '8px' }} />
                     <div style={{ fontWeight: 700, fontSize: '15px' }}>No Customers Found</div>
                     <div style={{ fontSize: '12.5px', marginTop: '4px' }}>
@@ -222,6 +224,38 @@ export function CustomerDetailsPage() {
                     </td>
                     <td style={{ padding: '14px 18px', color: 'var(--text-main, #0f172a)', fontWeight: 600 }}>
                       {c.return_orders ?? 0}
+                    </td>
+                    <td style={{ padding: '14px 18px', textAlign: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/customer/sms?phone=${encodeURIComponent(c.phone || '')}&name=${encodeURIComponent(c.name || '')}`)}
+                        title={`Send SMS to ${c.name} (${c.phone})`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '6px 12px',
+                          background: '#eff6ff',
+                          color: '#2563eb',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = '#2563eb';
+                          e.currentTarget.style.color = '#ffffff';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = '#eff6ff';
+                          e.currentTarget.style.color = '#2563eb';
+                        }}
+                      >
+                        <MessageSquare size={13} />
+                        <span>Send SMS</span>
+                      </button>
                     </td>
                   </tr>
                 ))

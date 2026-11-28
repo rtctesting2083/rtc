@@ -2681,6 +2681,41 @@ export const d1Api = {
     }
   },
 
+  // ════════ VENDOR SMS SERVICE (WITH WALLET BALANCE) ════════
+  getVendorSmsHistory: async (vendorId, companyId = 1, search = '') => {
+    try {
+      const sp = new URLSearchParams({
+        company_id: String(companyId || 1),
+        vendor_id: String(vendorId || 0),
+      });
+      if (search && search.trim()) sp.append('search', search.trim());
+      const res = await fetch(`/api/vendor/sms/history?${sp.toString()}`);
+      if (!res.ok) return { success: false, logs: [], stats: { total_sent: 0, total_spent_rs: 0, wallet_balance: 0, rate_per_sms: 1.6 } };
+      return await res.json();
+    } catch (e) {
+      console.warn('Failed to fetch vendor SMS history:', e);
+      return { success: false, logs: [], stats: { total_sent: 0, total_spent_rs: 0, wallet_balance: 0, rate_per_sms: 1.6 } };
+    }
+  },
+
+  sendVendorSms: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/vendor/sms/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}: Failed to send SMS`);
+      }
+      return data;
+    } catch (e) {
+      console.error('Error sending vendor SMS:', e);
+      throw e;
+    }
+  },
+
   // ==========================================
   // GPS TRACKING SYSTEM METHODS
   // ==========================================
