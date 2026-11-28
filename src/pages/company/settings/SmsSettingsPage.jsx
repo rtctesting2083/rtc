@@ -140,7 +140,8 @@ export function SmsSettingsPage() {
   });
 
   const [creditData, setCreditData] = useState({
-    credits: 0,
+    credits_rs: 0,
+    formatted_rs: 'Rs. 0.00',
     status: 'loading',
     message: '',
     source: 'smssarara_sms_api',
@@ -169,22 +170,27 @@ export function SmsSettingsPage() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logFilter, setLogFilter] = useState({ search: '', event: '', status: '' });
 
-  // Fetch Available SMS Credit Balance directly from SMSsarara SMS API
+  // Fetch Available SMS Credit Balance in Rs directly from SMSsarara SMS API
   const fetchCreditBalance = useCallback(async () => {
     setIsCreditLoading(true);
     try {
       const res = await d1Api.getSmsCreditBalance(1);
       if (res) {
+        const amountRs = typeof res.credits_rs === 'number'
+          ? res.credits_rs
+          : typeof res.credits === 'number'
+            ? res.credits
+            : 0;
+        const formatted = res.formatted_rs || res.formatted || `Rs. ${amountRs.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         setCreditData({
-          credits: res.credits !== undefined ? res.credits : 0,
-          status: res.status || (res.credits > 0 ? 'active' : 'insufficient_balance'),
+          credits_rs: amountRs,
+          formatted_rs: formatted,
+          status: res.status || (amountRs > 0 ? 'active' : 'insufficient_balance'),
           message: res.message || '',
           source: res.source || 'smssarara_sms_api',
           account: res.account || '',
         });
-        if (typeof res.credits === 'number') {
-          setSettings((prev) => ({ ...prev, available_credits: res.credits }));
-        }
+        setSettings((prev) => ({ ...prev, available_credits: amountRs }));
       }
     } catch (e) {
       console.warn('Failed to fetch SMS credit balance from provider API:', e);
@@ -507,29 +513,25 @@ export function SmsSettingsPage() {
           </div>
 
           <div className="sms-stat-box">
-            <div className="sms-stat-label">Available SMS Credit</div>
+            <div className="sms-stat-label">Available Credits (Rs)</div>
             <div
-              className={`sms-stat-val ${creditData.status === 'insufficient_balance' || creditData.credits === 0 ? 'accent-red' : 'accent-green'}`}
+              className={`sms-stat-val ${creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? 'accent-red' : 'accent-green'}`}
               style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
             >
-              <Coins size={14} color={creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#ef4444' : '#22c55e'} />
+              <Coins size={14} color={creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#ef4444' : '#22c55e'} />
               <span>
                 {isCreditLoading ? (
                   <span style={{ fontSize: '12px', color: '#94a3b8' }}>Checking API...</span>
-                ) : creditData.status === 'insufficient_balance' || creditData.credits === 0 ? (
-                  <span style={{ color: '#f87171', fontWeight: 700 }}>0 Credits</span>
-                ) : typeof creditData.credits === 'number' ? (
-                  `${Number(creditData.credits).toLocaleString()} Credits`
-                ) : creditData.credits ? (
-                  String(creditData.credits)
                 ) : (
-                  <span style={{ color: '#f87171', fontWeight: 700 }}>0 Credits</span>
+                  <span style={{ fontWeight: 700 }}>
+                    {creditData.formatted_rs || `Rs. ${(creditData.credits_rs || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </span>
                 )}
               </span>
             </div>
-            <div style={{ fontSize: '10.5px', color: creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#fca5a5' : '#86efac', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#ef4444' : '#22c55e', display: 'inline-block' }}></span>
-              {creditData.status === 'insufficient_balance' || creditData.credits === 0 ? 'SMSsarara: Low / 0 Balance' : 'SMSsarara: Live API'}
+            <div style={{ fontSize: '10.5px', color: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#fca5a5' : '#86efac', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#ef4444' : '#22c55e', display: 'inline-block' }}></span>
+              {creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? 'SMSsarara: Low / Rs. 0.00 Balance' : 'SMSsarara: Live API'}
             </div>
           </div>
         </div>
@@ -1006,7 +1008,7 @@ export function SmsSettingsPage() {
               {/* Available SMS Credits Balance (Live SMSsarara API) */}
               <div className="sms-input-group">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <label className="sms-input-label" style={{ margin: 0 }}>Available SMS Credit (SMSsarara API)</label>
+                  <label className="sms-input-label" style={{ margin: 0 }}>Available Credits (Rs) - SMSsarara API</label>
                   <button
                     type="button"
                     onClick={fetchCreditBalance}
@@ -1022,9 +1024,9 @@ export function SmsSettingsPage() {
                       gap: '4px',
                       padding: 0,
                     }}
-                    title="Check live credit balance via SMSsarara SMS API"
+                    title="Check live credit balance in Rs via SMSsarara SMS API"
                   >
-                    <RefreshCw size={11} className={isCreditLoading ? 'spin-icon' : ''} /> Check SMS API Balance
+                    <RefreshCw size={11} className={isCreditLoading ? 'spin-icon' : ''} /> Check SMS API Balance (Rs)
                   </button>
                 </div>
                 <div style={{
@@ -1032,18 +1034,18 @@ export function SmsSettingsPage() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '10px 14px',
-                  background: creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#fef2f2' : '#f0fdf4',
-                  border: `1px solid ${creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#fecaca' : '#bbf7d0'}`,
+                  background: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#fef2f2' : '#f0fdf4',
+                  border: `1px solid ${creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#fecaca' : '#bbf7d0'}`,
                   borderRadius: '8px',
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Coins size={16} color={creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#dc2626' : '#16a34a'} />
+                    <Coins size={16} color={creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#dc2626' : '#16a34a'} />
                     <div>
-                      <span style={{ fontWeight: 700, fontSize: '13.5px', color: creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#dc2626' : '#16a34a' }}>
-                        {isCreditLoading ? 'Checking SMSsarara API...' : creditData.credits === 0 || creditData.status === 'insufficient_balance' ? '0 Credits (Insufficient Balance)' : `${creditData.credits} Credits`}
+                      <span style={{ fontWeight: 700, fontSize: '13.5px', color: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#dc2626' : '#16a34a' }}>
+                        {isCreditLoading ? 'Checking SMSsarara API...' : creditData.formatted_rs || `Rs. ${(creditData.credits_rs || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                       </span>
                       <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-                        Provider: SMSsarara SMS API &bull; {creditData.message || (creditData.credits === 0 ? 'You do not have sufficient balance to send SMS.' : 'Operational')}
+                        Provider: SMSsarara SMS API &bull; {creditData.message || (creditData.credits_rs === 0 ? 'You do not have sufficient balance to send SMS.' : 'Operational')}
                       </div>
                     </div>
                   </div>
@@ -1052,10 +1054,10 @@ export function SmsSettingsPage() {
                     fontWeight: 600,
                     padding: '3px 8px',
                     borderRadius: '12px',
-                    backgroundColor: creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#fee2e2' : '#dcfce7',
-                    color: creditData.status === 'insufficient_balance' || creditData.credits === 0 ? '#991b1b' : '#166534',
+                    backgroundColor: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#fee2e2' : '#dcfce7',
+                    color: creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? '#991b1b' : '#166534',
                   }}>
-                    {creditData.status === 'insufficient_balance' || creditData.credits === 0 ? 'Insufficient Balance' : 'Active'}
+                    {creditData.status === 'insufficient_balance' || creditData.credits_rs === 0 ? 'Insufficient Balance' : 'Active'}
                   </span>
                 </div>
               </div>

@@ -10844,7 +10844,7 @@ export async function onRequest(context) {
                   if (reportedCredits !== undefined && reportedCredits !== null && !isNaN(Number(reportedCredits))) {
                     credits = Number(reportedCredits);
                   } else {
-                    credits = 'Active / Available';
+                    credits = Number(settings.available_credits || 0);
                   }
                   balanceStatus = 'active';
                   balanceMessage = 'Sufficient SMS credits available on SMSsarara gateway';
@@ -10884,12 +10884,17 @@ export async function onRequest(context) {
             await db.prepare('UPDATE sms_settings SET available_credits = 0 WHERE company_id = ?').bind(companyId).run().catch(() => {});
           }
 
+          const creditsRs = typeof credits === 'number' ? credits : 0;
+          const formattedRs = `Rs. ${creditsRs.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
           return jsonResponse({
             success: true,
             provider: 'SMSsarara',
             source: 'smssarara_sms_api',
-            credits: credits,
-            formatted: typeof credits === 'number' ? `${credits.toLocaleString()} Credits` : String(credits),
+            credits: creditsRs,
+            credits_rs: creditsRs,
+            formatted: formattedRs,
+            formatted_rs: formattedRs,
             status: balanceStatus,
             message: balanceMessage,
             account: accountName,
