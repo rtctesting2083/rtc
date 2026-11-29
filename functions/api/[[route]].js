@@ -4708,15 +4708,16 @@ export async function onRequest(context) {
               [companyId, 'vendor', 'manage_staffs', 'user_management', 'Manage Staffs', '/customer/staff', 'UserCheck', 1, 1],
               [companyId, 'vendor', 'address_book', null, 'Address Book', '/customer/address-book', 'BookOpen', 1, 7],
               [companyId, 'vendor', 'customer_details', null, 'Customer Details', '/customer/customer-details', 'UserCheck', 1, 8],
-              [companyId, 'vendor', 'reports', null, 'Reports', '/customer/reports', 'BarChart3', 1, 9],
+              [companyId, 'vendor', 'sms_service', null, 'SMS Service', '/customer/sms', 'MessageSquare', 1, 9],
+              [companyId, 'vendor', 'reports', null, 'Reports', '/customer/reports', 'BarChart3', 1, 10],
               [companyId, 'vendor', 'sales_report', 'reports', 'Sales Report', '/customer/reports/sales-report', 'TrendingUp', 1, 1],
               [companyId, 'vendor', 'pending_report', 'reports', 'Pending Orders Report', '/customer/reports/pending-report', 'FileText', 1, 2],
               [companyId, 'vendor', 'rto_analysis', 'reports', 'RTO Analysis', '/customer/reports/rto-analysis', 'RotateCcw', 1, 3],
               [companyId, 'vendor', 'order_report', 'reports', 'Order Report', '/customer/orders', 'Package', 1, 4],
               [companyId, 'vendor', 'location_report', 'reports', 'Location Report', '/customer/reports/location-report', 'MapPin', 1, 5],
               [companyId, 'vendor', 'pickup_report', 'reports', 'Pickup Request Report', '/customer/orders/pickup-report', 'Truck', 1, 6],
-              [companyId, 'vendor', 'check_rate', null, 'Check Rate', '/customer/check-rate', 'TrendingUp', 1, 10],
-              [companyId, 'vendor', 'api_webhooks', null, 'API & Webhooks', '/customer/placeholder/API & Webhooks', 'Code', 1, 11],
+              [companyId, 'vendor', 'check_rate', null, 'Check Rate', '/customer/check-rate', 'TrendingUp', 1, 11],
+              [companyId, 'vendor', 'api_webhooks', null, 'API & Webhooks', '/customer/placeholder/API & Webhooks', 'Code', 1, 12],
 
               // Branch menus
               [companyId, 'branch', 'overview', null, 'Overview', '/branch/overview', 'Home', 1, 1],
@@ -4742,6 +4743,13 @@ export async function onRequest(context) {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
               `).bind(...item).run();
             }
+          } else {
+            // Ensure newly added SMS service is inserted if missing in an existing table
+            await db.prepare(`
+              INSERT OR IGNORE INTO portal_menu_settings
+              (company_id, portal, menu_key, parent_key, title, path, icon, is_enabled, display_order)
+              VALUES (?, 'vendor', 'sms_service', null, 'SMS Service', '/customer/sms', 'MessageSquare', 1, 9)
+            `).bind(companyId).run().catch(() => {});
           }
         } catch (e) {
           console.warn('ensurePortalMenuTable error:', e);
