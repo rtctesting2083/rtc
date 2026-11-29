@@ -11268,7 +11268,7 @@ export async function onRequest(context) {
 
         // 1. GET /api/vendor/sms/history
         if (path === 'vendor/sms/history' && method === 'GET') {
-          const cid = Number(url.searchParams.get('company_id') || companyId || 1);
+          const cid = Number(url.searchParams.get('company_id') || 1);
           const vId = Number(url.searchParams.get('vendor_id') || 0);
           const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
           const search = String(url.searchParams.get('search') || '').trim();
@@ -11317,7 +11317,7 @@ export async function onRequest(context) {
         // 2. POST /api/vendor/sms/send
         if (path === 'vendor/sms/send' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cid = Number(body.company_id || companyId || 1);
+          const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
           const vId = Number(body.vendor_id);
           const rawRecipients = body.recipients; // array of { name, phone } or strings
           const rawMessage = String(body.message || '').trim();
