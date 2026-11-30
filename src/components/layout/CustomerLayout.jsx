@@ -167,11 +167,7 @@ export function CustomerLayout() {
   };
 
   const handleOpenTerms = () => {
-    openModal(
-      'Terms & Conditions',
-      <VendorTermsModal onClose={closeModal} />,
-      'wide'
-    );
+    navigate('/customer/terms');
   };
 
   const handleOpenMakePayment = () => {
@@ -606,7 +602,7 @@ export function CustomerLayout() {
                 <div
                   onClick={() => {
                     setUserDropdownOpen(false);
-                    handleOpenTerms();
+                    navigate('/customer/terms');
                   }}
                   style={{
                     display: 'flex',

@@ -96,6 +96,7 @@ import { CustomerDetailsPage } from './pages/customer/CustomerDetailsPage';
 import { CustomerStaffPage } from './pages/customer/CustomerStaffPage';
 import { CustomerSmsServicePage } from './pages/customer/CustomerSmsServicePage';
 import { CustomerDocumentsPage } from './pages/customer/CustomerDocumentsPage';
+import { CustomerTermsPage } from './pages/customer/CustomerTermsPage';
 import { CustomerPlaceholderPage } from './pages/customer/CustomerPlaceholderPage';
 
 // Rider
@@ -288,6 +289,8 @@ export function App() {
                   <Route path="sms-service" element={<Navigate to="../sms" replace />} />
                   <Route path="documents" element={<CustomerDocumentsPage />} />
                   <Route path="my-documents" element={<Navigate to="../documents" replace />} />
+                  <Route path="terms" element={<CustomerTermsPage />} />
+                  <Route path="terms-and-conditions" element={<Navigate to="../terms" replace />} />
                   <Route path="staff" element={<CustomerStaffPage />} />
                   <Route path="check-rate" element={<CustomerCheckRatePage />} />
                   <Route path="reports" element={<Navigate to="reports/location-report" replace />} />
