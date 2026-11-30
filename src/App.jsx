@@ -58,6 +58,7 @@ import { VendorTypesCategoriesSettingsPage } from './pages/company/settings/Vend
 import { UserManagementSettingsPage } from './pages/company/settings/UserManagementSettingsPage';
 import { SmsSettingsPage } from './pages/company/settings/SmsSettingsPage';
 import { NcmSettingsPage } from './pages/company/settings/NcmSettingsPage';
+import { UpayaSettingsPage } from './pages/company/settings/UpayaSettingsPage';
 import { CommissionDistributionSettingsPage } from './pages/company/settings/CommissionDistributionSettingsPage';
 import { CommissionWalletsPage } from './pages/company/CommissionWalletsPage';
 
@@ -196,6 +197,7 @@ export function App() {
                   <Route path="settings/company" element={<CompanyThemeSettingsPage />} />
                   <Route path="settings/gps" element={<GpsSettingsPage />} />
                   <Route path="settings/ncm" element={<NcmSettingsPage />} />
+                  <Route path="settings/upaya" element={<UpayaSettingsPage />} />
                   <Route path="settings/commission" element={<CommissionDistributionSettingsPage />} />
                   <Route path="settings/commission-distribution" element={<CommissionDistributionSettingsPage />} />
                   <Route path="settings/theme" element={<CompanyThemeSettingsPage />} />

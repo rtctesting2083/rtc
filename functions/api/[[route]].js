@@ -14182,6 +14182,159 @@ export async function onRequest(context) {
           transactions: recentTx || [],
         });
       }
+
+      // ───────────────────────────────────────────────────────────────────────────
+      // UPAYA CLIENT API v1 3PL INTEGRATION HANDLER
+      // ───────────────────────────────────────────────────────────────────────────
+      if (
+        path.startsWith('webhooks/upaya/') ||
+        path.startsWith('upaya/webhook/') ||
+        path.startsWith('admin/upaya')
+      ) {
+        const upaya = await import('./upayaService.js');
+
+        // 1. Inbound Webhook: /api/webhooks/upaya/:slug or /api/upaya/webhook/:slug
+        if (path.startsWith('webhooks/upaya/') || path.startsWith('upaya/webhook/')) {
+          const parts = path.split('/');
+          const slug = parts[parts.length - 1];
+          let body = {};
+          try {
+            body = await request.json();
+          } catch {}
+          return await upaya.handleUpayaInboundWebhook(db, slug, request, body);
+        }
+
+        // 2. Admin Upaya Settings
+        if (path === 'admin/upaya/settings') {
+          if (method === 'GET') {
+            const settings = await upaya.getUpayaSettings(db, false);
+            return jsonResponse({ success: true, settings });
+          }
+          if (method === 'PUT' || method === 'POST') {
+            const body = await request.json();
+            const updated = await upaya.updateUpayaSettings(db, body);
+            return jsonResponse({ success: true, settings: updated });
+          }
+        }
+
+        // 3. Regenerate Webhook Slug
+        if (path === 'admin/upaya/regenerate-slug' && method === 'POST') {
+          const newSlug = await upaya.regenerateWebhookSlug(db);
+          return jsonResponse({ success: true, slug: newSlug });
+        }
+
+        // 4. Reference Sync (Locations & Categories)
+        if (path === 'admin/upaya/sync-references' && method === 'POST') {
+          const syncResult = await upaya.syncUpayaReferences(db);
+          return jsonResponse(syncResult);
+        }
+
+        // 5. Rate Estimator
+        if (path === 'admin/upaya/estimate-rate' && method === 'POST') {
+          const body = await request.json();
+          const rateResult = await upaya.estimateUpayaRate(db, body);
+          return jsonResponse({ success: true, data: rateResult });
+        }
+
+        // 6. Duplicate-Safe Order Dispatch
+        if (path === 'admin/upaya/dispatch-orders' && method === 'POST') {
+          const body = await request.json();
+          const dispatchResult = await upaya.dispatchOrdersToUpaya(db, body.orders || body);
+          return jsonResponse(dispatchResult);
+        }
+
+        // 7. Update COD Amount: /api/admin/upaya/orders/:trackingCode/cod
+        if (path.startsWith('admin/upaya/orders/') && path.endsWith('/cod') && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+          const parts = path.split('/');
+          const trackingCode = parts[3];
+          const body = await request.json();
+          const codResult = await upaya.updateUpayaOrderCod(db, trackingCode, body.cod_amount);
+          return jsonResponse({ success: true, data: codResult });
+        }
+
+        // 8. Add Order Comment: /api/admin/upaya/orders/:trackingCode/comments
+        if (path.startsWith('admin/upaya/orders/') && path.endsWith('/comments') && method === 'POST') {
+          const parts = path.split('/');
+          const trackingCode = parts[3];
+          const body = await request.json();
+          const commentResult = await upaya.addUpayaOrderComment(db, trackingCode, body.comment);
+          return jsonResponse({ success: true, data: commentResult });
+        }
+
+        // 9. Live Track Order: /api/admin/upaya/orders/:trackingCode/track
+        if (path.startsWith('admin/upaya/orders/') && path.endsWith('/track') && method === 'GET') {
+          const parts = path.split('/');
+          const trackingCode = parts[3];
+          const trackResult = await upaya.trackUpayaOrder(db, trackingCode);
+          return jsonResponse({ success: true, data: trackResult });
+        }
+
+        // 10. Register Webhook URL on Upaya
+        if (path === 'admin/upaya/register-webhook' && method === 'POST') {
+          const body = await request.json();
+          const regResult = await upaya.registerUpayaWebhookOnRemote(db, body.webhook_url);
+          return jsonResponse({ success: true, data: regResult });
+        }
+
+        // 11. 48-Hour Stale Reconciliation Trigger
+        if (path === 'admin/upaya/reconcile-stale' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const recResult = await upaya.reconcileUpayaStaleOrders(db, body.limit || 50);
+          return jsonResponse({ success: true, ...recResult });
+        }
+
+        // 12. Audit & Webhook Logs
+        if (path === 'admin/upaya/logs' && method === 'GET') {
+          const type = url.searchParams.get('type') || '';
+          const status = url.searchParams.get('status') || '';
+          const tracking_code = url.searchParams.get('tracking_code') || '';
+          const limit = Number(url.searchParams.get('limit') || 50);
+          const offset = Number(url.searchParams.get('offset') || 0);
+
+          const logs = await upaya.getUpayaLogs(db, { type, status, tracking_code, limit, offset });
+          return jsonResponse({ success: true, logs });
+        }
+
+        // 13. Cached Locations Search
+        if (path === 'admin/upaya/locations' && method === 'GET') {
+          await upaya.ensureUpayaTables(db);
+          const search = url.searchParams.get('q') || '';
+          let query = 'SELECT * FROM upaya_cached_locations';
+          let params = [];
+          if (search) {
+            query += ' WHERE area_name LIKE ? OR search_title LIKE ? OR location_name LIKE ? OR hub_name LIKE ?';
+            const term = `%${search}%`;
+            params = [term, term, term, term];
+          }
+          query += ' ORDER BY area_name ASC LIMIT 100';
+          const { results } = await db.prepare(query).bind(...params).all().catch(() => ({ results: [] }));
+          return jsonResponse({ success: true, locations: results || [] });
+        }
+
+        // 14. Cached Categories
+        if (path === 'admin/upaya/categories' && method === 'GET') {
+          await upaya.ensureUpayaTables(db);
+          const { results } = await db.prepare('SELECT * FROM upaya_cached_categories ORDER BY category_id ASC').all().catch(() => ({ results: [] }));
+          return jsonResponse({ success: true, categories: results || [] });
+        }
+
+        // 15. Shipment Links
+        if (path === 'admin/upaya/links' && method === 'GET') {
+          await upaya.ensureUpayaTables(db);
+          const tracking = url.searchParams.get('tracking_code') || '';
+          let query = 'SELECT * FROM upaya_shipment_links';
+          let params = [];
+          if (tracking) {
+            query += ' WHERE tracking_code = ? OR order_reference_id = ? OR internal_shipment_id = ?';
+            params = [tracking, tracking, tracking];
+          } else {
+            query += ' ORDER BY id DESC LIMIT 50';
+          }
+          const { results } = await db.prepare(query).bind(...params).all().catch(() => ({ results: [] }));
+          return jsonResponse({ success: true, links: results || [] });
+        }
+      }
+
 // 14. Fallback for unrecognized API routes
       return jsonResponse({ error: 'Endpoint not found', path }, 404);
     } catch (err) {
