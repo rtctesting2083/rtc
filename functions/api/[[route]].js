@@ -8556,8 +8556,21 @@ export async function onRequest(context) {
           const body = await request.json();
           const cid = Number(body.company_id || companyId);
 
-          // Generate or validate tracking number in format: RTC-YYYYMMDD-COUNT
+          // Prevent duplicate submission: if tracking number already exists, return existing shipment
           let tracking_num = (body.tracking_number || '').trim();
+          if (tracking_num) {
+            const existingShipment = await db.prepare(
+              "SELECT * FROM shipments WHERE tracking_number = ?"
+            ).bind(tracking_num).first().catch(() => null);
+            if (existingShipment) {
+              return jsonResponse({
+                ...existingShipment,
+                duplicate_prevented: true,
+              }, 200);
+            }
+          }
+
+          // Generate or validate tracking number in format: RTC-YYYYMMDD-COUNT
           const nextInfo = await getNextTrackingNumber(db, cid);
           if (!tracking_num || !/^RTC-\d{8}-\d+$/i.test(tracking_num)) {
             tracking_num = nextInfo.tracking_number;
@@ -8577,6 +8590,20 @@ export async function onRequest(context) {
             }
           }
           const customer_id = body.customer_id ? Number(body.customer_id) : null;
+          const vendor_reference_id = (body.vendor_reference_id || '').trim();
+
+          // Prevent rapid double-submission for same vendor and vendor_reference_id within 5 minutes
+          if (vendor_reference_id && customer_id) {
+            const dupRef = await db.prepare(
+              "SELECT * FROM shipments WHERE company_id = ? AND customer_id = ? AND vendor_reference_id = ? AND datetime(created_at) >= datetime('now', '-5 minutes')"
+            ).bind(cid, customer_id, vendor_reference_id).first().catch(() => null);
+            if (dupRef) {
+              return jsonResponse({
+                ...dupRef,
+                duplicate_prevented: true,
+              }, 200);
+            }
+          }
           const client_type = (body.client_type || (customer_id ? 'vendor' : 'walk_in')).trim();
           const branch_id = body.branch_id ? Number(body.branch_id) : null;
           const current_branch_id = body.current_branch_id ? Number(body.current_branch_id) : branch_id;
@@ -9543,8 +9570,21 @@ export async function onRequest(context) {
           const cid = Number(body.company_id || companyId || 1);
           const vId = Number(body.vendor_id || body.customer_id || vendorId);
 
-          // Generate or validate tracking number in format: RTC-YYYYMMDD-COUNT
+          // Prevent duplicate submission: if tracking number already exists, return existing order
           let trk = (body.tracking_number || '').trim();
+          if (trk) {
+            const existingVo = await db.prepare(
+              "SELECT * FROM vendor_order WHERE tracking_number = ?"
+            ).bind(trk).first().catch(() => null);
+            if (existingVo) {
+              return jsonResponse({
+                ...existingVo,
+                duplicate_prevented: true,
+              }, 200);
+            }
+          }
+
+          // Generate or validate tracking number in format: RTC-YYYYMMDD-COUNT
           const nextInfo = await getNextTrackingNumber(db, cid);
           if (!trk || !/^RTC-\d{8}-\d+$/i.test(trk)) {
             trk = nextInfo.tracking_number;
@@ -9564,6 +9604,19 @@ export async function onRequest(context) {
             }
           }
           const vRef = (body.vendor_reference_id || '').trim();
+
+          // Prevent rapid double-submission for same vendor and vendor_reference_id within 5 minutes
+          if (vRef && vId) {
+            const dupRef = await db.prepare(
+              "SELECT * FROM vendor_order WHERE company_id = ? AND vendor_id = ? AND vendor_reference_id = ? AND datetime(created_at) >= datetime('now', '-5 minutes')"
+            ).bind(cid, vId, vRef).first().catch(() => null);
+            if (dupRef) {
+              return jsonResponse({
+                ...dupRef,
+                duplicate_prevented: true,
+              }, 200);
+            }
+          }
           const bId = body.branch_id ? Number(body.branch_id) : null;
           const destBId = body.destination_branch_id ? Number(body.destination_branch_id) : null;
           const senderName = (body.sender_name || '').trim();

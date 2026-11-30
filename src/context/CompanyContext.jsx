@@ -653,17 +653,6 @@ export function CompanyProvider({ children }) {
         console.warn('Failed to save shipment to D1:', err);
       });
 
-      // Also persist in D1 vendor_order table for vendor orders
-      if (newShipmentObj.customer_id) {
-        d1Api.addVendorOrder({
-          company_id: Number(companyId),
-          vendor_id: Number(newShipmentObj.customer_id),
-          ...newShipmentObj,
-        }).catch((err) => {
-          console.warn('Failed to save order to D1 vendor_order:', err);
-        });
-      }
-
       // Automated SMS dispatch (SMSsarara)
       smsService.notifyOrderCreated(newShipmentObj, Number(companyId || 1));
     }

@@ -238,6 +238,7 @@ export function CreateOrderModal({
   // Right Side: Branch Lookup Search State
   const [areaSearchQuery, setAreaSearchQuery] = useState('');
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdOrderSuccess, setCreatedOrderSuccess] = useState(null);
   const [remoteCoverageAreas, setRemoteCoverageAreas] = useState([]);
 
@@ -593,6 +594,7 @@ export function CreateOrderModal({
   // Form Submission
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError('');
 
     if (!senderBranchId) {
@@ -693,30 +695,40 @@ export function CreateOrderModal({
       is_exchange: isExchangeOrder ? 1 : 0,
     };
 
-    if (orderToEdit?.id) {
-      updateShipment(orderToEdit.id, newShipment);
-      if (typeof onOrderUpdated === 'function') {
-        onOrderUpdated(newShipment);
+    setIsSubmitting(true);
+    try {
+      if (orderToEdit?.id) {
+        updateShipment(orderToEdit.id, newShipment);
+        if (typeof onOrderUpdated === 'function') {
+          onOrderUpdated(newShipment);
+        }
+      } else {
+        addShipment(newShipment);
       }
-    } else {
-      addShipment(newShipment);
-    }
 
-    // Save customer to vendor address book if new
-    if (effectiveCustomer && receiverPhone && !effectiveCustomer?.vendorCustomers?.some((c) => c.phone === receiverPhone.trim())) {
-      addVendorCustomer(effectiveCustomer?.id || 1, {
-        name: receiverName.trim(),
-        phone: receiverPhone.trim(),
-        alt_phone: altPhone.trim(),
-        address: deliveryAddress.trim(),
+      // Save customer to vendor address book if new
+      if (effectiveCustomer && receiverPhone && !effectiveCustomer?.vendorCustomers?.some((c) => c.phone === receiverPhone.trim())) {
+        addVendorCustomer(effectiveCustomer?.id || 1, {
+          name: receiverName.trim(),
+          phone: receiverPhone.trim(),
+          alt_phone: altPhone.trim(),
+          address: deliveryAddress.trim(),
+        });
+      }
+
+      setCreatedOrderSuccess({
+        ...newShipment,
+        senderBranchName: senderB?.name || 'Butwal Hub',
+        destBranchName: destB?.name || 'Destination Hub',
       });
+    } catch (submitErr) {
+      console.error('Submit order error:', submitErr);
+      setFormError(submitErr.message || 'Failed to submit order.');
+    } finally {
+      setTimeout(() => {
+        setIsSubmitting(false);
+      }, 1500);
     }
-
-    setCreatedOrderSuccess({
-      ...newShipment,
-      senderBranchName: senderB?.name || 'Butwal Hub',
-      destBranchName: destB?.name || 'Destination Hub',
-    });
   };
 
   const handlePrintLabel = () => {
@@ -1967,8 +1979,13 @@ export function CreateOrderModal({
 
               {formError && <div className="create-order-error-banner">{formError}</div>}
 
-              <button type="submit" className="btn-submit-order-navy">
-                Submit Order
+              <button
+                type="submit"
+                className="btn-submit-order-navy"
+                disabled={isSubmitting}
+                style={isSubmitting ? { opacity: 0.65, cursor: 'not-allowed' } : undefined}
+              >
+                {isSubmitting ? 'Submitting Order...' : (orderToEdit?.id ? 'Update Order' : 'Submit Order')}
               </button>
             </div>
           </div>
