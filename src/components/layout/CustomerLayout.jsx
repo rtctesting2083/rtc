@@ -155,11 +155,7 @@ export function CustomerLayout() {
   };
 
   const handleOpenDocuments = () => {
-    openModal(
-      'My Documents & KYC',
-      <VendorDocumentsModal currentCustomer={currentCustomer} onClose={closeModal} />,
-      'medium'
-    );
+    navigate('/customer/documents');
   };
 
   const handleOpenChangePassword = () => {
