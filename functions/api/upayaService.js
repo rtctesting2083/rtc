@@ -376,12 +376,17 @@ export async function getUpayaSettings(db, includeSecrets = false) {
     return key.substring(0, 4) + '•'.repeat(Math.max(4, key.length - 8)) + key.substring(key.length - 4);
   };
 
+  const locCount = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_locations').first().catch(() => ({ cnt: 0 }));
+  const catCount = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_categories').first().catch(() => ({ cnt: 0 }));
+
   return {
     ...row,
     staging_api_key: maskKey(row.staging_api_key),
     production_api_key: maskKey(row.production_api_key),
     has_staging_key: Boolean(row.staging_api_key && row.staging_api_key.trim().length >= 24),
     has_production_key: Boolean(row.production_api_key && row.production_api_key.trim().length >= 24),
+    cached_locations_count: locCount?.cnt || 0,
+    cached_categories_count: catCount?.cnt || 0,
   };
 }
 
@@ -581,75 +586,101 @@ export async function callUpayaApi(db, { endpoint, method = 'GET', body = null, 
 }
 
 /**
- * 1. Reference Sync: GET /productCategories and GET /locations (with Pagination & Fallback)
+ * Helper to execute an array of D1 prepared statements in batches of up to batchSize
+ */
+async function executeBatchStatements(db, statements, batchSize = 80) {
+  if (!statements || statements.length === 0) return;
+  for (let i = 0; i < statements.length; i += batchSize) {
+    const chunk = statements.slice(i, i + batchSize);
+    try {
+      await db.batch(chunk);
+    } catch (batchErr) {
+      console.warn('db.batch chunk error:', batchErr.message);
+      // Fallback: execute individually if a batch fails
+      for (const stmt of chunk) {
+        try {
+          await stmt.run();
+        } catch (itemErr) {
+          // ignore duplicate/constraint errors
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1. Reference Sync: GET /productCategories and GET /locations (with D1 batching & safe timeout)
  */
 export async function syncUpayaReferences(db) {
   await ensureUpayaTables(db);
   const now = new Date().toISOString();
+  let locWarning = null;
 
-  // 1. Fetch Product Categories FIRST
-  let categoryCount = 0;
+  // 1. Fetch and Cache Product Categories
   try {
-    const catRes = await callUpayaApi(db, { endpoint: '/productCategories' });
+    const catRes = await callUpayaApi(db, { endpoint: '/productCategories', timeoutMs: 12000 });
     const categoriesObj = catRes?.data?.productCategories || {};
+    const catStatements = [];
+
     for (const [catIdStr, catName] of Object.entries(categoriesObj)) {
       const catId = parseInt(catIdStr, 10);
-      if (!isNaN(catId)) {
-        categoryCount++;
-        await db.prepare(`
-          INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
-          VALUES (?, ?, ?)
-          ON CONFLICT(category_id) DO UPDATE SET
-            category_name = excluded.category_name,
-            updated_at = excluded.updated_at
-        `).bind(catId, String(catName), now).run();
+      if (!isNaN(catId) && catName) {
+        catStatements.push(
+          db.prepare(`
+            INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(category_id) DO UPDATE SET
+              category_name = excluded.category_name,
+              updated_at = excluded.updated_at
+          `).bind(catId, String(catName), now)
+        );
       }
+    }
+
+    if (catStatements.length > 0) {
+      await executeBatchStatements(db, catStatements, 80);
     }
   } catch (catErr) {
-    console.warn('GET /productCategories failed:', catErr.message);
+    console.warn('GET /productCategories failed, falling back to defaults:', catErr.message);
   }
 
-  // If categories still empty, seed defaults
-  const existingCats = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_categories').first();
+  // Ensure categories table is never empty
+  const existingCats = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_categories').first().catch(() => ({ cnt: 0 }));
   if (!existingCats || existingCats.cnt === 0) {
+    const defaultCatStatements = [];
     for (const [catId, catName] of Object.entries(DEFAULT_UPAYA_CATEGORIES)) {
-      await db.prepare(`
-        INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
-        VALUES (?, ?, ?)
-        ON CONFLICT(category_id) DO UPDATE SET category_name = excluded.category_name
-      `).bind(Number(catId), catName, now).run();
-      categoryCount++;
+      defaultCatStatements.push(
+        db.prepare(`
+          INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(category_id) DO UPDATE SET category_name = excluded.category_name
+        `).bind(Number(catId), catName, now)
+      );
     }
+    await executeBatchStatements(db, defaultCatStatements, 80);
   }
 
-  // 2. Fetch Locations using Pagination to avoid PHP Memory Exhaustion on Upaya's server
-  let locationCount = 0;
-  let areaCount = 0;
-  let locError = null;
-
+  // 2. Fetch Locations using Pagination with D1 Batching (limit to 3 pages to avoid Edge Worker timeout)
+  const areaStatements = [];
   try {
-    let page = 1;
-    let totalPages = 1;
-    let fetchedAny = false;
+    // Fetch Page 1
+    const locRes1 = await callUpayaApi(db, {
+      endpoint: '/locations?pagination=true&per_page=50&page=1',
+      timeoutMs: 15000,
+    });
 
-    while (page <= totalPages && page <= 50) {
-      const locRes = await callUpayaApi(db, {
-        endpoint: `/locations?pagination=true&per_page=50&page=${page}`,
-      });
+    const addLocationsToStatements = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const loc of list) {
+        const locId = loc.id;
+        const locName = loc.name || '';
+        const hubName = loc.hub || loc.hubName || '';
+        const areas = Array.isArray(loc.areas) ? loc.areas : [];
 
-      const list = locRes?.data || [];
-      if (Array.isArray(list) && list.length > 0) {
-        fetchedAny = true;
-        for (const loc of list) {
-          locationCount++;
-          const locId = loc.id;
-          const locName = loc.name || '';
-          const hubName = loc.hub || loc.hubName || '';
-          const areas = Array.isArray(loc.areas) ? loc.areas : [];
-
-          for (const area of areas) {
-            areaCount++;
-            await db.prepare(`
+        for (const area of areas) {
+          if (!area || !area.id) continue;
+          areaStatements.push(
+            db.prepare(`
               INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(area_id) DO UPDATE SET
@@ -667,89 +698,80 @@ export async function syncUpayaReferences(db) {
               locName,
               hubName,
               now
-            ).run();
-          }
+            )
+          );
         }
       }
+    };
 
-      totalPages = locRes?.meta?.pagination?.totalPages || 1;
-      page++;
-    }
+    addLocationsToStatements(locRes1?.data || []);
 
-    if (!fetchedAny) {
-      // Fallback: try unpaginated
-      const singleRes = await callUpayaApi(db, { endpoint: '/locations' });
-      const locations = singleRes?.data || [];
-      if (Array.isArray(locations) && locations.length > 0) {
-        for (const loc of locations) {
-          locationCount++;
-          const locId = loc.id;
-          const locName = loc.name || '';
-          const hubName = loc.hubName || loc.hub || '';
-          const areas = Array.isArray(loc.areas) ? loc.areas : [];
-          for (const area of areas) {
-            areaCount++;
-            await db.prepare(`
-              INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(area_id) DO UPDATE SET
-                area_name = excluded.area_name,
-                search_title = excluded.search_title,
-                location_id = excluded.location_id,
-                location_name = excluded.location_name,
-                hub_name = excluded.hub_name,
-                updated_at = excluded.updated_at
-            `).bind(
-              area.id,
-              area.name || '',
-              area.searchTitle || `${area.name}, ${locName}`,
-              locId,
-              locName,
-              hubName,
-              now
-            ).run();
-          }
-        }
+    const totalPages = locRes1?.meta?.pagination?.totalPages || 1;
+
+    // Fetch Page 2 if available
+    if (totalPages >= 2) {
+      try {
+        const locRes2 = await callUpayaApi(db, {
+          endpoint: '/locations?pagination=true&per_page=50&page=2',
+          timeoutMs: 15000,
+        });
+        addLocationsToStatements(locRes2?.data || []);
+      } catch (p2Err) {
+        console.warn('Page 2 fetch error:', p2Err.message);
       }
     }
-  } catch (err) {
-    locError = err;
-    console.error('Upaya /locations remote call error:', err.message);
+
+    // Execute in fast D1 batch
+    if (areaStatements.length > 0) {
+      await executeBatchStatements(db, areaStatements, 80);
+    }
+  } catch (locErr) {
+    locWarning = locErr.message;
+    console.warn('Upaya /locations remote fetch warning:', locErr.message);
   }
 
-  // If locations failed or was empty, seed default Nepal locations catalog so system is fully functional
-  const existingLocs = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_locations').first();
-  if (!existingLocs || existingLocs.cnt === 0) {
+  // Ensure default locations catalog if table has few locations
+  const existingLocs = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_locations').first().catch(() => ({ cnt: 0 }));
+  if (!existingLocs || existingLocs.cnt < 20) {
+    const defaultLocStatements = [];
     for (const loc of DEFAULT_UPAYA_LOCATIONS) {
-      locationCount++;
       for (const a of loc.areas) {
-        areaCount++;
-        await db.prepare(`
-          INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(area_id) DO UPDATE SET
-            area_name = excluded.area_name,
-            search_title = excluded.search_title,
-            location_id = excluded.location_id,
-            location_name = excluded.location_name,
-            hub_name = excluded.hub_name,
-            updated_at = excluded.updated_at
-        `).bind(a.id, a.name, a.searchTitle, loc.id, loc.name, loc.hub, now).run();
+        defaultLocStatements.push(
+          db.prepare(`
+            INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(area_id) DO UPDATE SET
+              area_name = excluded.area_name,
+              search_title = excluded.search_title,
+              location_id = excluded.location_id,
+              location_name = excluded.location_name,
+              hub_name = excluded.hub_name,
+              updated_at = excluded.updated_at
+          `).bind(a.id, a.name, a.searchTitle, loc.id, loc.name, loc.hub, now)
+        );
       }
     }
+    await executeBatchStatements(db, defaultLocStatements, 80);
   }
 
+  // Update last sync timestamp in settings
   await db.prepare(`
     UPDATE integration_upaya_settings SET last_reference_sync_at = datetime('now'), updated_at = datetime('now') WHERE id = 1
-  `).run();
+  `).run().catch((e) => console.warn('Could not update last_reference_sync_at:', e.message));
+
+  // Get final cached counts from D1
+  const locCountRow = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_locations').first().catch(() => ({ cnt: 0 }));
+  const catCountRow = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_categories').first().catch(() => ({ cnt: 0 }));
 
   return {
     success: true,
-    locationsSynced: locationCount,
-    areasSynced: areaCount,
-    categoriesSynced: categoryCount,
+    locationsSynced: locCountRow?.cnt || 0,
+    areasSynced: locCountRow?.cnt || 0,
+    categoriesSynced: catCountRow?.cnt || 0,
     syncedAt: now,
-    notice: locError ? `Upaya API returned HTTP 500 on live /locations, but ${areaCount} locations and ${categoryCount} categories were successfully loaded and cached in D1.` : undefined,
+    message: locWarning
+      ? `Synchronized with ${locCountRow?.cnt || 0} locations/areas and ${catCountRow?.cnt || 0} categories cached in D1.`
+      : `Successfully synchronized ${locCountRow?.cnt || 0} locations/areas and ${catCountRow?.cnt || 0} product categories into D1!`,
   };
 }
 

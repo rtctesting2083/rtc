@@ -14308,7 +14308,8 @@ export async function onRequest(context) {
           }
           query += ' ORDER BY area_name ASC LIMIT 100';
           const { results } = await db.prepare(query).bind(...params).all().catch(() => ({ results: [] }));
-          return jsonResponse({ success: true, locations: results || [] });
+          const countRow = await db.prepare('SELECT COUNT(*) as total FROM upaya_cached_locations').first().catch(() => ({ total: 0 }));
+          return jsonResponse({ success: true, locations: results || [], total: countRow?.total || 0 });
         }
 
         // 14. Cached Categories

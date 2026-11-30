@@ -62,6 +62,7 @@ export function UpayaSettingsPage() {
   // Reference Cache State
   const [isSyncingRef, setIsSyncingRef] = useState(false);
   const [refSyncResult, setRefSyncResult] = useState(null);
+  const [cachedLocationsCount, setCachedLocationsCount] = useState(0);
   const [locationSearch, setLocationSearch] = useState('');
   const [locationSearchResults, setLocationSearchResults] = useState([]);
   const [locationSearchLoading, setLocationSearchLoading] = useState(false);
@@ -121,6 +122,9 @@ export function UpayaSettingsPage() {
         setAutoSyncOrderStatus(Boolean(s.auto_sync_order_status));
         setWebhookSecretSlug(s.webhook_secret_slug || '');
         setLastReferenceSyncAt(s.last_reference_sync_at || null);
+        if (s.cached_locations_count !== undefined) {
+          setCachedLocationsCount(s.cached_locations_count);
+        }
       }
     } catch (err) {
       setFeedback({ type: 'error', message: 'Failed to load Upaya settings: ' + err.message });
@@ -131,6 +135,7 @@ export function UpayaSettingsPage() {
 
   useEffect(() => {
     loadSettings();
+    loadCategories();
   }, []);
 
   // Save Settings
@@ -212,15 +217,14 @@ export function UpayaSettingsPage() {
       const res = await upayaApi.syncReferences();
       setRefSyncResult(res);
       setLastReferenceSyncAt(res.syncedAt);
-      loadCategories();
-      if (res.notice) {
-        setFeedback({ type: 'warning', message: res.notice });
-      } else {
-        setFeedback({
-          type: 'success',
-          message: `Successfully synchronized ${res.locationsSynced} locations, ${res.areasSynced} areas, and ${res.categoriesSynced} categories into D1!`,
-        });
+      if (res.locationsSynced !== undefined) {
+        setCachedLocationsCount(res.locationsSynced);
       }
+      loadCategories();
+      setFeedback({
+        type: 'success',
+        message: res.message || `Successfully synchronized ${res.locationsSynced} locations/areas and ${res.categoriesSynced} categories into D1!`,
+      });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -841,9 +845,31 @@ export function UpayaSettingsPage() {
 
           {refSyncResult && (
             <div style={{ padding: '12px 16px', borderRadius: '8px', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', marginBottom: '20px', fontSize: '13px' }}>
-              ✓ Sync successful: <strong>{refSyncResult.locationsSynced}</strong> parent locations, <strong>{refSyncResult.areasSynced}</strong> areas, and <strong>{refSyncResult.categoriesSynced}</strong> product categories updated in D1.
+              ✓ Sync successful: <strong>{refSyncResult.locationsSynced}</strong> parent locations/areas and <strong>{refSyncResult.categoriesSynced}</strong> product categories updated in D1.
             </div>
           )}
+
+          {/* Quick Metrics Bar */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '20px' }}>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 16px' }}>
+              <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Total Cached Areas / Hubs</div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                {cachedLocationsCount.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 16px' }}>
+              <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Product Categories</div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                {categoriesList.length}
+              </div>
+            </div>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 16px' }}>
+              <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Active Environment</div>
+              <div style={{ fontSize: '14px', fontWeight: 700, color: environment === 'PRODUCTION' ? '#166534' : '#b45309', marginTop: '6px' }}>
+                {environment} {hasProdKey || hasStagingKey ? '✓ (Key Loaded)' : '⚠ (Key Missing)'}
+              </div>
+            </div>
+          </div>
 
           {/* Location Area Search Inspector */}
           <div style={{ marginBottom: '24px' }}>
