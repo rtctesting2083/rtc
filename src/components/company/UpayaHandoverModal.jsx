@@ -682,7 +682,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !selectedArea}
+              disabled={isSubmitting || !selectedHub}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -690,11 +690,11 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                 padding: '8px 20px',
                 borderRadius: '6px',
                 border: 'none',
-                background: isSubmitting || !selectedArea ? '#94a3b8' : '#dc2626',
+                background: isSubmitting || !selectedHub ? '#94a3b8' : '#dc2626',
                 color: '#ffffff',
                 fontSize: '12.5px',
                 fontWeight: 700,
-                cursor: isSubmitting || !selectedArea ? 'not-allowed' : 'pointer',
+                cursor: isSubmitting || !selectedHub ? 'not-allowed' : 'pointer',
               }}
             >
               {isSubmitting ? <Loader2 className="animate-spin" size={14} /> : <Truck size={14} />}
