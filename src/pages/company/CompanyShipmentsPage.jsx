@@ -858,12 +858,18 @@ export function CompanyShipmentsPage({ view }) {
   const allOrders = useMemo(() => {
     const map = new Map();
     (shipments || []).forEach((s) => {
-      if (s && s.id) map.set(String(s.id), s);
+      if (s) {
+        const k = (s.tracking_number || '').trim() || (s.id ? `id_${s.id}` : null);
+        if (k) map.set(k, s);
+      }
     });
     (directShipments || []).forEach((s) => {
-      if (s && s.id) {
-        const existing = map.get(String(s.id)) || {};
-        map.set(String(s.id), { ...existing, ...s });
+      if (s) {
+        const k = (s.tracking_number || '').trim() || (s.id ? `id_${s.id}` : null);
+        if (k) {
+          const existing = map.get(k) || {};
+          map.set(k, { ...existing, ...s });
+        }
       }
     });
 
