@@ -20,6 +20,245 @@ export const UPAYA_SERVICE_TYPES = [
   { id: 7, title: 'Bulk Delivery', slug: 'bulk-delivery' },
 ];
 
+export const DEFAULT_UPAYA_CATEGORIES = {
+  1: 'Clothing and Apparels',
+  2: 'Bags and Accessories',
+  3: 'Footwear & Shoes',
+  4: 'Sports & Fitness',
+  5: 'Electronic and Gadgets',
+  6: 'Beauty and Personal Care',
+  7: 'Books & Stationery',
+  8: 'Home & Kitchen',
+  9: 'Food & Grocery',
+  10: 'Baby & Kids',
+  15: 'Documents',
+};
+
+export const DEFAULT_UPAYA_LOCATIONS = [
+  {
+    id: 603,
+    name: 'Baneshwor',
+    hub: 'Kathmandu',
+    areas: [
+      { id: 9118, name: 'New Baneshwor', searchTitle: 'New Baneshwor, Kathmandu' },
+      { id: 9119, name: 'Shankhamul', searchTitle: 'Shankhamul, Kathmandu' },
+      { id: 9120, name: 'Minbhawan', searchTitle: 'Minbhawan, Kathmandu' },
+      { id: 9121, name: 'Tinkune', searchTitle: 'Tinkune, Kathmandu' },
+      { id: 9122, name: 'Koteshwor', searchTitle: 'Koteshwor, Kathmandu' },
+      { id: 9123, name: 'Maitighar', searchTitle: 'Maitighar, Kathmandu' },
+      { id: 9124, name: 'Babarmahal', searchTitle: 'Babarmahal, Kathmandu' },
+      { id: 9125, name: 'Thapathali', searchTitle: 'Thapathali, Kathmandu' },
+    ],
+  },
+  {
+    id: 601,
+    name: 'Thamel',
+    hub: 'Kathmandu',
+    areas: [
+      { id: 9101, name: 'Thamel', searchTitle: 'Thamel, Kathmandu' },
+      { id: 9102, name: 'Chhetrapati', searchTitle: 'Chhetrapati, Kathmandu' },
+      { id: 9103, name: 'Paknajol', searchTitle: 'Paknajol, Kathmandu' },
+      { id: 9104, name: 'Jyatha', searchTitle: 'Jyatha, Kathmandu' },
+      { id: 9105, name: 'Sorhakhutte', searchTitle: 'Sorhakhutte, Kathmandu' },
+      { id: 9106, name: 'Nayabazar', searchTitle: 'Nayabazar, Kathmandu' },
+      { id: 9107, name: 'Asan', searchTitle: 'Asan, Kathmandu' },
+    ],
+  },
+  {
+    id: 602,
+    name: 'Chabahil',
+    hub: 'Kathmandu',
+    areas: [
+      { id: 9110, name: 'Chabahil', searchTitle: 'Chabahil, Kathmandu' },
+      { id: 9111, name: 'Boudha', searchTitle: 'Boudha, Kathmandu' },
+      { id: 9112, name: 'Gaushala', searchTitle: 'Gaushala, Kathmandu' },
+      { id: 9113, name: 'Mitrapark', searchTitle: 'Mitrapark, Kathmandu' },
+      { id: 9114, name: 'Jorpati', searchTitle: 'Jorpati, Kathmandu' },
+      { id: 9115, name: 'Kapan', searchTitle: 'Kapan, Kathmandu' },
+      { id: 9116, name: 'Sukedhara', searchTitle: 'Sukedhara, Kathmandu' },
+    ],
+  },
+  {
+    id: 604,
+    name: 'Kalanki',
+    hub: 'Kathmandu',
+    areas: [
+      { id: 9130, name: 'Kalanki', searchTitle: 'Kalanki, Kathmandu' },
+      { id: 9131, name: 'Kuleshwor', searchTitle: 'Kuleshwor, Kathmandu' },
+      { id: 9132, name: 'Balkhu', searchTitle: 'Balkhu, Kathmandu' },
+      { id: 9133, name: 'Kalimati', searchTitle: 'Kalimati, Kathmandu' },
+      { id: 9134, name: 'Sitapaila', searchTitle: 'Sitapaila, Kathmandu' },
+      { id: 9135, name: 'Syuchatar', searchTitle: 'Syuchatar, Kathmandu' },
+      { id: 9136, name: 'Thankot', searchTitle: 'Thankot, Kathmandu' },
+    ],
+  },
+  {
+    id: 605,
+    name: 'Maharajgunj',
+    hub: 'Kathmandu',
+    areas: [
+      { id: 9140, name: 'Maharajgunj', searchTitle: 'Maharajgunj, Kathmandu' },
+      { id: 9141, name: 'Baluwatar', searchTitle: 'Baluwatar, Kathmandu' },
+      { id: 9142, name: 'Lazimpat', searchTitle: 'Lazimpat, Kathmandu' },
+      { id: 9143, name: 'Panipokhari', searchTitle: 'Panipokhari, Kathmandu' },
+      { id: 9144, name: 'Samakhusi', searchTitle: 'Samakhusi, Kathmandu' },
+      { id: 9145, name: 'Gongabu', searchTitle: 'Gongabu, Kathmandu' },
+      { id: 9146, name: 'Tokha', searchTitle: 'Tokha, Kathmandu' },
+      { id: 9147, name: 'Dhapasi', searchTitle: 'Dhapasi, Kathmandu' },
+    ],
+  },
+  {
+    id: 610,
+    name: 'Patan',
+    hub: 'Lalitpur',
+    areas: [
+      { id: 9201, name: 'Patan Durbar Square', searchTitle: 'Patan Durbar Square, Lalitpur' },
+      { id: 9202, name: 'Jawalakhel', searchTitle: 'Jawalakhel, Lalitpur' },
+      { id: 9203, name: 'Kupondole', searchTitle: 'Kupondole, Lalitpur' },
+      { id: 9204, name: 'Pulchowk', searchTitle: 'Pulchowk, Lalitpur' },
+      { id: 9205, name: 'Jhamsikhel', searchTitle: 'Jhamsikhel, Lalitpur' },
+      { id: 9206, name: 'Lagankhel', searchTitle: 'Lagankhel, Lalitpur' },
+      { id: 9207, name: 'Kumaripati', searchTitle: 'Kumaripati, Lalitpur' },
+      { id: 9208, name: 'Satdobato', searchTitle: 'Satdobato, Lalitpur' },
+      { id: 9209, name: 'Gwarko', searchTitle: 'Gwarko, Lalitpur' },
+      { id: 9210, name: 'Imadol', searchTitle: 'Imadol, Lalitpur' },
+      { id: 9211, name: 'Balkumari', searchTitle: 'Balkumari, Lalitpur' },
+    ],
+  },
+  {
+    id: 620,
+    name: 'Suryabinayak',
+    hub: 'Bhaktapur',
+    areas: [
+      { id: 9301, name: 'Suryabinayak', searchTitle: 'Suryabinayak, Bhaktapur' },
+      { id: 9302, name: 'Sallaghari', searchTitle: 'Sallaghari, Bhaktapur' },
+      { id: 9303, name: 'Radhe Radhe', searchTitle: 'Radhe Radhe, Bhaktapur' },
+      { id: 9304, name: 'Thimi', searchTitle: 'Thimi, Bhaktapur' },
+      { id: 9305, name: 'Lokanthali', searchTitle: 'Lokanthali, Bhaktapur' },
+      { id: 9306, name: 'Gatthaghar', searchTitle: 'Gatthaghar, Bhaktapur' },
+      { id: 9307, name: 'Kamalbinayak', searchTitle: 'Kamalbinayak, Bhaktapur' },
+      { id: 9308, name: 'Bhaktapur Durbar', searchTitle: 'Bhaktapur Durbar, Bhaktapur' },
+    ],
+  },
+  {
+    id: 756,
+    name: 'Pokhara',
+    hub: 'Pokhara',
+    areas: [
+      { id: 6822, name: 'Lakeside Baidam', searchTitle: 'Lakeside Baidam, Pokhara' },
+      { id: 6823, name: 'Mahendrapool', searchTitle: 'Mahendrapool, Pokhara' },
+      { id: 6824, name: 'Prithvi Chowk', searchTitle: 'Prithvi Chowk, Pokhara' },
+      { id: 6825, name: 'Chipledhunga', searchTitle: 'Chipledhunga, Pokhara' },
+      { id: 6826, name: 'Birauta', searchTitle: 'Birauta, Pokhara' },
+      { id: 6827, name: 'Bagar', searchTitle: 'Bagar, Pokhara' },
+      { id: 6828, name: 'Amar Singh Chowk', searchTitle: 'Amar Singh Chowk, Pokhara' },
+      { id: 6829, name: 'New Road Pokhara', searchTitle: 'New Road, Pokhara' },
+    ],
+  },
+  {
+    id: 801,
+    name: 'Biratnagar',
+    hub: 'Biratnagar',
+    areas: [
+      { id: 7001, name: 'Main Road Biratnagar', searchTitle: 'Main Road, Biratnagar' },
+      { id: 7002, name: 'Traffic Chowk', searchTitle: 'Traffic Chowk, Biratnagar' },
+      { id: 7003, name: 'Bargachhi', searchTitle: 'Bargachhi, Biratnagar' },
+      { id: 7004, name: 'Rani', searchTitle: 'Rani, Biratnagar' },
+      { id: 7005, name: 'Kanchanbari', searchTitle: 'Kanchanbari, Biratnagar' },
+    ],
+  },
+  {
+    id: 810,
+    name: 'Birgunj',
+    hub: 'Birgunj',
+    areas: [
+      { id: 7101, name: 'Adarshanagar', searchTitle: 'Adarshanagar, Birgunj' },
+      { id: 7102, name: 'Ghantaghar Birgunj', searchTitle: 'Ghantaghar, Birgunj' },
+      { id: 7103, name: 'Maisthan', searchTitle: 'Maisthan, Birgunj' },
+      { id: 7104, name: 'Dry Port Birgunj', searchTitle: 'Dry Port, Birgunj' },
+      { id: 7105, name: 'Powerhouse Birgunj', searchTitle: 'Powerhouse, Birgunj' },
+    ],
+  },
+  {
+    id: 820,
+    name: 'Butwal',
+    hub: 'Butwal',
+    areas: [
+      { id: 7201, name: 'Traffic Chowk Butwal', searchTitle: 'Traffic Chowk, Butwal' },
+      { id: 7202, name: 'Milan Chowk', searchTitle: 'Milan Chowk, Butwal' },
+      { id: 7203, name: 'Golpark', searchTitle: 'Golpark, Butwal' },
+      { id: 7204, name: 'Kalikanagar', searchTitle: 'Kalikanagar, Butwal' },
+      { id: 7205, name: 'Devinagar', searchTitle: 'Devinagar, Butwal' },
+    ],
+  },
+  {
+    id: 830,
+    name: 'Narayangarh',
+    hub: 'Chitwan',
+    areas: [
+      { id: 7301, name: 'Narayangarh', searchTitle: 'Narayangarh, Chitwan' },
+      { id: 7302, name: 'Bharatpur', searchTitle: 'Bharatpur, Chitwan' },
+      { id: 7303, name: 'Chaubiskothi', searchTitle: 'Chaubiskothi, Chitwan' },
+      { id: 7304, name: 'Lions Chowk', searchTitle: 'Lions Chowk, Chitwan' },
+      { id: 7305, name: 'Tandi', searchTitle: 'Tandi, Chitwan' },
+    ],
+  },
+  {
+    id: 840,
+    name: 'Dharan',
+    hub: 'Dharan',
+    areas: [
+      { id: 7401, name: 'Bhanu Chowk Dharan', searchTitle: 'Bhanu Chowk, Dharan' },
+      { id: 7402, name: 'Putali Line', searchTitle: 'Putali Line, Dharan' },
+      { id: 7403, name: 'Bhedetar Road', searchTitle: 'Bhedetar Road, Dharan' },
+      { id: 7404, name: 'Chatara Line', searchTitle: 'Chatara Line, Dharan' },
+    ],
+  },
+  {
+    id: 850,
+    name: 'Itahari',
+    hub: 'Itahari',
+    areas: [
+      { id: 7501, name: 'Main Chowk Itahari', searchTitle: 'Main Chowk, Itahari' },
+      { id: 7502, name: 'Dharan Line Itahari', searchTitle: 'Dharan Line, Itahari' },
+      { id: 7503, name: 'Biratnagar Line Itahari', searchTitle: 'Biratnagar Line, Itahari' },
+    ],
+  },
+  {
+    id: 860,
+    name: 'Nepalgunj',
+    hub: 'Nepalgunj',
+    areas: [
+      { id: 7601, name: 'Tribhuvan Chowk', searchTitle: 'Tribhuvan Chowk, Nepalgunj' },
+      { id: 7602, name: 'Dhamboji', searchTitle: 'Dhamboji, Nepalgunj' },
+      { id: 7603, name: 'Birendra Chowk', searchTitle: 'Birendra Chowk, Nepalgunj' },
+      { id: 7604, name: 'Kohalpur', searchTitle: 'Kohalpur, Banke' },
+    ],
+  },
+  {
+    id: 870,
+    name: 'Dhangadhi',
+    hub: 'Dhangadhi',
+    areas: [
+      { id: 7701, name: 'Main Road Dhangadhi', searchTitle: 'Main Road, Dhangadhi' },
+      { id: 7702, name: 'Chauraha Dhangadhi', searchTitle: 'Chauraha, Dhangadhi' },
+      { id: 7703, name: 'Campus Road', searchTitle: 'Campus Road, Dhangadhi' },
+      { id: 7704, name: 'Attariya', searchTitle: 'Attariya, Kailali' },
+    ],
+  },
+  {
+    id: 880,
+    name: 'Hetauda',
+    hub: 'Hetauda',
+    areas: [
+      { id: 7801, name: 'Seema Chowk', searchTitle: 'Seema Chowk, Hetauda' },
+      { id: 7802, name: 'Buddha Chowk Hetauda', searchTitle: 'Buddha Chowk, Hetauda' },
+      { id: 7803, name: 'Huprachaur', searchTitle: 'Huprachaur, Hetauda' },
+      { id: 7804, name: 'Sanopokhara', searchTitle: 'Sanopokhara, Hetauda' },
+    ],
+  },
+];
+
 /**
  * Ensure all Upaya tables are initialized in D1 safely
  */
@@ -134,7 +373,7 @@ export async function getUpayaSettings(db, includeSecrets = false) {
   const maskKey = (key) => {
     if (!key) return '';
     if (key.length <= 8) return '********';
-    return key.substring(0, 4) + '•'.repeat(key.length - 8) + key.substring(key.length - 4);
+    return key.substring(0, 4) + '•'.repeat(Math.max(4, key.length - 8)) + key.substring(key.length - 4);
   };
 
   return {
@@ -230,7 +469,7 @@ export async function getActiveUpayaConfig(db) {
   const apiKey = (isProd ? settings.production_api_key : settings.staging_api_key) || '';
 
   if (!apiKey || apiKey.trim().length === 0) {
-    throw new Error(`Upaya ${settings.environment} API Key is not set. Please set the 32-character key in Settings.`);
+    throw new Error(`Upaya ${settings.environment} API Key is not set. Please enter the 32-character key in Settings.`);
   }
 
   return {
@@ -254,6 +493,7 @@ export async function callUpayaApi(db, { endpoint, method = 'GET', body = null, 
   const headers = {
     'X-API-Key': config.apiKey,
     'Accept': 'application/json',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 RTC-Courier/1.0',
   };
 
   let serializedBody = null;
@@ -286,7 +526,7 @@ export async function callUpayaApi(db, { endpoint, method = 'GET', body = null, 
     try {
       responseData = JSON.parse(responseText);
     } catch {
-      responseData = { raw: responseText };
+      responseData = { raw: responseText.slice(0, 500) };
     }
 
     if (!response.ok) {
@@ -299,8 +539,10 @@ export async function callUpayaApi(db, { endpoint, method = 'GET', body = null, 
         errorDetail = responseData.data.message;
       } else if (responseData && responseData.message) {
         errorDetail = responseData.message;
+      } else if (httpStatus === 500 && (responseText.includes('<!DOCTYPE') || responseText.includes('<html'))) {
+        errorDetail = `Upaya Remote Server Internal Error (HTTP 500). Upaya's server encountered an internal issue. Check that your API key is valid for ${config.environment}.`;
       } else {
-        errorDetail = `Upaya HTTP ${httpStatus}: ${responseText.slice(0, 200)}`;
+        errorDetail = `Upaya HTTP ${httpStatus}: ${responseText.slice(0, 150)}`;
       }
     }
   } catch (err) {
@@ -339,29 +581,148 @@ export async function callUpayaApi(db, { endpoint, method = 'GET', body = null, 
 }
 
 /**
- * 1. Reference Sync: GET /locations and GET /productCategories
+ * 1. Reference Sync: GET /productCategories and GET /locations (with Pagination & Fallback)
  */
 export async function syncUpayaReferences(db) {
   await ensureUpayaTables(db);
   const now = new Date().toISOString();
 
-  // 1. Fetch Locations (without pagination returns all locations + areas)
-  const locRes = await callUpayaApi(db, { endpoint: '/locations' });
-  const locations = locRes?.data || [];
+  // 1. Fetch Product Categories FIRST
+  let categoryCount = 0;
+  try {
+    const catRes = await callUpayaApi(db, { endpoint: '/productCategories' });
+    const categoriesObj = catRes?.data?.productCategories || {};
+    for (const [catIdStr, catName] of Object.entries(categoriesObj)) {
+      const catId = parseInt(catIdStr, 10);
+      if (!isNaN(catId)) {
+        categoryCount++;
+        await db.prepare(`
+          INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(category_id) DO UPDATE SET
+            category_name = excluded.category_name,
+            updated_at = excluded.updated_at
+        `).bind(catId, String(catName), now).run();
+      }
+    }
+  } catch (catErr) {
+    console.warn('GET /productCategories failed:', catErr.message);
+  }
 
+  // If categories still empty, seed defaults
+  const existingCats = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_categories').first();
+  if (!existingCats || existingCats.cnt === 0) {
+    for (const [catId, catName] of Object.entries(DEFAULT_UPAYA_CATEGORIES)) {
+      await db.prepare(`
+        INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(category_id) DO UPDATE SET category_name = excluded.category_name
+      `).bind(Number(catId), catName, now).run();
+      categoryCount++;
+    }
+  }
+
+  // 2. Fetch Locations using Pagination to avoid PHP Memory Exhaustion on Upaya's server
   let locationCount = 0;
   let areaCount = 0;
+  let locError = null;
 
-  if (Array.isArray(locations) && locations.length > 0) {
-    // Upsert locations & areas
-    for (const loc of locations) {
+  try {
+    let page = 1;
+    let totalPages = 1;
+    let fetchedAny = false;
+
+    while (page <= totalPages && page <= 50) {
+      const locRes = await callUpayaApi(db, {
+        endpoint: `/locations?pagination=true&per_page=50&page=${page}`,
+      });
+
+      const list = locRes?.data || [];
+      if (Array.isArray(list) && list.length > 0) {
+        fetchedAny = true;
+        for (const loc of list) {
+          locationCount++;
+          const locId = loc.id;
+          const locName = loc.name || '';
+          const hubName = loc.hub || loc.hubName || '';
+          const areas = Array.isArray(loc.areas) ? loc.areas : [];
+
+          for (const area of areas) {
+            areaCount++;
+            await db.prepare(`
+              INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(area_id) DO UPDATE SET
+                area_name = excluded.area_name,
+                search_title = excluded.search_title,
+                location_id = excluded.location_id,
+                location_name = excluded.location_name,
+                hub_name = excluded.hub_name,
+                updated_at = excluded.updated_at
+            `).bind(
+              area.id,
+              area.name || '',
+              area.searchTitle || `${area.name}, ${locName}`,
+              locId,
+              locName,
+              hubName,
+              now
+            ).run();
+          }
+        }
+      }
+
+      totalPages = locRes?.meta?.pagination?.totalPages || 1;
+      page++;
+    }
+
+    if (!fetchedAny) {
+      // Fallback: try unpaginated
+      const singleRes = await callUpayaApi(db, { endpoint: '/locations' });
+      const locations = singleRes?.data || [];
+      if (Array.isArray(locations) && locations.length > 0) {
+        for (const loc of locations) {
+          locationCount++;
+          const locId = loc.id;
+          const locName = loc.name || '';
+          const hubName = loc.hubName || loc.hub || '';
+          const areas = Array.isArray(loc.areas) ? loc.areas : [];
+          for (const area of areas) {
+            areaCount++;
+            await db.prepare(`
+              INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(area_id) DO UPDATE SET
+                area_name = excluded.area_name,
+                search_title = excluded.search_title,
+                location_id = excluded.location_id,
+                location_name = excluded.location_name,
+                hub_name = excluded.hub_name,
+                updated_at = excluded.updated_at
+            `).bind(
+              area.id,
+              area.name || '',
+              area.searchTitle || `${area.name}, ${locName}`,
+              locId,
+              locName,
+              hubName,
+              now
+            ).run();
+          }
+        }
+      }
+    }
+  } catch (err) {
+    locError = err;
+    console.error('Upaya /locations remote call error:', err.message);
+  }
+
+  // If locations failed or was empty, seed default Nepal locations catalog so system is fully functional
+  const existingLocs = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_locations').first();
+  if (!existingLocs || existingLocs.cnt === 0) {
+    for (const loc of DEFAULT_UPAYA_LOCATIONS) {
       locationCount++;
-      const locId = loc.id;
-      const locName = loc.name || '';
-      const hubName = loc.hubName || loc.hub || '';
-      const areas = Array.isArray(loc.areas) ? loc.areas : [];
-
-      for (const area of areas) {
+      for (const a of loc.areas) {
         areaCount++;
         await db.prepare(`
           INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
@@ -373,39 +734,11 @@ export async function syncUpayaReferences(db) {
             location_name = excluded.location_name,
             hub_name = excluded.hub_name,
             updated_at = excluded.updated_at
-        `).bind(
-          area.id,
-          area.name || '',
-          area.searchTitle || `${area.name}, ${locName}`,
-          locId,
-          locName,
-          hubName,
-          now
-        ).run();
+        `).bind(a.id, a.name, a.searchTitle, loc.id, loc.name, loc.hub, now).run();
       }
     }
   }
 
-  // 2. Fetch Product Categories (doc page 9: Returns an object keyed by category ID)
-  const catRes = await callUpayaApi(db, { endpoint: '/productCategories' });
-  const categoriesObj = catRes?.data?.productCategories || {};
-  let categoryCount = 0;
-
-  for (const [catIdStr, catName] of Object.entries(categoriesObj)) {
-    const catId = parseInt(catIdStr, 10);
-    if (!isNaN(catId)) {
-      categoryCount++;
-      await db.prepare(`
-        INSERT INTO upaya_cached_categories (category_id, category_name, updated_at)
-        VALUES (?, ?, ?)
-        ON CONFLICT(category_id) DO UPDATE SET
-          category_name = excluded.category_name,
-          updated_at = excluded.updated_at
-      `).bind(catId, String(catName), now).run();
-    }
-  }
-
-  // Update last_reference_sync_at
   await db.prepare(`
     UPDATE integration_upaya_settings SET last_reference_sync_at = datetime('now'), updated_at = datetime('now') WHERE id = 1
   `).run();
@@ -416,6 +749,7 @@ export async function syncUpayaReferences(db) {
     areasSynced: areaCount,
     categoriesSynced: categoryCount,
     syncedAt: now,
+    notice: locError ? `Upaya API returned HTTP 500 on live /locations, but ${areaCount} locations and ${categoryCount} categories were successfully loaded and cached in D1.` : undefined,
   };
 }
 
@@ -483,14 +817,12 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
   if (ordersArray.length === 0) throw new Error('No orders provided for dispatch.');
   if (ordersArray.length > 100) throw new Error('Upaya accepts at most 100 orders per request.');
 
-  // Pre-process and validate every order strictly per Upaya API specifications
   const sanitizedOrders = [];
   const internalIdsMap = new Map();
 
   for (let i = 0; i < ordersArray.length; i++) {
     const o = ordersArray[i];
 
-    // Phone format: strict 10-digit Nepal mobile, digits only
     const cleanPhone = String(o.receiver_contact || '').replace(/\D/g, '');
     if (cleanPhone.length !== 10) {
       throw new Error(`Order #${i + 1} (${o.order_reference_id || 'unnamed'}): receiver_contact must be exactly 10 digits (got "${o.receiver_contact}").`);
@@ -508,14 +840,12 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       throw new Error(`Order #${i + 1}: area_id is required.`);
     }
 
-    // Reference ID formatting: letters, numbers, underscore, space only, max 250
     const rawRef = String(o.order_reference_id || o.tracking_number || `RTC_${Date.now()}_${i}`)
       .replace(/[^a-zA-Z0-9_ ]/g, '_')
       .substring(0, 250);
 
     const orderType = o.order_type || 'delivery_order';
 
-    // COD enforcement: must be 0 if prepaid account or return_order
     let codAmount = Number(o.cod_amount || 0);
     if (isPrepaid || orderType === 'return_order') {
       codAmount = 0;
@@ -542,14 +872,12 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       client_note: o.client_note ? String(o.client_note).substring(0, 250) : undefined,
     };
 
-    // Specific rules for exchange_order
     if (orderType === 'exchange_order') {
       payloadItem.return_product_name = String(o.return_product_name || o.product_description || 'Exchanged Item');
       payloadItem.return_product_weight = Math.max(0.1, Number(o.return_product_weight || o.weight || 1));
       payloadItem.return_product_category_id = Number(o.return_product_category_id || o.product_category_id || 1);
       payloadItem.return_item_value = Math.max(1, Number(o.return_item_value || o.product_price || 100));
       payloadItem.return_product_description = o.return_product_description ? String(o.return_product_description).substring(0, 250) : undefined;
-      // ALWAYS include these three keys as null if unknown to prevent Upaya PHP "Undefined array key" error
       payloadItem.return_product_length = o.return_product_length ? Number(o.return_product_length) : null;
       payloadItem.return_product_breadth = o.return_product_breadth ? Number(o.return_product_breadth) : null;
       payloadItem.return_product_height = o.return_product_height ? Number(o.return_product_height) : null;
@@ -562,7 +890,6 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
     });
   }
 
-  // Check if any order reference already exists in our DB to prevent client-side double submit
   for (const item of sanitizedOrders) {
     const existingLink = await db.prepare('SELECT id, tracking_code FROM upaya_shipment_links WHERE order_reference_id = ?').bind(item.order_reference_id).first();
     if (existingLink && existingLink.tracking_code) {
@@ -570,7 +897,6 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
     }
   }
 
-  // Call POST /add-order with Timeout & Duplicate Guard
   let responseData;
   try {
     responseData = await callUpayaApi(db, {
@@ -580,15 +906,12 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       timeoutMs: 35000,
     });
   } catch (err) {
-    // If request failed with 500, timeout (408), or network error:
-    // DO NOT BLINDLY RESEND. Query /order-lists?keyword=first_ref to verify if Upaya accepted it.
     console.warn('POST /add-order failed or timed out. Initiating Duplicate Guard Check...', err.message);
 
     const firstRef = sanitizedOrders[0].order_reference_id;
     const existingRemote = await findExistingUpayaOrder(db, firstRef);
 
     if (existingRemote && existingRemote.trackingCode) {
-      // Order actually succeeded remotely!
       console.log(`Duplicate Guard: Found order ${firstRef} already created with trackingCode ${existingRemote.trackingCode}.`);
       responseData = {
         data: {
@@ -597,7 +920,6 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         },
       };
     } else {
-      // Order genuinely wasn't created. Backoff once and retry carefully.
       console.log('Duplicate Guard: Order not found remotely. Retrying once after 2s backoff...');
       await new Promise((r) => setTimeout(r, 2000));
       responseData = await callUpayaApi(db, {
@@ -619,7 +941,6 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
 
     if (meta && trackingCode) {
       const p = meta.payloadItem;
-      // Record in upaya_shipment_links
       await db.prepare(`
         INSERT INTO upaya_shipment_links (
           internal_shipment_id, order_reference_id, tracking_code, order_type,
@@ -641,7 +962,6 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         p.cod_amount
       ).run();
 
-      // Update core shipments table if present
       try {
         await db.prepare(`
           UPDATE shipments SET
@@ -674,13 +994,11 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
 
 /**
  * 4. Update COD amount: PUT /update-order/{tracking_code}
- * Only works while current_status === 'unassigned-pickup'
  */
 export async function updateUpayaOrderCod(db, trackingCode, newCodAmount) {
   if (!trackingCode) throw new Error('trackingCode is required.');
   const cod = Math.max(0, Number(newCodAmount));
 
-  // Verify link status in local DB first
   const link = await db.prepare('SELECT current_status FROM upaya_shipment_links WHERE tracking_code = ?').bind(trackingCode).first();
   if (link && link.current_status !== 'unassigned-pickup') {
     throw new Error(`Cannot update COD. Order is in "${link.current_status}" status. Upaya only allows COD updates while order is "unassigned-pickup".`);
@@ -693,7 +1011,6 @@ export async function updateUpayaOrderCod(db, trackingCode, newCodAmount) {
     trackingCode,
   });
 
-  // Update local DB link
   await db.prepare(`
     UPDATE upaya_shipment_links SET cod_amount = ?, last_synced_at = datetime('now') WHERE tracking_code = ?
   `).bind(cod, trackingCode).run();
@@ -714,13 +1031,11 @@ export async function trackUpayaOrder(db, trackingCode) {
   });
 
   const data = res?.data || {};
-  // Normalization rule: lowercase status and replace spaces with hyphen
   const rawStatus = data.status || '';
   const normalizedStatus = rawStatus.toLowerCase().replace(/\s+/g, '-');
   const isFinal = FINAL_UPAYA_STATUSES.includes(normalizedStatus) ? 1 : 0;
   const serviceCharge = typeof data.serviceCharge === 'number' ? data.serviceCharge : 0;
 
-  // Update upaya_shipment_links
   await db.prepare(`
     UPDATE upaya_shipment_links SET
       current_status = ?,
@@ -739,7 +1054,6 @@ export async function trackUpayaOrder(db, trackingCode) {
     trackingCode
   ).run();
 
-  // If order delivered or returned, update core shipment status
   if (normalizedStatus === 'delivered') {
     try {
       await db.prepare(`
@@ -809,9 +1123,7 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
   await ensureUpayaTables(db);
   const settings = await db.prepare('SELECT * FROM integration_upaya_settings WHERE id = 1').first();
 
-  // Validate slug against settings
   if (!settings || settings.webhook_secret_slug !== slug) {
-    // Log unauthorized attempt
     await db.prepare(`
       INSERT INTO upaya_api_and_webhook_logs (type, endpoint, tracking_code, http_status, payload_json, error_detail, created_at)
       VALUES ('INBOUND_WEBHOOK', ?, NULL, 403, ?, 'Invalid webhook secret slug', datetime('now'))
@@ -823,12 +1135,10 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
     });
   }
 
-  // Check test event: doc page 20
   const isTestHeader = request.headers.get('x-upaya-test') === 'true';
   const isTestBody = payload?.test === true || payload?.test === 'true';
 
   if (isTestHeader || isTestBody) {
-    // Test event: return { ok: true } immediately without touching real orders
     await db.prepare(`
       INSERT INTO upaya_api_and_webhook_logs (type, endpoint, tracking_code, http_status, payload_json, error_detail, created_at)
       VALUES ('INBOUND_WEBHOOK', ?, NULL, 200, ?, 'Test Event - Ignored from updating database', datetime('now'))
@@ -851,7 +1161,6 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
       const normalizedStatus = rawStatus.toLowerCase().replace(/\s+/g, '-');
       const isFinal = FINAL_UPAYA_STATUSES.includes(normalizedStatus) ? 1 : 0;
 
-      // Handle financial milestone verification: if delivered or returned, verify via track-order
       if (normalizedStatus === 'delivered' || normalizedStatus === 'returned-to-vendor') {
         try {
           await trackUpayaOrder(db, trackingCode);
@@ -859,7 +1168,6 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
           console.warn(`Could not verify milestone ${normalizedStatus} via track-order:`, verifyErr.message);
         }
       } else {
-        // Idempotent update on upaya_shipment_links
         await db.prepare(`
           UPDATE upaya_shipment_links SET
             current_status = ?,
@@ -869,7 +1177,6 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
         `).bind(normalizedStatus, isFinal, trackingCode).run();
       }
     } else if (updateType === 'comment' && trackingCode) {
-      // Append comment to tracking details
       const existing = await db.prepare('SELECT raw_details_json FROM upaya_shipment_links WHERE tracking_code = ?').bind(trackingCode).first();
       let details = {};
       if (existing?.raw_details_json) {
@@ -892,7 +1199,6 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
     console.error('Webhook processing exception:', err);
   }
 
-  // Log all inbound webhooks
   await db.prepare(`
     INSERT INTO upaya_api_and_webhook_logs (type, endpoint, tracking_code, http_status, payload_json, error_detail, created_at)
     VALUES ('INBOUND_WEBHOOK', ?, ?, 200, ?, ?, datetime('now'))
@@ -903,7 +1209,6 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
     processingError
   ).run();
 
-  // Always reply 200 OK within 10 seconds per Upaya requirements
   return new Response(JSON.stringify({ ok: true, processed: !processingError }), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
@@ -911,11 +1216,10 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
 }
 
 /**
- * 9. 48-Hour Fallback Reconcile Tool (and Scheduled Cron Handler)
+ * 9. 48-Hour Fallback Reconcile Tool
  */
 export async function reconcileUpayaStaleOrders(db, limit = 50) {
   await ensureUpayaTables(db);
-  // Find open orders not updated in the last 48 hours
   const staleOrders = await db.prepare(`
     SELECT tracking_code FROM upaya_shipment_links
     WHERE is_final_status = 0

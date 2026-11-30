@@ -207,13 +207,25 @@ export function UpayaSettingsPage() {
   const handleSyncReferences = async () => {
     setIsSyncingRef(true);
     setRefSyncResult(null);
+    setFeedback(null);
     try {
       const res = await upayaApi.syncReferences();
       setRefSyncResult(res);
       setLastReferenceSyncAt(res.syncedAt);
       loadCategories();
+      if (res.notice) {
+        setFeedback({ type: 'warning', message: res.notice });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: `Successfully synchronized ${res.locationsSynced} locations, ${res.areasSynced} areas, and ${res.categoriesSynced} categories into D1!`,
+        });
+      }
     } catch (err) {
-      alert('Reference sync failed: ' + err.message);
+      setFeedback({
+        type: 'error',
+        message: err.message || 'Reference sync failed. Please check your Upaya API key and environment.',
+      });
     } finally {
       setIsSyncingRef(false);
     }
@@ -806,6 +818,26 @@ export function UpayaSettingsPage() {
               </button>
             </div>
           </div>
+
+          {feedback && (
+            <div
+              style={{
+                marginBottom: '16px',
+                padding: '12px 16px',
+                borderRadius: '8px',
+                fontSize: '13px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                background: feedback.type === 'success' ? '#f0fdf4' : feedback.type === 'warning' ? '#fffbeb' : '#fef2f2',
+                color: feedback.type === 'success' ? '#166534' : feedback.type === 'warning' ? '#b45309' : '#991b1b',
+                border: `1px solid ${feedback.type === 'success' ? '#86efac' : feedback.type === 'warning' ? '#fcd34d' : '#fca5a5'}`,
+              }}
+            >
+              {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
+              <span>{feedback.message}</span>
+            </div>
+          )}
 
           {refSyncResult && (
             <div style={{ padding: '12px 16px', borderRadius: '8px', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', marginBottom: '20px', fontSize: '13px' }}>
