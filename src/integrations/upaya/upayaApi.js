@@ -50,6 +50,12 @@ export const upayaApi = {
     fetchJson('/sync-references', {
       method: 'POST',
     }),
+  getHubs: (query = '') => {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    const qs = params.toString();
+    return fetchJson(`/hubs${qs ? `?${qs}` : ''}`);
+  },
   getLocations: (query = '', hub = '') => {
     const params = new URLSearchParams();
     if (query) params.set('q', query);
