@@ -7,6 +7,7 @@ import { printShipmentLabel } from '../../utils/print';
 import { AddressFields } from '../common/AddressFields';
 import { parseNepalAddress, formatNepalAddress } from '../../utils/nepalAddressData';
 import { Check } from 'lucide-react';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 
 export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null, onDone = null }) {
   const effectiveBranchId = presetBranchId || defaultBranchId;
@@ -388,22 +389,21 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
       <div className="form-row">
         {/* Origin Branch (Mandatory) */}
         {!presetBranchId ? (
-          <label>
-            Origin Branch (Sender Branch) *
-            <select
+          <div>
+            <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', fontWeight: 600 }}>
+              Origin Branch (Sender Branch) *
+            </label>
+            <SearchableBranchFilter
               value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
+              onChange={(val) => setBranchId(val)}
+              branches={activeBranchesList}
+              extraOptions={[{ id: 'hq', name: 'Head Office (HQ)' }]}
+              showAllOption={false}
+              placeholder="-- Select Origin Branch * --"
+              height="38px"
               required
-            >
-              <option value="">-- Select Origin Branch * --</option>
-              <option value="hq">Head Office (HQ)</option>
-              {activeBranchesList.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
         ) : (
           <label>
             Origin Branch (Sender Branch) *
@@ -417,47 +417,47 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
         )}
 
         {/* Destination Branch (Receiver Branch) (Mandatory) */}
-        <label>
-          Destination Branch (Receiver Branch) *
-          <select
+        <div>
+          <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', fontWeight: 600 }}>
+            Destination Branch (Receiver Branch) *
+          </label>
+          <SearchableBranchFilter
             value={destBranchId}
-            onChange={(e) => {
-              setDestBranchId(e.target.value);
+            onChange={(val) => {
+              setDestBranchId(val);
               if (deliveryMode === 'branch_to_branch') {
-                const targetB = e.target.value === 'hq' ? { name: 'Head Office (HQ)' } : findBranch(e.target.value);
+                const targetB = val === 'hq' ? { name: 'Head Office (HQ)' } : findBranch(val);
                 if (targetB) {
                   setDeliveryAddress(`${targetB.name} Counter Collection`);
                 }
               }
             }}
+            branches={activeBranchesList}
+            extraOptions={[{ id: 'hq', name: 'Head Office (HQ)' }]}
+            showAllOption={false}
+            placeholder="-- Select Destination Branch * --"
+            height="38px"
             required
-          >
-            <option value="">-- Select Destination Branch * --</option>
-            <option value="hq">Head Office (HQ)</option>
-            {activeBranchesList.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
       </div>
 
       {/* Inter-Branch Transfer Transit Hub (Optional) */}
-      <label style={{ marginTop: '2px' }}>
-        Inter-Branch Transfer Route / Transit Hub (Optional)
-        <select
+      <div style={{ marginTop: '6px' }}>
+        <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', fontWeight: 500 }}>
+          Inter-Branch Transfer Route / Transit Hub (Optional)
+        </label>
+        <SearchableBranchFilter
           value={transitBranchId}
-          onChange={(e) => setTransitBranchId(e.target.value)}
-        >
-          <option value="">Direct dispatch between Origin & Destination</option>
-          {transitOptions.map((b) => (
-            <option key={b.id} value={b.id}>
-              Via {b.name} (Transit Hub)
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={(val) => setTransitBranchId(val === 'all' ? '' : val)}
+          branches={transitOptions}
+          showAllOption={true}
+          allLabel="Direct dispatch between Origin & Destination"
+          allValue=""
+          placeholder="Select Transit Hub (Optional)..."
+          height="38px"
+        />
+      </div>
 
       {/* Destination Branch Coverage Information */}
       {destBranch && (

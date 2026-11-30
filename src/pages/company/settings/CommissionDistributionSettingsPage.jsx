@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useCompany } from '../../../context/CompanyContext';
 import { d1Api } from '../../../utils/d1Api';
+import { SearchableBranchFilter } from '../../../components/common/SearchableBranchFilter';
 
 export function CommissionDistributionSettingsPage() {
   const { company, branches = [] } = useCompany();
@@ -543,27 +544,15 @@ export function CommissionDistributionSettingsPage() {
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#dc2626', marginBottom: '6px' }}>
                     Select Override Branch *
                   </label>
-                  <select
+                  <SearchableBranchFilter
                     value={branchId}
-                    onChange={(e) => setBranchId(e.target.value)}
+                    onChange={(val) => setBranchId(val)}
+                    branches={branches}
+                    showAllOption={false}
+                    placeholder="Choose Branch / Hub to override..."
+                    height="38px"
                     required
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      border: '1.5px solid #dc2626',
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      boxSizing: 'border-box',
-                    }}
-                  >
-                    <option value="">-- Choose Branch / Hub to override --</option>
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} ({b.code || `ID #${b.id}`}) - {b.branch_type || 'Branch'}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               )}
             </div>

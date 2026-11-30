@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { Network, Building2, CheckCircle2, AlertCircle, ShieldCheck, ChevronRight } from 'lucide-react';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 
 function normalizeTier(t) {
   if (t === 0 || t === '0' || t === 'CENTRAL' || t === 'CENTRAL_OFFICE') return 'CENTRAL_OFFICE';
@@ -299,26 +300,14 @@ export function BranchHierarchyQuickModal({ branch, onDone }) {
           </div>
         ) : (
           <>
-            <select
+            <SearchableBranchFilter
               value={parentBranchId}
-              onChange={(e) => setParentBranchId(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                fontWeight: 600,
-                fontSize: '13px',
-              }}
-            >
-              <option value="">-- Select Parent Hub / Branch --</option>
-              {eligibleParentOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.name} {opt.branch_code ? `(${opt.branch_code})` : ''} • ID: {opt.id}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setParentBranchId(val === 'all' ? '' : val)}
+              branches={eligibleParentOptions}
+              showAllOption={false}
+              placeholder="-- Select Parent Hub / Branch --"
+              height="38px"
+            />
             <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
               {eligibleParentOptions.length} eligible parent hubs available (loops excluded).
             </div>

@@ -27,6 +27,7 @@ import {
   Calendar,
   AlertCircle,
 } from 'lucide-react';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 
 /**
  * Customer Detail Modal
@@ -866,31 +867,16 @@ export function CompanyCustomerListPage() {
               >
                 Branch / Hub
               </label>
-              <select
+              <SearchableBranchFilter
                 value={draftBranch}
-                onChange={(e) => setDraftBranch(e.target.value)}
-                style={{
-                  width: '100%',
-                  height: '38px',
-                  padding: '0 10px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '12.5px',
-                  color: '#1e293b',
-                  background: '#ffffff',
-                  fontWeight: 500,
-                  outline: 'none',
-                }}
-              >
-                <option value="all">Select Branch (All)</option>
-                {branches
-                  .filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')
-                  .map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-              </select>
+                onChange={(val) => setDraftBranch(val)}
+                branches={branches.filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')}
+                showAllOption={true}
+                allLabel="Select Branch (All)"
+                allValue="all"
+                placeholder="Search branch or hub..."
+                height="38px"
+              />
             </div>
 
             {/* 3. Order Activity Dropdown */}

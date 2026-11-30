@@ -21,6 +21,7 @@ import {
 import { useCompany } from '../../context/CompanyContext';
 import { d1Api } from '../../utils/d1Api';
 import { isVendorVerified } from '../../utils/helpers';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 
 export function VendorPickupRequestModal({
   currentCustomer,
@@ -672,28 +673,15 @@ export function VendorPickupRequestModal({
               <MapPin size={15} color="#dc2626" />
               <span>Assigned Pickup Branch (Hub) <span style={{ color: '#dc2626' }}>*</span></span>
             </label>
-            <select
+            <SearchableBranchFilter
               value={branchId}
-              onChange={(e) => setBranchId(Number(e.target.value))}
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                fontSize: '13px',
-                border: '1.5px solid #cbd5e1',
-                borderRadius: '6px',
-                background: '#ffffff',
-                color: '#0f172a',
-                fontWeight: 600,
-                boxSizing: 'border-box',
-                outline: 'none',
-              }}
-            >
-              {activeBranches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.district || b.city || 'Nepal'})
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setBranchId(val ? Number(val) : '')}
+              branches={activeBranches}
+              showAllOption={false}
+              placeholder="Select Assigned Pickup Branch (Hub)..."
+              height="38px"
+              required
+            />
           </div>
 
           <div>

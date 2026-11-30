@@ -34,6 +34,7 @@ import 'leaflet/dist/leaflet.css';
 import { useCompany } from '../../context/CompanyContext';
 import { d1Api } from '../../utils/d1Api';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import { useNavigate } from 'react-router-dom';
 
 // Color map for duty statuses
@@ -1020,22 +1021,16 @@ export function CompanyGpsLiveMapPage() {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                <select
+                <SearchableBranchFilter
                   value={branchFilter}
-                  onChange={(e) => setBranchFilter(e.target.value)}
-                  style={{
-                    fontSize: '11px',
-                    padding: '4px 6px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                    outline: 'none',
-                  }}
-                >
-                  {branchOptions.map((b) => (
-                    <option key={b.value} value={b.value}>{b.label}</option>
-                  ))}
-                </select>
+                  onChange={(val) => setBranchFilter(val)}
+                  branches={(branches || []).filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')}
+                  showAllOption={true}
+                  allLabel="All Branches"
+                  allValue="all"
+                  placeholder="Filter branch..."
+                  height="30px"
+                />
 
                 <select
                   value={statusFilter}

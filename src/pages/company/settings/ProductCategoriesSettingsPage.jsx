@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useCompany } from '../../../context/CompanyContext';
 import { useModal } from '../../../context/ModalContext';
 import { d1Api } from '../../../utils/d1Api';
+import { SearchableBranchFilter } from '../../../components/common/SearchableBranchFilter';
 import {
   Plus,
   Edit2,
@@ -391,34 +392,28 @@ export function ProductCategoriesSettingsPage() {
             <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
               Origin Branch
             </label>
-            <select
+            <SearchableBranchFilter
               value={testOriginBranchId}
-              onChange={(e) => setTestOriginBranchId(e.target.value)}
-              style={{ width: '100%', height: '34px', fontSize: '12.5px', borderRadius: '6px', border: '1px solid #cbd5e1', padding: '0 8px', background: '#fff' }}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.district || 'Branch'})
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setTestOriginBranchId(val)}
+              branches={branches}
+              showAllOption={false}
+              placeholder="Select Origin Branch..."
+              height="34px"
+            />
           </div>
 
           <div>
             <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
               Destination Branch
             </label>
-            <select
+            <SearchableBranchFilter
               value={testDestBranchId}
-              onChange={(e) => setTestDestBranchId(e.target.value)}
-              style={{ width: '100%', height: '34px', fontSize: '12.5px', borderRadius: '6px', border: '1px solid #cbd5e1', padding: '0 8px', background: '#fff' }}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.district || 'Branch'})
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setTestDestBranchId(val)}
+              branches={branches}
+              showAllOption={false}
+              placeholder="Select Dest Branch..."
+              height="34px"
+            />
           </div>
 
           <div>

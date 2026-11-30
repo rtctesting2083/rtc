@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useCompany } from '../../../context/CompanyContext';
 import { useModal } from '../../../context/ModalContext';
+import { SearchableBranchFilter } from '../../../components/common/SearchableBranchFilter';
 
 export function LandmarksSettingsPage() {
   const { landmarks, branches, addLandmark, deleteLandmark, findBranch } = useCompany();
@@ -52,15 +53,17 @@ export function LandmarksSettingsPage() {
         Group common landmark names under each branch so vendors can view coverage areas and pick recognizable locations quickly when booking orders.
       </div>
 
-      <div className="filters">
-        <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)}>
-          <option value="">All branches</option>
-          {branches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
+      <div className="filters" style={{ maxWidth: '340px' }}>
+        <SearchableBranchFilter
+          value={branchFilter}
+          onChange={(val) => setBranchFilter(val === 'all' ? '' : val)}
+          branches={branches}
+          showAllOption={true}
+          allLabel="All branches"
+          allValue=""
+          placeholder="Filter by branch..."
+          height="36px"
+        />
       </div>
 
       <table>
@@ -123,16 +126,20 @@ function AddLandmarkModal({ branches, onAdd, onClose }) {
 
   return (
     <form onSubmit={handleSubmit}>
-      <label>
-        Branch *
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)} required>
-          {branches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div style={{ marginBottom: '14px' }}>
+        <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', fontWeight: 500 }}>
+          Branch *
+        </label>
+        <SearchableBranchFilter
+          value={branchId}
+          onChange={(val) => setBranchId(val)}
+          branches={branches}
+          showAllOption={false}
+          placeholder="Select Branch *"
+          height="38px"
+          required
+        />
+      </div>
       <label>
         Landmark Name *
         <input

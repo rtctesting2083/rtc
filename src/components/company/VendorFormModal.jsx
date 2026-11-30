@@ -3,6 +3,7 @@ import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { AddressFields } from '../common/AddressFields';
 import { DocumentUpload } from '../common/DocumentUpload';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 import { isValidMobile, isValidEmail, emptyAddress } from '../../utils/helpers';
 import { VENDOR_DOCUMENTS } from '../../utils/constants';
 
@@ -306,21 +307,17 @@ export function VendorFormModal({
             <label style={labelStyle}>
               Assigned Origin Branch / Hub
             </label>
-            <select
-              style={inputStyle}
+            <SearchableBranchFilter
               value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
+              onChange={(val) => setBranchId(val === 'all' ? '' : val)}
+              branches={(branches || []).filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')}
+              showAllOption={true}
+              allLabel="No specific branch (Select nearest hub)"
+              allValue=""
+              placeholder="Select Assigned Hub..."
               disabled={lockedBranch}
-            >
-              <option value="">No specific branch (Select nearest hub)</option>
-              {(branches || [])
-                .filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')
-                .map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-            </select>
+              height="38px"
+            />
           </div>
 
           {/* Vendor Type */}

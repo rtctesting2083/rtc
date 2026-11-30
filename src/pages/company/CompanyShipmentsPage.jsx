@@ -46,6 +46,7 @@ import { ConfirmSoftDeleteModal } from '../../components/common/ConfirmSoftDelet
 import { CancelOrderModal } from '../../components/company/CancelOrderModal';
 import { RestoreDeletedOrdersModal } from '../../components/company/RestoreDeletedOrdersModal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import { printShipmentLabel } from '../../utils/print';
 import {
   fmtMoney,
@@ -91,364 +92,6 @@ const formatVendorProfileAddress = (v) => {
   }
   return '';
 };
-
-// ── Searchable Branch Filter with Input Directly Within the Box ──
-function SearchableBranchFilter({
-  value,
-  onChange,
-  branches = [],
-  placeholder = 'Select Branch',
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const wrapperRef = useRef(null);
-  const inputRef = useRef(null);
-
-  const selectedBranch = useMemo(() => {
-    if (!value || value === 'all') return null;
-    const target = String(value).toLowerCase().trim();
-    const targetClean = cleanBranchStr(value);
-    return branches.find(
-      (b) =>
-        String(b.id) === target ||
-        b.name?.toLowerCase().trim() === target ||
-        cleanBranchStr(b.name) === targetClean ||
-        (targetClean.length > 3 && (cleanBranchStr(b.name).includes(targetClean) || targetClean.includes(cleanBranchStr(b.name))))
-    );
-  }, [branches, value]);
-
-  // Keep input display in sync with selected value when dropdown is closed
-  useEffect(() => {
-    if (!isOpen) {
-      if (selectedBranch) {
-        setQuery(selectedBranch.name);
-      } else if (value && value !== 'all') {
-        setQuery(value);
-      } else {
-        setQuery('');
-      }
-    }
-  }, [selectedBranch, value, isOpen]);
-
-  // Close when clicking outside
-  useEffect(() => {
-    function handleClickOutside(e) {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-        setIsOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  // Filter branches by branch name, district, province, municipality, or code
-  const filteredBranches = useMemo(() => {
-    if (!query.trim() || (selectedBranch && query.trim() === selectedBranch.name?.trim())) {
-      return branches;
-    }
-    const q = cleanBranchStr(query);
-    return branches.filter((b) => {
-      const name = cleanBranchStr(b.name);
-      const district = cleanBranchStr(b.district || b.address?.district);
-      const province = cleanBranchStr(b.province || b.address?.province);
-      const municipality = cleanBranchStr(b.municipality || b.address?.municipality);
-      const code = cleanBranchStr(b.code);
-      return (
-        name.includes(q) ||
-        district.includes(q) ||
-        province.includes(q) ||
-        municipality.includes(q) ||
-        code.includes(q) ||
-        q.includes(name) ||
-        (district && q.includes(district))
-      );
-    });
-  }, [branches, query, selectedBranch]);
-
-  const handleSelect = (branch) => {
-    if (!branch || branch === 'all') {
-      onChange('all', null);
-      setQuery('');
-    } else {
-      const bName = typeof branch === 'string' ? branch : branch.name;
-      onChange(bName, typeof branch === 'object' ? branch : null);
-      setQuery(bName);
-    }
-    setIsOpen(false);
-  };
-
-  const handleClear = (e) => {
-    e.stopPropagation();
-    onChange('all', null);
-    setQuery('');
-    setIsOpen(false);
-    inputRef.current?.focus();
-  };
-
-  return (
-    <div
-      ref={wrapperRef}
-      style={{
-        position: 'relative',
-        width: '100%',
-      }}
-    >
-      <div
-        onClick={() => {
-          setIsOpen(true);
-          inputRef.current?.focus();
-        }}
-        style={{
-          position: 'relative',
-          display: 'flex',
-          alignItems: 'center',
-          width: '100%',
-          cursor: 'pointer',
-        }}
-      >
-        <Search
-          size={13}
-          style={{
-            position: 'absolute',
-            left: '9px',
-            color: '#94a3b8',
-            pointerEvents: 'none',
-          }}
-        />
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          placeholder={placeholder}
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsOpen(true);
-          }}
-          onFocus={() => {
-            setIsOpen(true);
-            if (selectedBranch && query === selectedBranch.name) {
-              inputRef.current?.select();
-            }
-          }}
-          onChange={(e) => {
-            const val = e.target.value;
-            setQuery(val);
-            if (!isOpen) setIsOpen(true);
-            if (!val.trim()) {
-              onChange('all', null);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setIsOpen(false);
-            } else if (e.key === 'Enter') {
-              e.preventDefault();
-              if (filteredBranches.length > 0) {
-                handleSelect(filteredBranches[0]);
-              } else if (query.trim()) {
-                handleSelect(query.trim());
-              }
-              setIsOpen(false);
-            } else if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              if (!isOpen) setIsOpen(true);
-            }
-          }}
-          style={{
-            width: '100%',
-            height: '34px',
-            background: '#ffffff',
-            border: isOpen ? '1px solid var(--theme-color, #dc2626)' : '1px solid #cbd5e1',
-            borderRadius: '6px',
-            paddingLeft: '28px',
-            paddingRight: (selectedBranch || query) ? '44px' : '26px',
-            fontSize: '12px',
-            fontWeight: selectedBranch && query === selectedBranch.name ? 600 : 400,
-            color: '#1e293b',
-            outline: 'none',
-            boxSizing: 'border-box',
-            boxShadow: isOpen ? '0 0 0 2px rgba(220, 38, 38, 0.12)' : 'none',
-            transition: 'all 0.15s ease',
-            textOverflow: 'ellipsis',
-          }}
-        />
-
-        {/* Clear and Dropdown Arrow actions */}
-        <div
-          style={{
-            position: 'absolute',
-            right: '7px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '2px',
-          }}
-        >
-          {(selectedBranch || query) && (
-            <button
-              type="button"
-              onClick={handleClear}
-              title="Clear Branch"
-              style={{
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: '#94a3b8',
-                padding: '2px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: '50%',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.color = '#dc2626')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = '#94a3b8')}
-            >
-              <X size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsOpen((prev) => !prev);
-              inputRef.current?.focus();
-            }}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: '#64748b',
-              padding: '2px',
-              fontSize: '10px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              transform: isOpen ? 'rotate(180deg)' : 'none',
-              transition: 'transform 0.15s ease',
-            }}
-          >
-            ▼
-          </button>
-        </div>
-      </div>
-
-      {/* Dropdown Options List */}
-      {isOpen && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            left: 0,
-            right: 0,
-            minWidth: '280px',
-            background: '#ffffff',
-            border: '1px solid #cbd5e1',
-            borderRadius: '8px',
-            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-            zIndex: 99999,
-            overflow: 'hidden',
-          }}
-        >
-          {query.trim() && (
-            <div
-              style={{
-                padding: '6px 12px',
-                background: '#f8fafc',
-                borderBottom: '1px solid #f1f5f9',
-                fontSize: '11px',
-                color: '#64748b',
-                display: 'flex',
-                justifyContent: 'space-between',
-              }}
-            >
-              <span>{filteredBranches.length} branch{filteredBranches.length === 1 ? '' : 'es'} found</span>
-              <span style={{ color: 'var(--theme-color, #dc2626)', fontWeight: 600 }}>Filtering: "{query}"</span>
-            </div>
-          )}
-
-          <div
-            style={{
-              maxHeight: '220px',
-              overflowY: 'auto',
-              padding: '4px 0',
-            }}
-          >
-            {/* All Branches option */}
-            <div
-              onClick={() => handleSelect('all')}
-              style={{
-                padding: '7px 12px',
-                fontSize: '12px',
-                cursor: 'pointer',
-                background: !selectedBranch ? '#f1f5f9' : 'transparent',
-                fontWeight: !selectedBranch ? 600 : 400,
-                color: !selectedBranch ? 'var(--theme-color, #dc2626)' : '#475569',
-                borderBottom: '1px dashed #f1f5f9',
-              }}
-              onMouseEnter={(e) => {
-                if (selectedBranch) e.currentTarget.style.background = '#f8fafc';
-              }}
-              onMouseLeave={(e) => {
-                if (selectedBranch) e.currentTarget.style.background = 'transparent';
-              }}
-            >
-              All Branches
-            </div>
-
-            {filteredBranches.length > 0 ? (
-              filteredBranches.map((b) => {
-                const isSelected = selectedBranch && String(selectedBranch.id) === String(b.id);
-                const dist = b.district || b.address?.district || '';
-                const prov = b.province || b.address?.province || '';
-                return (
-                  <div
-                    key={b.id}
-                    onClick={() => handleSelect(b)}
-                    style={{
-                      padding: '7px 12px',
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                      background: isSelected ? 'rgba(220, 38, 38, 0.08)' : 'transparent',
-                      color: isSelected ? 'var(--theme-color, #dc2626)' : '#1e293b',
-                      fontWeight: isSelected ? 600 : 500,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '2px',
-                      transition: 'background 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isSelected) e.currentTarget.style.background = '#f8fafc';
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isSelected) e.currentTarget.style.background = 'transparent';
-                    }}
-                  >
-                    <div>{b.name}</div>
-                    {(dist || prov) && (
-                      <div style={{ fontSize: '10.5px', color: '#64748b' }}>
-                        📍 {dist ? `${dist}, ` : ''}{prov || 'Nepal'}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            ) : (
-              <div
-                style={{
-                  padding: '12px',
-                  fontSize: '12px',
-                  color: '#94a3b8',
-                  textAlign: 'center',
-                }}
-              >
-                No branches found matching "{query}"
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function CompanyShipmentsPage({ view }) {
   const {
@@ -4640,26 +4283,15 @@ export function UpdateShipmentStatusModal({ shipment, onClose, onUpdated }) {
             <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
               Current Branch / Location
             </label>
-            <select
+            <SearchableBranchFilter
               value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '8px 10px',
-                fontSize: '12.5px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                outline: 'none',
-                background: '#ffffff',
-              }}
-            >
-              <option value="">Select Location</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedBranchId(val)}
+              branches={branches}
+              allLabel="Select Location"
+              allValue=""
+              placeholder="Search current branch/location..."
+              height="38px"
+            />
           </div>
 
           {/* Status Note / Reason */}
@@ -4873,18 +4505,15 @@ export function BulkUpdateStatusModal({ shipmentIds = [], shipments = [], onClos
             <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
               Set Current Branch (Optional)
             </label>
-            <select
+            <SearchableBranchFilter
               value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              style={{ width: '100%', padding: '8px 10px', fontSize: '12.5px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff' }}
-            >
-              <option value="">(Keep each shipment's current branch)</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedBranchId(val)}
+              branches={branches}
+              allLabel="(Keep each shipment's current branch)"
+              allValue=""
+              placeholder="Search branch hub..."
+              height="38px"
+            />
           </div>
 
           <div>

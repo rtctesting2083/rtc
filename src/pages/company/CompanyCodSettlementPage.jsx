@@ -5,6 +5,7 @@ import { fmtMoney, fmtDate } from '../../utils/helpers';
 import { StatusPill } from '../../components/common/StatusPill';
 import { SettlementDetailReportModal } from '../../components/common/SettlementDetailReportModal';
 import { AdminSettleCodModal } from '../../components/company/AdminSettleCodModal';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import d1Api from '../../utils/d1Api';
 import {
   Banknote,
@@ -876,21 +877,18 @@ export function CompanyCodSettlementPage({ presetBranchId = null }) {
           </label>
 
           {!presetBranchId && (
-            <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
-              Branch Hub
-              <select
+            <div style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
+              <span style={{ display: 'block', marginBottom: '4px' }}>Branch Hub</span>
+              <SearchableBranchFilter
                 value={branchFilter}
-                onChange={(e) => setBranchFilter(e.target.value)}
-                style={{ width: '100%', marginTop: '4px' }}
-              >
-                <option value="">All Branches</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={(val) => setBranchFilter(val)}
+                branches={branches}
+                allLabel="All Branches"
+                allValue=""
+                placeholder="Search branch hub..."
+                height="34px"
+              />
+            </div>
           )}
 
           {activeTab === 'all' && (

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { addressSummary } from '../../utils/helpers';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 
 export function ForwardShipmentModal({ shipmentIds = [], currentBranchId = null, onDone = null }) {
   const { branches, forwardToBranch, bulkForwardToBranch, findBranch } = useCompany();
@@ -49,20 +50,20 @@ export function ForwardShipmentModal({ shipmentIds = [], currentBranchId = null,
         Forwarding <b>{shipmentIds.length}</b> shipment{shipmentIds.length > 1 ? 's' : ''} to destination branch:
       </p>
 
-      <label>
-        Destination Branch *
-        <select
+      <div style={{ marginBottom: '12px' }}>
+        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+          Destination Branch *
+        </label>
+        <SearchableBranchFilter
           value={destBranchId}
-          onChange={(e) => setDestBranchId(e.target.value)}
+          onChange={(val) => setDestBranchId(val)}
+          branches={destinationOptions}
+          showAllOption={false}
+          placeholder="Search destination branch..."
+          height="36px"
           required
-        >
-          {destinationOptions.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-      </label>
+        />
+      </div>
 
       {selectedDest && (
         <div className="coverage-areas-box" style={{ marginTop: '8px' }}>

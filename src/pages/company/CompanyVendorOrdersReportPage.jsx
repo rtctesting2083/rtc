@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { StatusPill } from '../../components/common/StatusPill';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
 import { OrderCommentsModal } from '../../components/common/OrderCommentsSection';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import { printShipmentLabel } from '../../utils/print';
 import { fmtMoney, fmtDate, formatDateTimeAMPM, formatAddressWithDistrictProvince } from '../../utils/helpers';
 import { d1Api } from '../../utils/d1Api';
@@ -783,21 +784,18 @@ export function CompanyVendorOrdersReportPage() {
               <Building2 size={13} />
               <span>Branch Hub</span>
             </label>
-            <select
+            <SearchableBranchFilter
               value={selectedBranchId}
-              onChange={(e) => {
-                setSelectedBranchId(e.target.value);
+              onChange={(val) => {
+                setSelectedBranchId(val);
                 setCurrentPage(1);
               }}
-              className="filter-select-input"
-            >
-              <option value="all">All Branches</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {getCleanHub(b)}
-                </option>
-              ))}
-            </select>
+              branches={branches}
+              allLabel="All Branches"
+              allValue="all"
+              placeholder="Search branch hub..."
+              height="36px"
+            />
           </div>
 
           {/* Status Filter */}

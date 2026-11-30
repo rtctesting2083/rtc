@@ -23,6 +23,7 @@ import {
 import { useCompany } from '../../context/CompanyContext';
 import { d1Api } from '../../utils/d1Api';
 import { isVendorVerified } from '../../utils/helpers';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 
 export function CustomerBulkImportPage() {
   const navigate = useNavigate();
@@ -733,24 +734,15 @@ Anjali Shrestha,9803456789,,REF-9004,Surkhet Road,Nepalgunj Hub,1.0,1850,Cosmeti
                         }}
                       />
                     </td>
-                    <td style={{ padding: '8px 14px' }}>
-                      <select
+                    <td style={{ padding: '8px 14px', minWidth: '180px' }}>
+                      <SearchableBranchFilter
                         value={row.destination_branch_id}
-                        onChange={(e) => handleUpdateRow(idx, 'destination_branch_id', e.target.value)}
-                        style={{
-                          padding: '6px 8px',
-                          borderRadius: '4px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '12px',
-                          background: '#ffffff',
-                        }}
-                      >
-                        {branches.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.name} ({b.code || 'HUB'})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => handleUpdateRow(idx, 'destination_branch_id', val)}
+                        branches={branches}
+                        showAllOption={false}
+                        placeholder="Select Dest Hub..."
+                        height="32px"
+                      />
                     </td>
                     <td style={{ padding: '8px 14px' }}>
                       <input

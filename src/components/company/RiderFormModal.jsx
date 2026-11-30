@@ -3,6 +3,7 @@ import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { AddressFields } from '../common/AddressFields';
 import { PhotoUpload } from '../common/PhotoUpload';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 import { isValidMobile, isValidEmail, emptyAddress } from '../../utils/helpers';
 
 export function RiderFormModal({ initialRider = null, onDone = null, defaultBranchId = null, lockedBranch = false }) {
@@ -194,17 +195,21 @@ export function RiderFormModal({ initialRider = null, onDone = null, defaultBran
           />
         </label>
       ) : (
-        <label>
-          Assigned Branch
-          <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-            <option value="">All branches (HQ / Floating)</option>
-            {(branches || []).filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled').map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div>
+          <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', fontWeight: 500 }}>
+            Assigned Branch
+          </label>
+          <SearchableBranchFilter
+            value={branchId}
+            onChange={(val) => setBranchId(val === 'all' ? '' : val)}
+            branches={(branches || []).filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')}
+            showAllOption={true}
+            allLabel="All branches (HQ / Floating)"
+            allValue=""
+            placeholder="Select Assigned Branch..."
+            height="38px"
+          />
+        </div>
       )}
 
       <div className="form-section-divider">💰 Compensation & Fleet Information</div>

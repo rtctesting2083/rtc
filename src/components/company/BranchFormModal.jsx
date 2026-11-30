@@ -12,6 +12,7 @@ import {
   getProvinceForDistrict,
 } from '../../utils/nepalAddressData';
 import { AlertCircle, Building2, CheckCircle2, ChevronRight, Network, ShieldCheck, Landmark, FileText } from 'lucide-react';
+import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 
 const PROVINCE_META = [
   { id: 1, name: 'Koshi', nameNp: 'कोशी प्रदेश', code: 'P1' },
@@ -478,32 +479,35 @@ export function BranchFormModal({ initialBranch = null, onDone = null }) {
               </span>
             </div>
 
-            <select
-              value={parentBranchId}
-              onChange={(e) => setParentBranchId(e.target.value)}
-              disabled={tier === 'CENTRAL_OFFICE'}
-              style={{
-                width: '100%',
-                padding: '8px 10px',
-                borderRadius: '5px',
-                border: '1px solid #cbd5e1',
-                background: tier === 'CENTRAL_OFFICE' ? '#f1f5f9' : '#ffffff',
-                cursor: tier === 'CENTRAL_OFFICE' ? 'not-allowed' : 'pointer',
-              }}
-            >
-              <option value="">
-                {tier === 'CENTRAL_OFFICE'
-                  ? 'No Parent (Root Central Office: "R.T.C. Courier Pvt. Ltd.")'
-                  : tier === 'PROVINCE_HUB'
-                  ? 'Central Office / Top Level Root'
-                  : 'Select an authorized higher-tier parent hub/branch...'}
-              </option>
-              {eligibleParentBranches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.branch_code || `ID: ${b.id}`} • {normalizeTierString(b.tier).replace('_', ' ')})
-                </option>
-              ))}
-            </select>
+            {tier === 'CENTRAL_OFFICE' ? (
+              <input
+                type="text"
+                disabled
+                value='No Parent (Root Central Office: "R.T.C. Courier Pvt. Ltd.")'
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: '5px',
+                  border: '1px solid #cbd5e1',
+                  background: '#f1f5f9',
+                  cursor: 'not-allowed',
+                  fontSize: '12.5px',
+                }}
+              />
+            ) : (
+              <SearchableBranchFilter
+                value={parentBranchId}
+                onChange={(val) => setParentBranchId(val === 'all' ? '' : val)}
+                branches={eligibleParentBranches}
+                showAllOption={false}
+                placeholder={
+                  tier === 'PROVINCE_HUB'
+                    ? 'Central Office / Top Level Root'
+                    : 'Select parent hub/branch...'
+                }
+                height="36px"
+              />
+            )}
           </label>
         </div>
       </div>

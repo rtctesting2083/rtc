@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useModal } from '../../context/ModalContext';
 import { StatusPill } from '../../components/common/StatusPill';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
+import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import { fmtMoney, fmtDate, formatDateTimeAMPM, formatAddressWithDistrictProvince } from '../../utils/helpers';
 import { d1Api } from '../../utils/d1Api';
 import {
@@ -755,22 +756,16 @@ export function VendorWiseShipmentReportPage({ portalType = 'admin' }) {
               <Building2 size={13} />
               <span>{portalType === 'branch' ? 'Branch Hub Scope' : 'Origin / Hub Branch'}</span>
             </label>
-            <select
+            <SearchableBranchFilter
               value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="filter-select-input"
+              onChange={(val) => setSelectedBranchId(val)}
+              branches={branches}
               disabled={portalType === 'branch' && branchId}
-            >
-              {portalType === 'admin' && <option value="all">All Branches (Nationwide)</option>}
-              {portalType === 'branch' && currentBranch && (
-                <option value={String(currentBranch.id)}>{currentBranch.name}</option>
-              )}
-              {branches.map((b) => (
-                <option key={b.id} value={String(b.id)}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+              allLabel="All Branches (Nationwide)"
+              allValue="all"
+              placeholder="Search branch hub..."
+              height="36px"
+            />
           </div>
 
           {/* Vendor Specific Filter */}
