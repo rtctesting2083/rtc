@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Truck,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
   X,
   ShieldCheck,
+  ChevronDown,
 } from 'lucide-react';
 import { upayaApi } from '../../integrations/upaya/upayaApi';
 import { UPAYA_SERVICE_TYPES, UPAYA_ORDER_TYPES } from '../../integrations/upaya/types';
@@ -39,11 +40,16 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [weight, setWeight] = useState(shipment?.weight_kg || shipment?.weight || 1);
   const [clientNote, setClientNote] = useState(shipment?.notes || '');
 
-  // Area Selection & Search
+  // Area & Destination Branch Selection & Search
   const [areaSearch, setAreaSearch] = useState('');
   const [areaOptions, setAreaOptions] = useState([]);
   const [selectedArea, setSelectedArea] = useState(null);
   const [isSearchingArea, setIsSearchingArea] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [upayaHubs, setUpayaHubs] = useState([]);
+  const [selectedHubFilter, setSelectedHubFilter] = useState('all');
+  const [totalLocationsCount, setTotalLocationsCount] = useState(1874);
+  const areaSearchRef = useRef(null);
 
   // Categories
   const [categories, setCategories] = useState([]);
@@ -62,6 +68,32 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successResult, setSuccessResult] = useState(null);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (areaSearchRef.current && !areaSearchRef.current.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Pre-load all destination branches and hubs on modal mount
+  useEffect(() => {
+    upayaApi.getLocations('', 'all').then((res) => {
+      if (res?.locations && res.locations.length > 0) {
+        setAreaOptions(res.locations);
+      }
+      if (res?.hubs && res.hubs.length > 0) {
+        setUpayaHubs(res.hubs);
+      }
+      if (res?.total) {
+        setTotalLocationsCount(res.total);
+      }
+    }).catch(() => {});
+  }, []);
 
   // Load initial settings & categories, and auto-match area & category from shipment
   useEffect(() => {
@@ -113,7 +145,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                 setAreaSearch(exact.search_title || exact.area_name);
                 handleEstimateRate(exact.location_id);
               } else {
-                setAreaOptions(locs.slice(0, 5));
+                setAreaOptions(locs);
               }
             }
           } catch (locErr) {
@@ -129,22 +161,38 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     init();
   }, [shipment]);
 
-  // Search Area Autocomplete
-  const handleAreaSearch = async (term) => {
+  // Search Area & Destination Branches Autocomplete
+  const handleAreaSearch = async (term, hub = selectedHubFilter) => {
     setAreaSearch(term);
-    if (!term || term.trim().length < 2) {
-      setAreaOptions([]);
-      return;
-    }
     setIsSearchingArea(true);
+    setDropdownOpen(true);
     try {
-      const res = await upayaApi.getLocations(term);
+      const res = await upayaApi.getLocations(term, hub);
       setAreaOptions(res?.locations || []);
+      if (res?.hubs && res.hubs.length > 0) {
+        setUpayaHubs(res.hubs);
+      }
+      if (res?.total) {
+        setTotalLocationsCount(res.total);
+      }
     } catch {
       setAreaOptions([]);
     } finally {
       setIsSearchingArea(false);
     }
+  };
+
+  const handleSelectHubFilter = (hubName) => {
+    setSelectedHubFilter(hubName);
+    handleAreaSearch(areaSearch, hubName);
+  };
+
+  const handleClearArea = () => {
+    setSelectedArea(null);
+    setAreaSearch('');
+    setEstimatedRate(null);
+    handleAreaSearch('', selectedHubFilter);
+    setDropdownOpen(true);
   };
 
   // Estimate Rate when Area or Weight changes
@@ -169,7 +217,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const handleSelectArea = (loc) => {
     setSelectedArea(loc);
     setAreaSearch(loc.search_title || loc.area_name);
-    setAreaOptions([]);
+    setDropdownOpen(false);
     handleEstimateRate(loc.location_id);
   };
 
@@ -311,33 +359,92 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
             </div>
           )}
 
-          {/* Area Autocomplete Search */}
-          <div style={{ marginBottom: '14px', position: 'relative' }}>
-            <label style={{ display: 'block', fontWeight: 700, fontSize: '12.5px', color: '#1e293b', marginBottom: '4px' }}>
-              Upaya Destination Area <span style={{ color: '#dc2626' }}>*</span>
-            </label>
+          {/* Area & Destination Branch Autocomplete Search */}
+          <div style={{ marginBottom: '14px', position: 'relative' }} ref={areaSearchRef}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '12.5px', color: '#1e293b' }}>
+                <span>Upaya Destination Branch / Area</span>
+                <span style={{ color: '#dc2626' }}>*</span>
+                <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>
+                  ({totalLocationsCount || '1874+'} areas available)
+                </span>
+              </label>
+              {selectedArea ? (
+                <button
+                  type="button"
+                  onClick={handleClearArea}
+                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11.5px', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline' }}
+                >
+                  Change Branch / Area
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDropdownOpen(!dropdownOpen);
+                    if (!dropdownOpen && areaOptions.length === 0) {
+                      handleAreaSearch(areaSearch);
+                    }
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11.5px', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                >
+                  <span>Browse All Branches</span>
+                  <ChevronDown size={13} />
+                </button>
+              )}
+            </div>
+
             <div style={{ position: 'relative' }}>
               <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
               <input
                 type="text"
-                placeholder="Search delivery area (e.g., Shankhamul, Baneshwor, Pokhara)..."
+                placeholder="Search and select all destination branches of Upaya (e.g., Kathmandu, Pokhara, Biratnagar, Janakpur)..."
                 value={areaSearch}
                 onChange={(e) => handleAreaSearch(e.target.value)}
+                onFocus={() => {
+                  setDropdownOpen(true);
+                  if (areaOptions.length === 0) handleAreaSearch(areaSearch);
+                }}
                 style={{
                   width: '100%',
-                  padding: '8px 12px 8px 32px',
+                  padding: '9px 36px 9px 32px',
                   borderRadius: '6px',
                   border: selectedArea ? '2px solid #16a34a' : '1px solid #cbd5e1',
                   fontSize: '13px',
+                  background: selectedArea ? '#f0fdf4' : '#ffffff',
                 }}
               />
-              {selectedArea && (
-                <CheckCircle2 size={16} color="#16a34a" style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)' }} />
-              )}
+
+              {/* Status Icons on Right */}
+              <div style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {isSearchingArea ? (
+                  <Loader2 size={15} className="animate-spin" color="#0284c7" />
+                ) : selectedArea ? (
+                  <>
+                    <CheckCircle2 size={16} color="#16a34a" />
+                    <button
+                      type="button"
+                      onClick={handleClearArea}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', alignItems: 'center', padding: '2px' }}
+                      title="Clear and pick another branch"
+                    >
+                      <X size={15} />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setDropdownOpen(!dropdownOpen)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex', alignItems: 'center', padding: '2px' }}
+                  >
+                    <ChevronDown size={15} />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Area Dropdown */}
-            {areaOptions.length > 0 && (
+            {/* Dropdown with All Destination Branches & Areas */}
+            {dropdownOpen && (
               <div
                 style={{
                   position: 'absolute',
@@ -346,32 +453,111 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                   right: 0,
                   background: '#ffffff',
                   border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  boxShadow: '0 8px 16px rgba(0, 0, 0, 0.1)',
-                  zIndex: 100,
-                  maxHeight: '180px',
-                  overflowY: 'auto',
+                  borderRadius: '8px',
+                  boxShadow: '0 12px 28px rgba(0, 0, 0, 0.15)',
+                  zIndex: 1000,
+                  maxHeight: '270px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden',
+                  marginTop: '4px',
                 }}
               >
-                {areaOptions.map((loc) => (
-                  <div
-                    key={loc.area_id}
-                    onClick={() => handleSelectArea(loc)}
+                {/* Branch / Hub Filter Bar */}
+                <div style={{ padding: '8px 12px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', flexShrink: 0 }}>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>
+                    Hubs:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectHubFilter('all')}
                     style={{
-                      padding: '8px 12px',
+                      padding: '3px 8px',
+                      borderRadius: '12px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      border: 'none',
                       cursor: 'pointer',
-                      borderBottom: '1px solid #f1f5f9',
-                      fontSize: '12.5px',
+                      background: selectedHubFilter === 'all' ? '#0f172a' : '#e2e8f0',
+                      color: selectedHubFilter === 'all' ? '#ffffff' : '#334155',
+                      whiteSpace: 'nowrap',
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = '#f8fafc')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = '#ffffff')}
                   >
-                    <strong>{loc.area_name}</strong>
-                    <span style={{ color: '#64748b', marginLeft: '6px', fontSize: '11.5px' }}>
-                      ({loc.location_name}{loc.hub_name ? ` · ${loc.hub_name}` : ''})
-                    </span>
-                  </div>
-                ))}
+                    All ({totalLocationsCount || '1874+'})
+                  </button>
+                  {upayaHubs.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => handleSelectHubFilter(h)}
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: '12px',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        border: 'none',
+                        cursor: 'pointer',
+                        background: selectedHubFilter === h ? '#0284c7' : '#f1f5f9',
+                        color: selectedHubFilter === h ? '#ffffff' : '#334155',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {h}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Options List */}
+                <div style={{ overflowY: 'auto', flex: 1 }}>
+                  {areaOptions.length > 0 ? (
+                    areaOptions.map((loc) => {
+                      const isSel = selectedArea?.area_id === loc.area_id;
+                      return (
+                        <div
+                          key={loc.area_id}
+                          onClick={() => handleSelectArea(loc)}
+                          style={{
+                            padding: '9px 12px',
+                            cursor: 'pointer',
+                            borderBottom: '1px solid #f1f5f9',
+                            fontSize: '12.5px',
+                            background: isSel ? '#f0fdf4' : '#ffffff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!isSel) e.currentTarget.style.background = '#f8fafc';
+                          }}
+                          onMouseLeave={(e) => {
+                            if (!isSel) e.currentTarget.style.background = '#ffffff';
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, color: isSel ? '#15803d' : '#0f172a' }}>
+                              {loc.area_name}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                              <span>Location: <strong>{loc.location_name}</strong></span>
+                              {loc.hub_name && <span> · Destination Hub: <strong>{loc.hub_name}</strong></span>}
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <span style={{ fontSize: '11px', padding: '2px 7px', background: '#e0f2fe', color: '#0369a1', borderRadius: '4px', fontWeight: 600 }}>
+                              {loc.hub_name || loc.location_name}
+                            </span>
+                            <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>Area #{loc.area_id}</div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '12.5px' }}>
+                      No matching Upaya destination branch found for "{areaSearch}". Try typing a branch, city, or area name.
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

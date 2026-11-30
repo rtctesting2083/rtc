@@ -14295,21 +14295,43 @@ export async function onRequest(context) {
           return jsonResponse({ success: true, logs });
         }
 
-        // 13. Cached Locations Search
+        // 13. Cached Locations & Destination Branches Search
         if (path === 'admin/upaya/locations' && method === 'GET') {
           await upaya.ensureUpayaTables(db);
           const search = url.searchParams.get('q') || '';
+          const hub = url.searchParams.get('hub') || '';
+          const limit = Math.min(300, Number(url.searchParams.get('limit') || 200));
           let query = 'SELECT * FROM upaya_cached_locations';
-          let params = [];
+          const params = [];
+          const whereClauses = [];
+
           if (search) {
-            query += ' WHERE area_name LIKE ? OR search_title LIKE ? OR location_name LIKE ? OR hub_name LIKE ?';
+            whereClauses.push('(area_name LIKE ? OR search_title LIKE ? OR location_name LIKE ? OR hub_name LIKE ?)');
             const term = `%${search}%`;
-            params = [term, term, term, term];
+            params.push(term, term, term, term);
           }
-          query += ' ORDER BY area_name ASC LIMIT 100';
+          if (hub && hub !== 'all') {
+            whereClauses.push('hub_name = ?');
+            params.push(hub);
+          }
+          if (whereClauses.length > 0) {
+            query += ' WHERE ' + whereClauses.join(' AND ');
+          }
+          query += ` ORDER BY hub_name ASC, location_name ASC, area_name ASC LIMIT ${limit}`;
+
           const { results } = await db.prepare(query).bind(...params).all().catch(() => ({ results: [] }));
           const countRow = await db.prepare('SELECT COUNT(*) as total FROM upaya_cached_locations').first().catch(() => ({ total: 0 }));
-          return jsonResponse({ success: true, locations: results || [], total: countRow?.total || 0 });
+
+          // Get distinct Hubs (Destination Branches)
+          const hubRows = await db.prepare('SELECT DISTINCT hub_name FROM upaya_cached_locations WHERE hub_name IS NOT NULL AND hub_name != "" ORDER BY hub_name ASC').all().catch(() => ({ results: [] }));
+          const hubs = (hubRows?.results || []).map((r) => r.hub_name).filter(Boolean);
+
+          return jsonResponse({
+            success: true,
+            locations: results || [],
+            total: countRow?.total || 0,
+            hubs: hubs || [],
+          });
         }
 
         // 14. Cached Categories

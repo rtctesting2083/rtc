@@ -50,8 +50,13 @@ export const upayaApi = {
     fetchJson('/sync-references', {
       method: 'POST',
     }),
-  getLocations: (query = '') =>
-    fetchJson(`/locations${query ? `?q=${encodeURIComponent(query)}` : ''}`),
+  getLocations: (query = '', hub = '') => {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    if (hub && hub !== 'all') params.set('hub', hub);
+    const qs = params.toString();
+    return fetchJson(`/locations${qs ? `?${qs}` : ''}`);
+  },
   getCategories: () => fetchJson('/categories'),
 
   // 3. Rates & Estimation
