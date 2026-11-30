@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   Home,
@@ -33,6 +33,10 @@ import {
   Layers,
   ShieldAlert,
   CheckCircle2,
+  Edit3,
+  Folder,
+  Key,
+  CreditCard,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
@@ -41,6 +45,11 @@ import { initialsFor, isVendorVerified } from '../../utils/helpers';
 import { CreateOrderModal } from '../customer/CreateOrderModal';
 import { VendorPickupRequestModal } from '../customer/VendorPickupRequestModal';
 import { RequestCodModal } from '../customer/RequestCodModal';
+import { VendorBankDetailsModal } from '../customer/VendorBankDetailsModal';
+import { VendorDocumentsModal } from '../customer/VendorDocumentsModal';
+import { VendorChangePasswordModal } from '../customer/VendorChangePasswordModal';
+import { VendorTermsModal } from '../customer/VendorTermsModal';
+import { VendorMakePaymentModal } from '../customer/VendorMakePaymentModal';
 import { ThemeToggleBtn } from '../common/ThemeToggleBtn';
 import logoImg from '../../assets/logo-transparent.png';
 import '../../pages/customer/VendorDashboard.css';
@@ -120,9 +129,61 @@ export function CustomerLayout() {
   const allowedPermissions = staffRole ? staffRole.permissions : null;
   const isAllowed = (key) => !allowedPermissions || allowedPermissions.includes(key);
 
+  const profileDropdownRef = useRef(null);
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (profileDropdownRef.current && !profileDropdownRef.current.contains(e.target)) {
+        setUserDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  const handleOpenBankDetails = () => {
+    openModal(
+      'Edit Bank Details',
+      <VendorBankDetailsModal currentCustomer={currentCustomer} onClose={closeModal} />,
+      'medium'
+    );
+  };
+
+  const handleOpenDocuments = () => {
+    openModal(
+      'My Documents & KYC',
+      <VendorDocumentsModal currentCustomer={currentCustomer} onClose={closeModal} />,
+      'medium'
+    );
+  };
+
+  const handleOpenChangePassword = () => {
+    openModal(
+      'Change Password',
+      <VendorChangePasswordModal currentCustomer={currentCustomer} onClose={closeModal} />,
+      'medium'
+    );
+  };
+
+  const handleOpenTerms = () => {
+    openModal(
+      'Terms & Conditions',
+      <VendorTermsModal onClose={closeModal} />,
+      'wide'
+    );
+  };
+
+  const handleOpenMakePayment = () => {
+    openModal(
+      'Make Payment / Top-Up Balance',
+      <VendorMakePaymentModal currentCustomer={currentCustomer} onClose={closeModal} />,
+      'medium'
+    );
   };
 
   const handleOpenCreateOrder = () => {
@@ -337,45 +398,304 @@ export function CustomerLayout() {
             <span className="vendor-badge-pill red">1</span>
           </div>
 
-          {/* Profile Circle Avatar */}
-          <div className="vendor-profile-wrapper">
+          {/* ── Vendor Profile Pill & Dropdown (Matches Screenshot) ── */}
+          <div className="vendor-profile-wrapper" ref={profileDropdownRef} style={{ position: 'relative' }}>
             <button
               type="button"
-              className="vendor-topbar-avatar-btn"
-              onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-              title={customerName}
+              onClick={() => setUserDropdownOpen((prev) => !prev)}
+              style={{
+                background: userDropdownOpen ? 'rgba(255, 255, 255, 0.16)' : 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '4px 8px',
+                borderRadius: '24px',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                if (!userDropdownOpen) e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
+              }}
+              onMouseLeave={(e) => {
+                if (!userDropdownOpen) e.currentTarget.style.background = 'transparent';
+              }}
+              title={`Logged in as: ${vendorBusinessName}`}
             >
-              <User size={16} />
+              {/* White Round Circle with Red User Silhouette Icon */}
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  background: '#ffffff',
+                  color: '#dc2626',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                }}
+              >
+                <User size={18} strokeWidth={2.4} />
+              </div>
+
+              {/* Vendor Business / Store Name in Uppercase */}
+              <span
+                style={{
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  letterSpacing: '0.3px',
+                  textTransform: 'uppercase',
+                  whiteSpace: 'nowrap',
+                  maxWidth: '200px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {vendorBusinessName}
+              </span>
+
+              {/* Down Arrow / Chevron */}
+              <ChevronDown
+                size={14}
+                color="#ffffff"
+                style={{
+                  transform: userDropdownOpen ? 'rotate(180deg)' : 'none',
+                  transition: 'transform 0.15s ease',
+                  flexShrink: 0,
+                }}
+              />
             </button>
+
+            {/* Dropdown Menu Popover with Speech Bubble Pointer */}
             {userDropdownOpen && (
-              <div className="vendor-topbar-dropdown">
-                <div className="vendor-dropdown-header">
-                  <div className="vendor-dropdown-user">{customerName}</div>
-                  <div className="vendor-dropdown-company">RTC Courier Pvt. Ltd.</div>
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 8px)',
+                  right: 0,
+                  minWidth: '220px',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  boxShadow: '0 12px 28px -4px rgba(0, 0, 0, 0.22), 0 8px 10px -6px rgba(0, 0, 0, 0.12)',
+                  zIndex: 99999,
+                  padding: '4px 0',
+                  boxSizing: 'border-box',
+                }}
+              >
+                {/* Speech Bubble Pointer / Triangle Diamond */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '-6px',
+                    right: '18px',
+                    width: '12px',
+                    height: '12px',
+                    background: '#ffffff',
+                    transform: 'rotate(45deg)',
+                    borderTop: '1px solid #e2e8f0',
+                    borderLeft: '1px solid #e2e8f0',
+                    zIndex: 1,
+                  }}
+                />
+
+                {/* Header: Your ID: 10516 */}
+                <div
+                  style={{
+                    padding: '11px 18px 8px',
+                    fontSize: '13.5px',
+                    fontWeight: 600,
+                    color: '#475569',
+                    borderBottom: '1px solid #f1f5f9',
+                    userSelect: 'none',
+                  }}
+                >
+                  Your ID: {currentCustomer?.vendor_code || currentCustomer?.vendor_id || currentCustomer?.id || '10516'}
                 </div>
-                <hr className="vendor-dropdown-hr" />
-                <NavLink
-                  to="/customer/profile"
-                  onClick={() => setUserDropdownOpen(false)}
-                  className="vendor-dropdown-item"
+
+                {/* Menu Item 1: Edit Bank Details */}
+                <div
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    handleOpenBankDetails();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '9px 18px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    color: '#334155',
+                    cursor: 'pointer',
+                    transition: 'all 0.1s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#f8fafc';
+                    e.currentTarget.style.color = '#dc2626';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.color = '#334155';
+                  }}
                 >
-                  <User size={14} className="dropdown-icon" /> My Profile
-                </NavLink>
-                <NavLink
-                  to="/customer/orders"
-                  onClick={() => setUserDropdownOpen(false)}
-                  className="vendor-dropdown-item"
+                  <Edit3 size={15} color="#475569" style={{ flexShrink: 0 }} />
+                  <span>Edit Bank Details</span>
+                </div>
+
+                {/* Menu Item 2: My Documents */}
+                <div
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    handleOpenDocuments();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '9px 18px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    color: '#334155',
+                    cursor: 'pointer',
+                    transition: 'all 0.1s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#f8fafc';
+                    e.currentTarget.style.color = '#dc2626';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.color = '#334155';
+                  }}
                 >
-                  <Package size={14} className="dropdown-icon" /> Orders
-                </NavLink>
-                <hr className="vendor-dropdown-hr" />
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="vendor-dropdown-item logout"
+                  <Folder size={15} color="#475569" style={{ flexShrink: 0 }} />
+                  <span>My Documents</span>
+                </div>
+
+                {/* Menu Item 3: Change Password */}
+                <div
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    handleOpenChangePassword();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '9px 18px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    color: '#334155',
+                    cursor: 'pointer',
+                    transition: 'all 0.1s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#f8fafc';
+                    e.currentTarget.style.color = '#dc2626';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.color = '#334155';
+                  }}
                 >
-                  <LogOut size={14} className="dropdown-icon" /> Log out
-                </button>
+                  <Key size={15} color="#475569" style={{ flexShrink: 0 }} />
+                  <span>Change Password</span>
+                </div>
+
+                {/* Menu Item 4: Terms & Conditions */}
+                <div
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    handleOpenTerms();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '9px 18px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    color: '#334155',
+                    cursor: 'pointer',
+                    transition: 'all 0.1s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#f8fafc';
+                    e.currentTarget.style.color = '#dc2626';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.color = '#334155';
+                  }}
+                >
+                  <FileText size={15} color="#475569" style={{ flexShrink: 0 }} />
+                  <span>Terms & Conditions</span>
+                </div>
+
+                {/* Menu Item 5: Make Payment */}
+                <div
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    handleOpenMakePayment();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '9px 18px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    color: '#334155',
+                    cursor: 'pointer',
+                    transition: 'all 0.1s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#f8fafc';
+                    e.currentTarget.style.color = '#dc2626';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.color = '#334155';
+                  }}
+                >
+                  <CreditCard size={15} color="#475569" style={{ flexShrink: 0 }} />
+                  <span>Make Payment</span>
+                </div>
+
+                {/* Divider Line before Logout */}
+                <div style={{ height: '1px', background: '#f1f5f9', margin: '4px 0' }} />
+
+                {/* Menu Item 6: Log Out */}
+                <div
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    handleLogout();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '9px 18px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    color: '#dc2626',
+                    cursor: 'pointer',
+                    transition: 'all 0.1s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#fef2f2';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                  }}
+                >
+                  <LogOut size={15} color="#dc2626" style={{ flexShrink: 0 }} />
+                  <span>Log Out</span>
+                </div>
               </div>
             )}
           </div>
