@@ -8630,7 +8630,6 @@ export async function onRequest(context) {
           const receiver_name = (body.receiver_name || '').trim();
           const receiver_phone = (body.receiver_phone || '').trim();
           const alt_phone = (body.alt_phone || '').trim();
-          const vendor_reference_id = (body.vendor_reference_id || '').trim();
           const delivery_address = (body.delivery_address || '').trim();
 
           const order_type = body.order_type || '';
