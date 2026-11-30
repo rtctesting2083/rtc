@@ -2107,6 +2107,176 @@ export async function onRequest(context) {
       });
     }
 
+    // 2b-3. Dedicated Company Roles CRUD on D1: /api/company/roles or /api/company-roles
+    if (path === 'company/roles' || path === 'company-roles') {
+      const compId = Number(url.searchParams.get('company_id') || 1);
+
+      if (method === 'GET') {
+        await db.prepare(`
+          CREATE TABLE IF NOT EXISTS company_roles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL DEFAULT 1,
+            name TEXT NOT NULL,
+            permissions_json TEXT NOT NULL DEFAULT '[]',
+            is_system INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )
+        `).run().catch(() => {});
+
+        let { results } = await db
+          .prepare('SELECT id, company_id, name, permissions_json, is_system, created_at, updated_at FROM company_roles WHERE company_id = ? ORDER BY id ASC')
+          .bind(compId)
+          .all();
+
+        // If no roles exist for this company, auto-seed defaults
+        if (!results || results.length === 0) {
+          const allViews = ['overview','verification','shipments','shipment-report','cod-settlement','couriers','customers','invoices','track','branches','branch-reports','order-types','delivery-service-types','product-categories','landmarks','delivery-charge-settings','commission-distribution-settings','commission-wallets','shipment-status-settings','user-management'];
+          const dispViews = ['overview','shipments','shipment-report','couriers','customers','track'];
+          const acctViews = ['overview','invoices','cod-settlement','branch-reports','shipment-report'];
+
+          await db.prepare('INSERT OR IGNORE INTO company_roles (id, company_id, name, permissions_json, is_system) VALUES (?, ?, ?, ?, ?)')
+            .bind(1, compId, 'Admin', JSON.stringify(allViews), 1).run().catch(() => {});
+          await db.prepare('INSERT OR IGNORE INTO company_roles (id, company_id, name, permissions_json, is_system) VALUES (?, ?, ?, ?, ?)')
+            .bind(2, compId, 'Dispatcher', JSON.stringify(dispViews), 0).run().catch(() => {});
+          await db.prepare('INSERT OR IGNORE INTO company_roles (id, company_id, name, permissions_json, is_system) VALUES (?, ?, ?, ?, ?)')
+            .bind(3, compId, 'Accountant', JSON.stringify(acctViews), 0).run().catch(() => {});
+
+          const refetch = await db
+            .prepare('SELECT id, company_id, name, permissions_json, is_system, created_at, updated_at FROM company_roles WHERE company_id = ? ORDER BY id ASC')
+            .bind(compId)
+            .all();
+          results = refetch.results;
+        }
+
+        const roles = (results || []).map((r) => {
+          let perms = [];
+          try {
+            if (typeof r.permissions_json === 'string') {
+              const cleaned = r.permissions_json.replace(/\\\\/g, '"').replace(/\\/g, '"');
+              perms = JSON.parse(cleaned);
+            } else if (Array.isArray(r.permissions_json)) {
+              perms = r.permissions_json;
+            }
+          } catch (e) {
+            try { perms = JSON.parse(r.permissions_json); } catch (e2) { perms = []; }
+          }
+          return {
+            id: Number(r.id),
+            company_id: Number(r.company_id),
+            name: r.name,
+            permissions: Array.isArray(perms) ? perms : [],
+            is_system: Number(r.is_system) === 1,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+          };
+        });
+
+        return jsonResponse(roles);
+      }
+
+      if (method === 'POST') {
+        const body = await request.json();
+        const roleName = (body.name || '').trim();
+        if (!roleName) return jsonResponse({ error: 'Role name is required' }, 400);
+
+        const targetCompId = Number(body.company_id || compId || 1);
+        const perms = Array.isArray(body.permissions) ? body.permissions : [];
+        const res = await db.prepare(`
+          INSERT INTO company_roles (company_id, name, permissions_json, is_system, created_at, updated_at)
+          VALUES (?, ?, ?, 0, datetime('now'), datetime('now'))
+        `).bind(
+          targetCompId,
+          roleName,
+          JSON.stringify(perms)
+        ).run();
+
+        const createdRole = await db.prepare('SELECT * FROM company_roles WHERE id = ?').bind(res.meta.last_row_id).first();
+        return jsonResponse({
+          success: true,
+          role: {
+            id: Number(createdRole.id),
+            company_id: Number(createdRole.company_id),
+            name: createdRole.name,
+            permissions: perms,
+            is_system: false,
+            created_at: createdRole.created_at,
+            updated_at: createdRole.updated_at,
+          }
+        });
+      }
+    }
+
+    // Dedicated Role by ID: /api/company/roles/:id or /api/company-roles/:id
+    const roleMatch = path.match(/^(?:company\/roles|company-roles)\/(\d+)$/);
+    if (roleMatch) {
+      const roleId = Number(roleMatch[1]);
+
+      if (method === 'GET') {
+        const role = await db.prepare('SELECT * FROM company_roles WHERE id = ?').bind(roleId).first();
+        if (!role) return jsonResponse({ error: 'Role not found' }, 404);
+        let perms = [];
+        try {
+          const cleaned = (role.permissions_json || '[]').replace(/\\\\/g, '"').replace(/\\/g, '"');
+          perms = JSON.parse(cleaned);
+        } catch (e) {
+          try { perms = JSON.parse(role.permissions_json); } catch (e2) { perms = []; }
+        }
+        return jsonResponse({
+          id: Number(role.id),
+          company_id: Number(role.company_id),
+          name: role.name,
+          permissions: Array.isArray(perms) ? perms : [],
+          is_system: Number(role.is_system) === 1,
+          created_at: role.created_at,
+          updated_at: role.updated_at,
+        });
+      }
+
+      if (method === 'PUT' || method === 'PATCH' || method === 'POST') {
+        const body = await request.json();
+        const fields = [];
+        const vals = [];
+        if (body.name !== undefined) {
+          fields.push('name = ?');
+          vals.push(String(body.name).trim());
+        }
+        if (body.permissions !== undefined) {
+          fields.push('permissions_json = ?');
+          vals.push(JSON.stringify(Array.isArray(body.permissions) ? body.permissions : []));
+        }
+        fields.push("updated_at = datetime('now')");
+        vals.push(roleId);
+
+        await db.prepare(`UPDATE company_roles SET ${fields.join(', ')} WHERE id = ?`).bind(...vals).run();
+        const updated = await db.prepare('SELECT * FROM company_roles WHERE id = ?').bind(roleId).first();
+        let perms = [];
+        try {
+          const cleaned = (updated.permissions_json || '[]').replace(/\\\\/g, '"').replace(/\\/g, '"');
+          perms = JSON.parse(cleaned);
+        } catch (e) {
+          try { perms = JSON.parse(updated.permissions_json); } catch (e2) { perms = []; }
+        }
+        return jsonResponse({
+          success: true,
+          role: {
+            id: Number(updated.id),
+            company_id: Number(updated.company_id),
+            name: updated.name,
+            permissions: Array.isArray(perms) ? perms : [],
+            is_system: Number(updated.is_system) === 1,
+            created_at: updated.created_at,
+            updated_at: updated.updated_at,
+          }
+        });
+      }
+
+      if (method === 'DELETE') {
+        await db.prepare('DELETE FROM company_roles WHERE id = ?').bind(roleId).run();
+        return jsonResponse({ success: true, message: 'Role deleted successfully from Cloudflare D1' });
+      }
+    }
+
     // 2b-4. Dedicated Company Staff Users CRUD on D1: /api/company/users
     if (path === 'company/users') {
       const compId = Number(url.searchParams.get('company_id') || 1);
@@ -2121,25 +2291,26 @@ export async function onRequest(context) {
 
       if (method === 'POST') {
         const body = await request.json();
+        const targetCompId = Number(body.company_id || compId || 1);
         const res = await db.prepare(`
           INSERT INTO company_users (
             company_id, name, username, email, phone, password,
             role_id, role_name, avatar_url, active, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
         `).bind(
-          compId,
+          targetCompId,
           body.name || 'New Staff',
           body.username,
           body.email || null,
           body.phone || null,
-          body.password || 'rtc123',
+          body.password || 'password123',
           body.role_id || 1,
           body.role_name || 'Staff User',
           body.avatar_url || null,
           body.active !== undefined ? (body.active ? 1 : 0) : 1
         ).run();
 
-        const createdUser = await db.prepare('SELECT * FROM company_users WHERE id = ?').bind(res.meta.last_row_id).first();
+        const createdUser = await db.prepare('SELECT id, company_id, name, username, email, phone, role_id, role_name, avatar_url, active, created_at, updated_at FROM company_users WHERE id = ?').bind(res.meta.last_row_id).first();
         return jsonResponse({ success: true, user: createdUser });
       }
     }

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { loadSession, saveSession, clearSession, loadCompanyState } from '../utils/storage';
 import { usePlatform } from './PlatformContext';
+import { d1Api } from '../utils/d1Api';
 
 const AuthContext = createContext(null);
 
@@ -22,6 +23,30 @@ export function AuthProvider({ children }) {
       clearSession();
     }
   }, [session]);
+
+  // Background sync of D1 staff users into local company state so staff logins are always up to date
+  useEffect(() => {
+    d1Api.getCompanyUsers(1).then((remoteUsers) => {
+      if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
+        const current = loadCompanyState(1);
+        if (current) {
+          current.users = remoteUsers.map((u) => ({
+            id: Number(u.id),
+            name: u.name,
+            username: u.username,
+            password: u.password,
+            role_id: Number(u.role_id) || 1,
+            role_name: u.role_name || 'Staff',
+            email: u.email || '',
+            phone: u.phone || '',
+            active: u.active !== 0 && u.active !== false,
+            avatar_url: u.avatar_url || '',
+          }));
+          saveCompanyState(1, current);
+        }
+      }
+    }).catch(() => {});
+  }, []);
 
   const unifiedLogin = ({ identifier, password, companyId }) => {
     if (!password) {
@@ -78,7 +103,8 @@ export function AuthProvider({ children }) {
       for (const usr of companyData.users || []) {
         if (
           (usr.username && usr.username.toLowerCase() === idLower) ||
-          (usr.email && usr.email.toLowerCase() === idLower)
+          (usr.email && usr.email.toLowerCase() === idLower) ||
+          (usr.phone && (usr.phone === rawId || usr.phone.replace(/\D/g, '') === rawId.replace(/\D/g, '')))
         ) {
           if (usr.password === password) {
             if (usr.active === false) {

@@ -340,6 +340,28 @@ export function CompanyProvider({ children }) {
         console.warn('Could not fetch D1 vendor_categories:', err);
       });
 
+      // 2f-1. Hydrate company roles from Cloudflare remote D1 table 'company_roles'
+      d1Api.getCompanyRoles(companyId).then((remoteRoles) => {
+        if (Array.isArray(remoteRoles) && remoteRoles.length > 0) {
+          setData((prev) => {
+            if (!prev) return prev;
+            const updated = {
+              ...prev,
+              roles: remoteRoles.map((r) => ({
+                id: Number(r.id),
+                name: r.name,
+                permissions: Array.isArray(r.permissions) ? r.permissions : [],
+                is_system: Boolean(r.is_system),
+              })),
+            };
+            saveCompanyState(companyId, updated);
+            return updated;
+          });
+        }
+      }).catch((err) => {
+        console.warn('Could not fetch D1 company_roles:', err);
+      });
+
       // 2f. Hydrate staff users from Cloudflare remote D1 table 'company_users'
       d1Api.getCompanyUsers(companyId).then((remoteUsers) => {
         if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
@@ -1698,10 +1720,12 @@ export function CompanyProvider({ children }) {
     return def;
   };
 
-  // Roles & Users
-  const addRole = (name, permissions) => {
+  // Roles & Users (Backed by Cloudflare D1)
+  const addRole = async (name, permissions) => {
+    let tempId;
     updateData((prev) => {
       const id = prev.nextId.role;
+      tempId = id;
       const nextRoles = [...(prev.roles || []), { id, name, permissions }];
       syncSettingToD1({ roles: nextRoles });
       return {
@@ -1710,9 +1734,26 @@ export function CompanyProvider({ children }) {
         roles: nextRoles,
       };
     });
+
+    try {
+      const res = await d1Api.addCompanyRole(companyId, {
+        name,
+        permissions,
+        company_id: Number(companyId),
+      });
+      if (res && res.role && res.role.id) {
+        updateData((prev) => ({
+          ...prev,
+          roles: (prev.roles || []).map((r) => (r.id === tempId ? { ...r, id: res.role.id } : r)),
+        }));
+      }
+      return res;
+    } catch (err) {
+      console.warn('Failed to save role to D1:', err);
+    }
   };
 
-  const updateRole = (id, name, permissions) => {
+  const updateRole = async (id, name, permissions) => {
     updateData((prev) => {
       const nextRoles = (prev.roles || []).map((r) => (r.id === Number(id) ? { ...r, name, permissions } : r));
       syncSettingToD1({ roles: nextRoles });
@@ -1721,9 +1762,16 @@ export function CompanyProvider({ children }) {
         roles: nextRoles,
       };
     });
+
+    try {
+      const res = await d1Api.updateCompanyRole(id, { name, permissions });
+      return res;
+    } catch (err) {
+      console.warn('Failed to update role in D1:', err);
+    }
   };
 
-  const deleteRole = (id) => {
+  const deleteRole = async (id) => {
     updateData((prev) => {
       const nextRoles = (prev.roles || []).filter((r) => r.id !== Number(id));
       syncSettingToD1({ roles: nextRoles });
@@ -1732,14 +1780,21 @@ export function CompanyProvider({ children }) {
         roles: nextRoles,
       };
     });
+
+    try {
+      const res = await d1Api.deleteCompanyRole(id);
+      return res;
+    } catch (err) {
+      console.warn('Failed to delete role in D1:', err);
+    }
   };
 
-  const addUser = (userPayload) => {
+  const addUser = async (userPayload) => {
     let tempId;
+    const role = (data?.roles || []).find((r) => r.id === Number(userPayload.role_id));
     updateData((prev) => {
       const id = prev.nextId.user;
       tempId = id;
-      const role = (prev.roles || []).find((r) => r.id === Number(userPayload.role_id));
       const nextUsers = [
         ...(prev.users || []),
         {
@@ -1763,29 +1818,40 @@ export function CompanyProvider({ children }) {
     });
 
     // Persist directly to Cloudflare D1 company_users table
-    d1Api.addCompanyUser({
-      company_id: Number(companyId),
-      name: userPayload.name,
-      username: userPayload.username,
-      password: userPayload.password,
-      role_id: Number(userPayload.role_id),
-      role_name: (data?.roles || []).find((r) => r.id === Number(userPayload.role_id))?.name || 'Staff',
-      email: userPayload.email || '',
-      phone: userPayload.phone || '',
-      active: 1,
-    }).then((res) => {
-      if (res && res.id) {
+    try {
+      const res = await d1Api.addCompanyUser(companyId, {
+        company_id: Number(companyId),
+        name: userPayload.name,
+        username: userPayload.username,
+        password: userPayload.password,
+        role_id: Number(userPayload.role_id),
+        role_name: role ? role.name : 'Staff',
+        email: userPayload.email || '',
+        phone: userPayload.phone || '',
+        active: 1,
+      });
+      if (res && (res.user?.id || res.id)) {
+        const realId = res.user?.id || res.id;
         updateData((prev) => ({
           ...prev,
-          users: (prev.users || []).map((u) => (u.id === tempId ? { ...u, id: res.id } : u)),
+          users: (prev.users || []).map((u) => (u.id === tempId ? { ...u, id: realId } : u)),
         }));
       }
-    }).catch((err) => console.warn('Failed to save staff user to D1:', err));
+      return res;
+    } catch (err) {
+      console.warn('Failed to save staff user to D1:', err);
+    }
   };
 
-  const updateUser = (id, updates) => {
+  const updateUser = async (id, updates) => {
+    let enrichedUpdates = { ...updates };
+    if (updates.role_id !== undefined) {
+      const role = (data?.roles || []).find((r) => r.id === Number(updates.role_id));
+      if (role) enrichedUpdates.role_name = role.name;
+    }
+
     updateData((prev) => {
-      const nextUsers = (prev.users || []).map((u) => (u.id === Number(id) ? { ...u, ...updates } : u));
+      const nextUsers = (prev.users || []).map((u) => (u.id === Number(id) ? { ...u, ...enrichedUpdates } : u));
       syncSettingToD1({ users: nextUsers });
       return {
         ...prev,
@@ -1794,12 +1860,15 @@ export function CompanyProvider({ children }) {
     });
 
     // Persist to Cloudflare D1
-    d1Api.updateCompanyUser(id, updates).catch((err) =>
-      console.warn('Failed to update staff user in D1:', err)
-    );
+    try {
+      const res = await d1Api.updateCompanyUser(id, enrichedUpdates);
+      return res;
+    } catch (err) {
+      console.warn('Failed to update staff user in D1:', err);
+    }
   };
 
-  const deleteUser = (id) => {
+  const deleteUser = async (id) => {
     updateData((prev) => {
       const nextUsers = (prev.users || []).filter((u) => u.id !== Number(id));
       syncSettingToD1({ users: nextUsers });
@@ -1810,9 +1879,12 @@ export function CompanyProvider({ children }) {
     });
 
     // Delete in Cloudflare D1
-    d1Api.deleteCompanyUser(id).catch((err) =>
-      console.warn('Failed to delete staff user in D1:', err)
-    );
+    try {
+      const res = await d1Api.deleteCompanyUser(id);
+      return res;
+    } catch (err) {
+      console.warn('Failed to delete staff user in D1:', err);
+    }
   };
 
   // Simple lists: orderTypes, deliveryServiceTypes, productCategories, landmarks
@@ -2246,7 +2318,6 @@ export function CompanyProvider({ children }) {
     } catch (e) {
       console.warn('Failed to delete landmark from D1:', e);
     }
-
     updateData((prev) => {
       const nextLandmarks = (prev.landmarks || []).filter((l) => l.id !== Number(id));
       syncSettingToD1({ landmarks: nextLandmarks });
@@ -2256,6 +2327,60 @@ export function CompanyProvider({ children }) {
       };
     });
   };
+
+  const refreshRoles = useCallback(async () => {
+    try {
+      const remoteRoles = await d1Api.getCompanyRoles(companyId);
+      if (Array.isArray(remoteRoles) && remoteRoles.length > 0) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const updated = {
+            ...prev,
+            roles: remoteRoles.map((r) => ({
+              id: Number(r.id),
+              name: r.name,
+              permissions: Array.isArray(r.permissions) ? r.permissions : [],
+              is_system: Boolean(r.is_system),
+            })),
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    } catch (e) {
+      console.warn('Failed to refresh roles from D1:', e);
+    }
+  }, [companyId]);
+
+  const refreshUsers = useCallback(async () => {
+    try {
+      const remoteUsers = await d1Api.getCompanyUsers(companyId);
+      if (Array.isArray(remoteUsers)) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const updated = {
+            ...prev,
+            users: remoteUsers.map((u) => ({
+              id: Number(u.id),
+              name: u.name,
+              username: u.username,
+              password: u.password,
+              role_id: Number(u.role_id) || 1,
+              role_name: u.role_name || 'Staff',
+              email: u.email || '',
+              phone: u.phone || '',
+              active: u.active !== 0 && u.active !== false,
+              avatar_url: u.avatar_url || '',
+            })),
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    } catch (e) {
+      console.warn('Failed to refresh users from D1:', e);
+    }
+  }, [companyId]);
 
   // Portal Menu Settings (D1 Table 'portal_menu_settings')
   const refreshPortalMenus = async () => {
@@ -3060,9 +3185,11 @@ export function CompanyProvider({ children }) {
         addRole,
         updateRole,
         deleteRole,
+        refreshRoles,
         addUser,
         updateUser,
         deleteUser,
+        refreshUsers,
         addOrderType,
         updateOrderType,
         deleteOrderType,

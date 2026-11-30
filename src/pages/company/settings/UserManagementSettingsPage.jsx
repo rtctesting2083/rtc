@@ -1,71 +1,189 @@
 import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Shield, Clock } from 'lucide-react';
+import { Shield, Clock, RefreshCw, CheckCircle2, AlertCircle, Users, Key } from 'lucide-react';
 import { useCompany } from '../../../context/CompanyContext';
 import { useModal } from '../../../context/ModalContext';
 import { PERMISSION_VIEWS, ALL_PERMISSION_KEYS } from '../../../utils/constants';
 
 export function UserManagementSettingsPage() {
-  const { roles, users, findRole, addRole, updateRole, deleteRole, addUser, updateUser, deleteUser } = useCompany();
+  const {
+    roles,
+    users,
+    findRole,
+    addRole,
+    updateRole,
+    deleteRole,
+    addUser,
+    updateUser,
+    deleteUser,
+    refreshRoles,
+    refreshUsers,
+  } = useCompany();
   const { openModal, closeModal } = useModal();
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  const showFeedback = (msg, type = 'success') => {
+    setFeedback({ msg, type });
+    setTimeout(() => setFeedback(null), 3500);
+  };
+
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      if (refreshRoles) await refreshRoles();
+      if (refreshUsers) await refreshUsers();
+      showFeedback('Roles & Users refreshed from Cloudflare D1');
+    } catch (err) {
+      showFeedback('Failed to refresh from D1', 'error');
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   // Roles
   const handleOpenAddRole = () => {
-    openModal('Add Role', <RoleModal onSave={addRole} onClose={closeModal} />);
+    openModal(
+      'Add Role',
+      <RoleModal
+        onSave={async (name, perms) => {
+          await addRole(name, perms);
+          showFeedback(`Role "${name}" created and synced with D1`);
+        }}
+        onClose={closeModal}
+      />
+    );
   };
 
   const handleOpenEditRole = (role) => {
     openModal(
       `Edit Role — ${role.name}`,
-      <RoleModal initialRole={role} onSave={(name, perms) => updateRole(role.id, name, perms)} onClose={closeModal} />
+      <RoleModal
+        initialRole={role}
+        onSave={async (name, perms) => {
+          await updateRole(role.id, name, perms);
+          showFeedback(`Role "${name}" updated in Cloudflare D1`);
+        }}
+        onClose={closeModal}
+      />
     );
   };
 
-  const handleDeleteRole = (role) => {
-    if (window.confirm(`Delete role "${role.name}"?`)) {
-      deleteRole(role.id);
+  const handleDeleteRole = async (role) => {
+    if (role.name.toLowerCase() === 'admin' || role.is_system) {
+      alert('The primary Administrator role is protected and cannot be deleted.');
+      return;
+    }
+    if (window.confirm(`Delete role "${role.name}" from Cloudflare D1?`)) {
+      await deleteRole(role.id);
+      showFeedback(`Role "${role.name}" deleted from D1`);
     }
   };
 
   // Staff Users
   const handleOpenAddUser = () => {
-    openModal('Add Staff User', <UserModal roles={roles} onSave={addUser} onClose={closeModal} />);
+    openModal(
+      'Add Staff User',
+      <UserModal
+        roles={roles}
+        onSave={async (data) => {
+          await addUser(data);
+          showFeedback(`Staff user "${data.name}" added to Cloudflare D1`);
+        }}
+        onClose={closeModal}
+      />
+    );
   };
 
   const handleOpenEditUser = (user) => {
     openModal(
       `Edit User — ${user.name}`,
-      <UserModal initialUser={user} roles={roles} onSave={(data) => updateUser(user.id, data)} onClose={closeModal} />
+      <UserModal
+        initialUser={user}
+        roles={roles}
+        onSave={async (data) => {
+          await updateUser(user.id, data);
+          showFeedback(`User "${user.name}" updated in Cloudflare D1`);
+        }}
+        onClose={closeModal}
+      />
     );
   };
 
   const handleOpenResetPw = (user) => {
     openModal(
       `Reset Password — ${user.name}`,
-      <ResetStaffPwModal user={user} onReset={updateUser} onClose={closeModal} />
+      <ResetStaffPwModal
+        user={user}
+        onReset={async (userId, data) => {
+          await updateUser(userId, data);
+          showFeedback(`Password updated for "${user.name}" in D1`);
+        }}
+        onClose={closeModal}
+      />
     );
   };
 
-  const handleToggleUserActive = (user) => {
-    updateUser(user.id, { active: !user.active });
+  const handleToggleUserActive = async (user) => {
+    const nextActive = user.active === false;
+    await updateUser(user.id, { active: nextActive });
+    showFeedback(`User "${user.name}" ${nextActive ? 'enabled' : 'disabled'} in D1`);
   };
 
-  const handleDeleteUser = (user) => {
-    if (window.confirm(`Are you sure you want to delete staff user "${user.name}"? This will remove their login.`)) {
+  const handleDeleteUser = async (user) => {
+    if (window.confirm(`Are you sure you want to delete staff user "${user.name}"? This will permanently remove their login from Cloudflare D1.`)) {
       if (deleteUser) {
-        deleteUser(user.id);
+        await deleteUser(user.id);
+        showFeedback(`User "${user.name}" deleted from Cloudflare D1`);
       }
     }
   };
 
   return (
     <div>
-      <div className="view-head">
-        <h1>User & Role Management</h1>
+      <div className="view-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <h1>User & Role Management</h1>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', background: '#ecfdf5', color: '#047857', padding: '3px 10px', borderRadius: '12px', border: '1px solid #a7f3d0', fontWeight: 600 }}>
+            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981' }}></span>
+            CLOUDFLARE D1 SYNCHRONIZED
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={handleManualRefresh}
+          disabled={isRefreshing}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '6px 12px' }}
+        >
+          <RefreshCw size={13} className={isRefreshing ? 'spin' : ''} />
+          {isRefreshing ? 'Syncing D1...' : 'Sync with D1'}
+        </button>
       </div>
 
-      <div className="banner">
-        Create staff logins with specific roles so each employee only sees what their job requires. The company owner login retains full access.
+      {feedback && (
+        <div
+          style={{
+            marginTop: '12px',
+            padding: '10px 16px',
+            borderRadius: '8px',
+            background: feedback.type === 'error' ? '#fef2f2' : '#f0fdf4',
+            border: `1px solid ${feedback.type === 'error' ? '#fecaca' : '#bbf7d0'}`,
+            color: feedback.type === 'error' ? '#991b1b' : '#166534',
+            fontSize: '13px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          {feedback.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+          <span>{feedback.msg}</span>
+        </div>
+      )}
+
+      <div className="banner" style={{ marginTop: '12px' }}>
+        Create staff logins with specific roles so each employee only sees what their job requires. The company owner login retains full access. All users and roles are persisted in the Cloudflare D1 database.
       </div>
 
       {/* Inactivity Security Policy Banner */}
@@ -130,7 +248,7 @@ export function UserManagementSettingsPage() {
       </div>
 
       {/* Roles Section */}
-      <div className="view-head" style={{ marginTop: '20px' }}>
+      <div className="view-head" style={{ marginTop: '24px' }}>
         <h2>Roles</h2>
         <button type="button" className="btn-primary" onClick={handleOpenAddRole}>
           + Add role
@@ -148,7 +266,14 @@ export function UserManagementSettingsPage() {
         <tbody>
           {roles.map((r) => (
             <tr key={r.id}>
-              <td><b>{r.name}</b></td>
+              <td>
+                <b>{r.name}</b>
+                {r.is_system && (
+                  <span style={{ marginLeft: '8px', fontSize: '10.5px', background: '#f1f5f9', color: '#475569', padding: '2px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                    System
+                  </span>
+                )}
+              </td>
               <td>
                 {r.permissions.length === ALL_PERMISSION_KEYS.length ? (
                   <span className="pill pill-active">Full Access (All Sections)</span>
@@ -161,13 +286,26 @@ export function UserManagementSettingsPage() {
                   <button type="button" className="btn-secondary" onClick={() => handleOpenEditRole(r)}>
                     Edit
                   </button>
-                  <button type="button" className="btn-danger-text" onClick={() => handleDeleteRole(r)}>
+                  <button
+                    type="button"
+                    className="btn-danger-text"
+                    disabled={r.name.toLowerCase() === 'admin' || r.is_system}
+                    onClick={() => handleDeleteRole(r)}
+                    style={{ opacity: (r.name.toLowerCase() === 'admin' || r.is_system) ? 0.4 : 1 }}
+                  >
                     Delete
                   </button>
                 </div>
               </td>
             </tr>
           ))}
+          {roles.length === 0 && (
+            <tr>
+              <td colSpan="3" className="table-empty">
+                No roles defined.
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
 
@@ -194,9 +332,12 @@ export function UserManagementSettingsPage() {
             const role = findRole(u.role_id);
             return (
               <tr key={u.id}>
-                <td><b>{u.name}</b></td>
+                <td>
+                  <b>{u.name}</b>
+                  {u.email && <div style={{ fontSize: '11px', color: '#64748b' }}>{u.email}</div>}
+                </td>
                 <td className="mono">{u.username}</td>
-                <td>{role ? role.name : '—'}</td>
+                <td>{role ? role.name : (u.role_name || '—')}</td>
                 <td>
                   <span style={{ color: u.active !== false ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
                     {u.active !== false ? 'Active' : 'Disabled'}

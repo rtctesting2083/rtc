@@ -427,6 +427,63 @@ export const d1Api = {
     }
   },
 
+  // Company Roles: Read all roles from D1 table 'company_roles'
+  getCompanyRoles: async (companyId = 1) => {
+    try {
+      const res = await fetch(`/api/company/roles?company_id=${companyId}`);
+      if (!res.ok) return [];
+      return await res.json();
+    } catch (e) {
+      return [];
+    }
+  },
+
+  // Company Roles: Add role to D1 table 'company_roles'
+  addCompanyRole: async (arg1 = 1, arg2 = {}) => {
+    try {
+      const companyId = typeof arg1 === 'object' ? (arg1.company_id || 1) : arg1;
+      const roleData = typeof arg1 === 'object' ? arg1 : arg2;
+      const res = await fetch(`/api/company/roles?company_id=${companyId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(roleData),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (e) {
+      return null;
+    }
+  },
+
+  // Company Roles: Update role in D1 table 'company_roles'
+  updateCompanyRole: async (roleId, roleData = {}) => {
+    try {
+      const res = await fetch(`/api/company/roles/${roleId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(roleData),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (e) {
+      return null;
+    }
+  },
+
+  // Company Roles: Delete role from D1 table 'company_roles'
+  deleteCompanyRole: async (roleId) => {
+    try {
+      const res = await fetch(`/api/company/roles/${roleId}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      return Boolean(data.success);
+    } catch (e) {
+      return false;
+    }
+  },
+
   // Company Staff Users: Read all staff from D1 table 'company_users'
   getCompanyUsers: async (companyId = 1) => {
     try {
@@ -439,8 +496,10 @@ export const d1Api = {
   },
 
   // Company Staff Users: Add staff to D1 table 'company_users'
-  addCompanyUser: async (companyId = 1, userData = {}) => {
+  addCompanyUser: async (arg1 = 1, arg2 = {}) => {
     try {
+      const companyId = typeof arg1 === 'object' ? (arg1.company_id || 1) : arg1;
+      const userData = typeof arg1 === 'object' ? arg1 : arg2;
       const res = await fetch(`/api/company/users?company_id=${companyId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
