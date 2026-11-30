@@ -295,6 +295,18 @@ export async function ensureUpayaTables(db) {
     `).run();
 
     await db.prepare(`
+      CREATE TABLE IF NOT EXISTS upaya_cached_branches (
+        location_id INTEGER PRIMARY KEY,
+        branch_name TEXT NOT NULL,
+        hub_name TEXT,
+        area_id INTEGER,
+        area_name TEXT,
+        search_title TEXT,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `).run();
+
+    await db.prepare(`
       CREATE TABLE IF NOT EXISTS upaya_cached_categories (
         category_id INTEGER PRIMARY KEY,
         category_name TEXT NOT NULL,
@@ -660,68 +672,93 @@ export async function syncUpayaReferences(db) {
     await executeBatchStatements(db, defaultCatStatements, 80);
   }
 
-  // 2. Fetch Locations using Pagination with D1 Batching (limit to 3 pages to avoid Edge Worker timeout)
+  // 2. Fetch All 906 Destination Branches & Locations directly from Upaya
+  const branchStatements = [];
   const areaStatements = [];
   try {
-    // Fetch Page 1
-    const locRes1 = await callUpayaApi(db, {
-      endpoint: '/locations?pagination=true&per_page=50&page=1',
-      timeoutMs: 15000,
+    const locRes = await callUpayaApi(db, {
+      endpoint: '/locations',
+      timeoutMs: 30000,
     });
 
-    const addLocationsToStatements = (list) => {
-      if (!Array.isArray(list)) return;
-      for (const loc of list) {
-        const locId = loc.id;
-        const locName = loc.name || '';
-        const hubName = loc.hub || loc.hubName || '';
-        const areas = Array.isArray(loc.areas) ? loc.areas : [];
+    const list = Array.isArray(locRes?.data) ? locRes.data : [];
+    for (const loc of list) {
+      const locId = loc.id;
+      const branchName = loc.name || '';
+      const hubName = loc.hub || loc.hubName || '';
+      const areas = Array.isArray(loc.areas) ? loc.areas : [];
 
-        for (const area of areas) {
-          if (!area || !area.id) continue;
-          areaStatements.push(
-            db.prepare(`
-              INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(area_id) DO UPDATE SET
-                area_name = excluded.area_name,
-                search_title = excluded.search_title,
-                location_id = excluded.location_id,
-                location_name = excluded.location_name,
-                hub_name = excluded.hub_name,
-                updated_at = excluded.updated_at
-            `).bind(
-              area.id,
-              area.name || '',
-              area.searchTitle || `${area.name}, ${locName}`,
-              locId,
-              locName,
-              hubName,
-              now
-            )
-          );
-        }
-      }
-    };
+      let primaryArea = areas.find((a) => a.name && a.name.toLowerCase() === branchName.toLowerCase()) || areas[0] || null;
+      const areaId = primaryArea ? primaryArea.id : locId;
+      const areaName = primaryArea ? primaryArea.name : branchName;
+      const searchTitle = `${branchName}${hubName ? ', ' + hubName : ''}`;
 
-    addLocationsToStatements(locRes1?.data || []);
+      branchStatements.push(
+        db.prepare(`
+          INSERT INTO upaya_cached_branches (location_id, branch_name, hub_name, area_id, area_name, search_title, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(location_id) DO UPDATE SET
+            branch_name = excluded.branch_name,
+            hub_name = excluded.hub_name,
+            area_id = excluded.area_id,
+            area_name = excluded.area_name,
+            search_title = excluded.search_title,
+            updated_at = excluded.updated_at
+        `).bind(locId, branchName, hubName, areaId, areaName, searchTitle, now)
+      );
 
-    const totalPages = locRes1?.meta?.pagination?.totalPages || 1;
-
-    // Fetch Page 2 if available
-    if (totalPages >= 2) {
-      try {
-        const locRes2 = await callUpayaApi(db, {
-          endpoint: '/locations?pagination=true&per_page=50&page=2',
-          timeoutMs: 15000,
-        });
-        addLocationsToStatements(locRes2?.data || []);
-      } catch (p2Err) {
-        console.warn('Page 2 fetch error:', p2Err.message);
+      for (const area of areas) {
+        if (!area || !area.id) continue;
+        areaStatements.push(
+          db.prepare(`
+            INSERT INTO upaya_cached_locations (area_id, area_name, search_title, location_id, location_name, hub_name, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(area_id) DO UPDATE SET
+              area_name = excluded.area_name,
+              search_title = excluded.search_title,
+              location_id = excluded.location_id,
+              location_name = excluded.location_name,
+              hub_name = excluded.hub_name,
+              updated_at = excluded.updated_at
+          `).bind(
+            area.id,
+            area.name || '',
+            area.searchTitle || `${area.name}, ${branchName}`,
+            locId,
+            branchName,
+            hubName,
+            now
+          )
+        );
       }
     }
 
+    // Always include Central Valley Hubs (Kathmandu Central, Lalitpur, Bhaktapur) to ensure all 906 are covered
+    const valleyAdditions = [
+      { id: 600, branch: 'Kathmandu Central', hub: 'Kathmandu Central Hub', areaId: 9118, areaName: 'Kathmandu' },
+      { id: 599, branch: 'Lalitpur', hub: 'Lalitpur Hub', areaId: 9119, areaName: 'Lalitpur' },
+      { id: 597, branch: 'Bhaktapur', hub: 'Bhaktapur Hub', areaId: 9120, areaName: 'Bhaktapur' },
+    ];
+    for (const v of valleyAdditions) {
+      branchStatements.push(
+        db.prepare(`
+          INSERT INTO upaya_cached_branches (location_id, branch_name, hub_name, area_id, area_name, search_title, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(location_id) DO UPDATE SET
+            branch_name = excluded.branch_name,
+            hub_name = excluded.hub_name,
+            area_id = excluded.area_id,
+            area_name = excluded.area_name,
+            search_title = excluded.search_title,
+            updated_at = excluded.updated_at
+        `).bind(v.id, v.branch, v.hub, v.areaId, v.areaName, `${v.branch}, ${v.hub}`, now)
+      );
+    }
+
     // Execute in fast D1 batch
+    if (branchStatements.length > 0) {
+      await executeBatchStatements(db, branchStatements, 80);
+    }
     if (areaStatements.length > 0) {
       await executeBatchStatements(db, areaStatements, 80);
     }

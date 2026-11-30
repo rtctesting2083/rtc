@@ -78,37 +78,36 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Pre-load all Upaya Destination Branch Hubs on modal mount
+  // Pre-load all 906 Upaya Destination Branches on modal mount
   useEffect(() => {
     setIsSearchingHub(true);
     upayaApi.getHubs('').then((res) => {
-      const hubs = res?.hubs || [];
-      setAllHubs(hubs);
-      setFilteredHubs(hubs);
+      const branches = res?.branches || res?.hubs || [];
+      setAllHubs(branches);
+      setFilteredHubs(branches);
 
-      // Auto-match delivery address to an Upaya Hub if shipment address is available
+      // Auto-match delivery address to an Upaya Destination Branch if shipment address is available
       const rawAddr = String(shipment?.delivery_address || shipment?.receiver_address || shipment?.delivery_branch || '').trim();
-      if (rawAddr && hubs.length > 0) {
+      if (rawAddr && branches.length > 0) {
         const lowerAddr = rawAddr.toLowerCase();
-        const matched = hubs.find((h) => {
-          const hubClean = h.hub_name.toLowerCase().replace(/ hub/g, '').trim();
-          const locClean = (h.location_name || '').toLowerCase();
+        const matched = branches.find((h) => {
+          const branchClean = (h.branch_name || h.hub_name || '').toLowerCase();
+          const hubClean = (h.parent_hub || h.hub_name || '').toLowerCase().replace(/ hub/g, '').trim();
           const areaClean = (h.area_name || '').toLowerCase();
           return (
-            lowerAddr.includes(hubClean) ||
-            hubClean.includes(lowerAddr) ||
-            (locClean && lowerAddr.includes(locClean)) ||
-            (areaClean && lowerAddr.includes(areaClean))
+            (branchClean && (lowerAddr.includes(branchClean) || branchClean.includes(lowerAddr))) ||
+            (hubClean && (lowerAddr.includes(hubClean) || hubClean.includes(lowerAddr))) ||
+            (areaClean && (lowerAddr.includes(areaClean) || areaClean.includes(lowerAddr)))
           );
         });
         if (matched) {
           setSelectedHub(matched);
-          setHubSearch(matched.hub_name);
+          setHubSearch(matched.branch_name || matched.hub_name);
           handleEstimateRate(matched.location_id);
         }
       }
     }).catch((err) => {
-      console.warn('Failed to load Upaya hubs:', err.message);
+      console.warn('Failed to load Upaya branches:', err.message);
     }).finally(() => {
       setIsSearchingHub(false);
     });
@@ -152,7 +151,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     init();
   }, [shipment]);
 
-  // Search Upaya Destination Branch Hubs Autocomplete
+  // Search Upaya Destination Branches Autocomplete
   const handleHubSearchChange = (term) => {
     setHubSearch(term);
     setDropdownOpen(true);
@@ -162,16 +161,18 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       return;
     }
     const filtered = allHubs.filter((h) =>
-      h.hub_name.toLowerCase().includes(q) ||
-      (h.location_name && h.location_name.toLowerCase().includes(q)) ||
-      (h.area_name && h.area_name.toLowerCase().includes(q))
+      (h.branch_name && h.branch_name.toLowerCase().includes(q)) ||
+      (h.hub_name && h.hub_name.toLowerCase().includes(q)) ||
+      (h.parent_hub && h.parent_hub.toLowerCase().includes(q)) ||
+      (h.area_name && h.area_name.toLowerCase().includes(q)) ||
+      (h.search_title && h.search_title.toLowerCase().includes(q))
     );
     setFilteredHubs(filtered);
   };
 
   const handleSelectHub = (hub) => {
     setSelectedHub(hub);
-    setHubSearch(hub.hub_name);
+    setHubSearch(hub.branch_name || hub.hub_name);
     setDropdownOpen(false);
     handleEstimateRate(hub.location_id);
   };
@@ -341,14 +342,14 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
             </div>
           )}
 
-          {/* Upaya Hub / Destination Branch Autocomplete Search (Hubs Only) */}
+          {/* Upaya Destination Branch Autocomplete Search (All 906 Branches) */}
           <div style={{ marginBottom: '14px', position: 'relative' }} ref={hubSearchRef}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '12.5px', color: '#1e293b' }}>
-                <span>Upaya Hub / Destination Branch</span>
+                <span>Upaya Destination Branch</span>
                 <span style={{ color: '#dc2626' }}>*</span>
                 <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>
-                  ({allHubs.length || 80} Destination Branches available)
+                  ({allHubs.length || 906} Destination Branches available)
                 </span>
               </label>
               {selectedHub ? (
@@ -357,7 +358,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                   onClick={handleClearHub}
                   style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11.5px', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline' }}
                 >
-                  Change Branch / Hub
+                  Change Branch
                 </button>
               ) : (
                 <button
@@ -367,7 +368,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                   }}
                   style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11.5px', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}
                 >
-                  <span>Browse All Hubs</span>
+                  <span>Browse All 906 Branches</span>
                   <ChevronDown size={13} />
                 </button>
               )}
@@ -377,7 +378,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
               <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
               <input
                 type="text"
-                placeholder="Search and select Upaya Destination Branch / Hub (e.g., Sanischare Hub, Pokhara Hub, Biratnagar Hub, Kathmandu Central Hub, Butwal Hub)..."
+                placeholder="Search and select from all 906 destination branches of Upaya (e.g., Arjundhara, Biratnagar, Pokhara, Kathmandu Central, Urlabari, SUNJHODA)..."
                 value={hubSearch}
                 onChange={(e) => handleHubSearchChange(e.target.value)}
                 onFocus={() => {
@@ -422,7 +423,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
               </div>
             </div>
 
-            {/* Dropdown with ONLY Upaya Destination Branches / Hubs */}
+            {/* Dropdown with all 906 Upaya Destination Branches */}
             {dropdownOpen && (
               <div
                 style={{
@@ -443,18 +444,19 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                 }}
               >
                 <div style={{ padding: '6px 12px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
-                  <span>Upaya Destination Branches / Hubs ({filteredHubs.length})</span>
+                  <span>All Destination Branches ({filteredHubs.length})</span>
                   <span>Click to select</span>
                 </div>
 
-                {/* Hubs List */}
+                {/* Branches List */}
                 <div style={{ overflowY: 'auto', flex: 1 }}>
                   {filteredHubs.length > 0 ? (
                     filteredHubs.map((hub) => {
-                      const isSel = selectedHub?.hub_name === hub.hub_name;
+                      const isSel = selectedHub?.location_id === hub.location_id;
+                      const displayName = hub.branch_name || hub.hub_name;
                       return (
                         <div
-                          key={hub.hub_name}
+                          key={hub.location_id}
                           onClick={() => handleSelectHub(hub)}
                           style={{
                             padding: '9px 12px',
@@ -480,19 +482,21 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                             </div>
                             <div>
                               <div style={{ fontWeight: 700, color: isSel ? '#15803d' : '#0f172a' }}>
-                                {hub.hub_name}
+                                {displayName}
                               </div>
                               <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '1px' }}>
-                                <span>Main Location: <strong>{hub.location_name}</strong></span>
-                                {hub.area_name && hub.area_name !== hub.location_name && (
-                                  <span> ({hub.area_name})</span>
+                                {hub.parent_hub && hub.parent_hub.toLowerCase() !== displayName.toLowerCase() && (
+                                  <span>Hub: <strong>{hub.parent_hub}</strong></span>
+                                )}
+                                {hub.area_name && hub.area_name.toLowerCase() !== displayName.toLowerCase() && (
+                                  <span>{hub.parent_hub && hub.parent_hub.toLowerCase() !== displayName.toLowerCase() ? ' · ' : ''}Area: {hub.area_name}</span>
                                 )}
                               </div>
                             </div>
                           </div>
                           <div style={{ textAlign: 'right', flexShrink: 0 }}>
                             <span style={{ fontSize: '11px', padding: '2px 7px', background: isSel ? '#dcfce7' : '#e0f2fe', color: isSel ? '#15803d' : '#0369a1', borderRadius: '4px', fontWeight: 600 }}>
-                              Hub #{hub.location_id}
+                              Branch #{hub.location_id}
                             </span>
                             <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>Area #{hub.area_id}</div>
                           </div>
@@ -501,7 +505,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                     })
                   ) : (
                     <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '12.5px' }}>
-                      No matching Upaya Destination Branch Hub found for "{hubSearch}". Try searching for another city or hub name.
+                      No matching Upaya Destination Branch found for "{hubSearch}". Try searching for another city, hub or branch name.
                     </div>
                   )}
                 </div>

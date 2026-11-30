@@ -14295,54 +14295,33 @@ export async function onRequest(context) {
           return jsonResponse({ success: true, logs });
         }
 
-        // 13. Cached Upaya Destination Branches & Hubs
-        if (path === 'admin/upaya/hubs' && method === 'GET') {
+        // 13. Cached Upaya Destination Branches (All 906 Branches)
+        if ((path === 'admin/upaya/hubs' || path === 'admin/upaya/branches') && method === 'GET') {
           await upaya.ensureUpayaTables(db);
           const search = (url.searchParams.get('q') || '').trim();
           let baseQuery = `
             SELECT 
-              hub_name,
               location_id,
-              location_name,
+              branch_name,
+              branch_name as hub_name,
+              hub_name as parent_hub,
               area_id,
               area_name,
-              coverage_count
-            FROM (
-              SELECT 
-                hub_name,
-                location_id,
-                location_name,
-                area_id,
-                area_name,
-                COUNT(area_id) OVER (PARTITION BY hub_name) as coverage_count,
-                ROW_NUMBER() OVER (
-                  PARTITION BY hub_name 
-                  ORDER BY 
-                    CASE 
-                      WHEN LOWER(location_name) = LOWER(REPLACE(REPLACE(hub_name, ' Hub', ''), ' HUB', '')) THEN 0 
-                      WHEN LOWER(area_name) = LOWER(location_name) THEN 1 
-                      WHEN LOWER(area_name) NOT LIKE '%-%' THEN 2 
-                      ELSE 3 
-                    END ASC, 
-                    LENGTH(area_name) ASC, 
-                    area_id ASC
-                ) as rn
-              FROM upaya_cached_locations
-              WHERE hub_name IS NOT NULL AND hub_name != ''
-            )
-            WHERE rn = 1
+              search_title
+            FROM upaya_cached_branches
           `;
           const params = [];
           if (search) {
-            baseQuery += ` AND (hub_name LIKE ? OR location_name LIKE ? OR area_name LIKE ?)`;
+            baseQuery += ` WHERE (branch_name LIKE ? OR hub_name LIKE ? OR area_name LIKE ? OR search_title LIKE ?)`;
             const term = `%${search}%`;
-            params.push(term, term, term);
+            params.push(term, term, term, term);
           }
-          baseQuery += ` ORDER BY hub_name ASC`;
+          baseQuery += ` ORDER BY branch_name ASC`;
           const { results } = await db.prepare(baseQuery).bind(...params).all().catch(() => ({ results: [] }));
           return jsonResponse({
             success: true,
             hubs: results || [],
+            branches: results || [],
             total: (results || []).length,
           });
         }
