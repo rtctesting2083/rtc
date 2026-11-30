@@ -23,12 +23,14 @@ import {
   AlertCircle,
   ShieldCheck,
   ShieldAlert,
+  Clock,
   Key,
   Edit,
   UserCheck,
   Trash2,
 } from 'lucide-react';
 import { ConfirmSoftDeleteModal } from '../../components/common/ConfirmSoftDeleteModal';
+import { isRiderVerified } from '../../utils/helpers';
 
 export function CompanyCouriersPage() {
   const { couriers = [], branches = [], findBranch, toggleCourierActive, updateCourier, softDeleteCourier, refreshData } = useCompany();
@@ -272,8 +274,32 @@ export function CompanyCouriersPage() {
     openModal(`Edit Rider — ${rider.name}`, <RiderFormModal initialRider={rider} />, 'wide');
   };
 
+  const handleToggleVerification = async (rider, targetVerified) => {
+    const confirmMsg = targetVerified
+      ? `Verify ${rider.name}?\n\nThis will mark this courier's driving license and identity as verified & approved. Full permissions will be granted for deliveries, counter collections, and fleet duties.`
+      : `Unverify ${rider.name}?\n\nThis will revoke their verified status and set this courier back to pending verification.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      const nextStatus = targetVerified ? 'verified' : 'pending';
+      await updateCourier(rider.id, {
+        verified: targetVerified,
+        verification_status: nextStatus,
+        status: targetVerified ? 'available' : 'pending_verification',
+        active: targetVerified ? true : rider.active,
+      });
+    } catch (err) {
+      console.error('Failed to toggle rider verification:', err);
+      alert('Failed to update rider verification status.');
+    }
+  };
+
   const handleOpenProfile = (rider) => {
-    openModal(`Rider Profile — ${rider.name}`, <RiderProfileModal rider={rider} />, 'wide');
+    openModal(
+      `Rider Profile — ${rider.name}`,
+      <RiderProfileModal rider={rider} onToggleVerification={handleToggleVerification} />,
+      'wide'
+    );
   };
 
   const handleOpenResetPassword = (rider) => {
@@ -1024,13 +1050,14 @@ export function CompanyCouriersPage() {
                 <th style={{ padding: '12px 16px', fontWeight: 700 }}>Mobile Number</th>
                 <th style={{ padding: '12px 16px', fontWeight: 700 }}>Vehicle</th>
                 <th style={{ padding: '12px 16px', fontWeight: 700 }}>Branch / Hub</th>
+                <th style={{ padding: '12px 16px', fontWeight: 700, textAlign: 'center' }}>Verification</th>
                 <th className="th-sticky-action" style={{ padding: '12px 16px', fontWeight: 700, textAlign: 'center', width: '190px' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filteredCouriers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ padding: '60px 20px', textAlign: 'center', color: '#64748b' }}>
+                  <td colSpan={7} style={{ padding: '60px 20px', textAlign: 'center', color: '#64748b' }}>
                     <Bike size={40} style={{ opacity: 0.35, margin: '0 auto 10px', display: 'block' }} />
                     <div style={{ fontWeight: 800, fontSize: '15px', color: '#0f172a' }}>
                       No Rider Records Found
@@ -1178,6 +1205,71 @@ export function CompanyCouriersPage() {
                         <span style={{ fontWeight: 600, color: '#334155', fontSize: '12.5px' }}>
                           {branch ? branch.name : 'All Branches / Unassigned'}
                         </span>
+                      </td>
+
+                      {/* Verification Status */}
+                      <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                        {isVerified ? (
+                          <span
+                            onClick={() => handleOpenProfile(c)}
+                            title="KYC Verified — Click to view profile / manage"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              background: '#dcfce7',
+                              color: '#15803d',
+                              border: '1px solid #86efac',
+                              padding: '3px 9px',
+                              borderRadius: '12px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <ShieldCheck size={12} /> Verified
+                          </span>
+                        ) : isRejected ? (
+                          <span
+                            onClick={() => handleOpenProfile(c)}
+                            title="Verification Rejected — Click to view profile / re-evaluate"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              background: '#fee2e2',
+                              color: '#b91c1c',
+                              border: '1px solid #fca5a5',
+                              padding: '3px 9px',
+                              borderRadius: '12px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <ShieldAlert size={12} /> Rejected
+                          </span>
+                        ) : (
+                          <span
+                            onClick={() => handleOpenProfile(c)}
+                            title="Pending KYC Verification — Click to review & verify"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              background: '#fef3c7',
+                              color: '#92400e',
+                              border: '1px solid #fde68a',
+                              padding: '3px 9px',
+                              borderRadius: '12px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Clock size={12} /> Pending
+                          </span>
+                        )}
                       </td>
 
                       {/* Actions */}

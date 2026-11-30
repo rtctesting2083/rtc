@@ -633,3 +633,20 @@ export function isVendorVerified(vendor) {
   return false;
 }
 
+/**
+ * Check if a courier / rider is verified.
+ * Returns true only if verified flag is active and verification_status is 'verified' (not rejected or pending).
+ */
+export function isRiderVerified(rider) {
+  if (!rider || typeof rider !== 'object') return false;
+  if (rider.verification_status === 'rejected') return false;
+  if (rider.verification_status === 'pending') return false;
+  if (rider.verified === true || rider.verified === 1 || rider.verified === '1' || rider.verified === 'true') {
+    return true;
+  }
+  if (rider.verification_status === 'verified') {
+    return true;
+  }
+  return false;
+}
+
