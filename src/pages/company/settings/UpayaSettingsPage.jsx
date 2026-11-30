@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { upayaApi } from '../../../integrations/upaya/upayaApi';
+import { UpayaHandoverModal } from '../../../components/company/UpayaHandoverModal';
 import {
   UPAYA_ENVIRONMENTS,
   UPAYA_SERVICE_TYPES,
@@ -263,12 +264,38 @@ export function UpayaSettingsPage() {
     }
   };
 
+  // Pending Orders ready for Handover
+  const [pendingOrders, setPendingOrders] = useState([]);
+  const [loadingPendingOrders, setLoadingPendingOrders] = useState(false);
+  const [handoverShipment, setHandoverShipment] = useState(null);
+
+  const loadPendingOrders = async () => {
+    setLoadingPendingOrders(true);
+    try {
+      const res = await fetch('/api/shipments');
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          const ready = list.filter(
+            (o) => !o.third_party_order_id && String(o.status || '').toLowerCase() === 'pending'
+          );
+          setPendingOrders(ready.slice(0, 20));
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load pending orders for Upaya handover:', err);
+    } finally {
+      setLoadingPendingOrders(false);
+    }
+  };
+
   // Load Dispatched Orders
   const loadOrders = async () => {
     setOrdersLoading(true);
     try {
       const res = await upayaApi.getShipmentLinks();
       setOrdersList(res?.links || []);
+      loadPendingOrders();
     } catch (err) {
       console.error(err);
     } finally {
@@ -1136,6 +1163,87 @@ export function UpayaSettingsPage() {
             </div>
           )}
 
+          {/* Pending Orders Ready for Handover */}
+          <div style={{ marginBottom: '24px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <h4 style={{ margin: '0 0 2px', fontSize: '14px', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span>📦</span>
+                  <span>Pending Orders Ready for Upaya Handover ({pendingOrders.length})</span>
+                </h4>
+                <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
+                  Orders created via Vendor Portal or Admin Portal that can be dispatched to Upaya 3PL.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadPendingOrders}
+                disabled={loadingPendingOrders}
+                style={{ fontSize: '12px', padding: '6px 12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer', color: '#334155', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <RefreshCw size={13} className={loadingPendingOrders ? 'animate-spin' : ''} /> Refresh Orders
+              </button>
+            </div>
+
+            {pendingOrders.length > 0 ? (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', background: '#ffffff', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e2e8f0' }}>
+                  <thead>
+                    <tr style={{ background: '#f1f5f9', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#334155' }}>
+                      <th style={{ padding: '8px 12px' }}>Tracking #</th>
+                      <th style={{ padding: '8px 12px' }}>Sender</th>
+                      <th style={{ padding: '8px 12px' }}>Receiver</th>
+                      <th style={{ padding: '8px 12px' }}>Destination Area</th>
+                      <th style={{ padding: '8px 12px' }}>COD Amount</th>
+                      <th style={{ padding: '8px 12px', textAlign: 'center' }}>Dispatch</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingOrders.map((ord) => (
+                      <tr key={ord.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <td style={{ padding: '8px 12px', fontWeight: 700, color: '#dc2626' }}>{ord.tracking_number}</td>
+                        <td style={{ padding: '8px 12px', color: '#475569' }}>{ord.sender_name || 'Vendor'}</td>
+                        <td style={{ padding: '8px 12px' }}>
+                          <div style={{ fontWeight: 600 }}>{ord.receiver_name}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>{ord.receiver_phone}</div>
+                        </td>
+                        <td style={{ padding: '8px 12px', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ord.delivery_address || ord.receiver_address || '—'}
+                        </td>
+                        <td style={{ padding: '8px 12px', fontWeight: 600 }}>NPR {Number(ord.cod_amount || 0).toLocaleString()}</td>
+                        <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => setHandoverShipment(ord)}
+                            style={{
+                              padding: '6px 12px',
+                              background: '#0284c7',
+                              color: '#ffffff',
+                              border: 'none',
+                              borderRadius: '6px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            <Truck size={14} /> Dispatch to Upaya
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div style={{ fontSize: '12.5px', color: '#64748b', textAlign: 'center', padding: '16px', background: '#ffffff', borderRadius: '6px', border: '1px dashed #cbd5e1' }}>
+                No un-dispatched pending orders found. New orders created from the Vendor Portal or Admin Portal will appear here ready for 1-click dispatch.
+              </div>
+            )}
+          </div>
+
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
               <thead>
@@ -1428,6 +1536,69 @@ export function UpayaSettingsPage() {
                 }
               })()}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {/* Upaya Handover Modal Popup */}
+      {handoverShipment && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setHandoverShipment(null)}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '12px',
+              padding: '24px',
+              maxWidth: '820px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              position: 'relative',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Truck size={20} color="#0284c7" />
+                  <span>Dispatch Shipment to Upaya 3PL: {handoverShipment.tracking_number}</span>
+                </h3>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Receiver: {handoverShipment.receiver_name} ({handoverShipment.receiver_phone}) | COD: NPR {Number(handoverShipment.cod_amount || 0).toLocaleString()}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHandoverShipment(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <UpayaHandoverModal
+              shipment={handoverShipment}
+              onClose={() => setHandoverShipment(null)}
+              onSuccess={() => {
+                setHandoverShipment(null);
+                loadOrders();
+                loadPendingOrders();
+                setFeedback({ type: 'success', message: `Order ${handoverShipment.tracking_number} successfully dispatched to Upaya 3PL!` });
+              }}
+            />
           </div>
         </div>
       )}

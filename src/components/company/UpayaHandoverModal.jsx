@@ -23,13 +23,20 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [receiverContact, setReceiverContact] = useState(
     String(shipment?.receiver_phone || shipment?.receiver_contact || '').replace(/\D/g, '')
   );
-  const [receiverAddress, setReceiverAddress] = useState(shipment?.receiver_address || '');
+  const [receiverAddress, setReceiverAddress] = useState(
+    shipment?.delivery_address || shipment?.receiver_address || ''
+  );
   const [receiverLandmark, setReceiverLandmark] = useState(shipment?.receiver_landmark || '');
-  const [orderType, setOrderType] = useState('delivery_order');
+  const [orderType, setOrderType] = useState(
+    /exchange/i.test(shipment?.order_type || '') ? 'exchange_order' :
+    /return/i.test(shipment?.order_type || '') ? 'return_order' : 'delivery_order'
+  );
   const [serviceTypeId, setServiceTypeId] = useState(3);
-  const [productPrice, setProductPrice] = useState(shipment?.product_price || shipment?.cod_amount || 1000);
+  const [productPrice, setProductPrice] = useState(
+    shipment?.item_value || shipment?.product_price || shipment?.cod_amount || 1000
+  );
   const [codAmount, setCodAmount] = useState(shipment?.cod_amount || 0);
-  const [weight, setWeight] = useState(shipment?.weight || 1);
+  const [weight, setWeight] = useState(shipment?.weight_kg || shipment?.weight || 1);
   const [clientNote, setClientNote] = useState(shipment?.notes || '');
 
   // Area Selection & Search
@@ -43,9 +50,9 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [selectedCategoryId, setSelectedCategoryId] = useState(1);
 
   // Exchange Order fields
-  const [returnProductName, setReturnProductName] = useState('');
-  const [returnProductWeight, setReturnProductWeight] = useState(1);
-  const [returnItemValue, setReturnItemValue] = useState(1000);
+  const [returnProductName, setReturnProductName] = useState(shipment?.return_product_name || '');
+  const [returnProductWeight, setReturnProductWeight] = useState(shipment?.return_product_weight || 1);
+  const [returnItemValue, setReturnItemValue] = useState(shipment?.return_item_value || 1000);
 
   // Rate Estimation
   const [estimatedRate, setEstimatedRate] = useState(null);
@@ -56,7 +63,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successResult, setSuccessResult] = useState(null);
 
-  // Load initial settings & categories
+  // Load initial settings & categories, and auto-match area & category from shipment
   useEffect(() => {
     async function init() {
       try {
@@ -73,6 +80,45 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
         }
         if (catRes?.categories) {
           setCategories(catRes.categories);
+          // Match product category if shipment provides one
+          if (shipment?.product_category) {
+            const match = catRes.categories.find(
+              (c) =>
+                c.category_name.toLowerCase() === shipment.product_category.toLowerCase() ||
+                shipment.product_category.toLowerCase().includes(c.category_name.toLowerCase()) ||
+                c.category_name.toLowerCase().includes(shipment.product_category.toLowerCase())
+            );
+            if (match) {
+              setSelectedCategoryId(match.category_id);
+            }
+          }
+        }
+
+        // Auto-match delivery address to cached Upaya areas
+        const rawAddr = shipment?.delivery_address || shipment?.receiver_address || '';
+        if (rawAddr && rawAddr.length >= 3) {
+          try {
+            const firstSegment = rawAddr.split(',')[0].split('-')[0].trim();
+            const res = await upayaApi.getLocations(firstSegment || rawAddr);
+            const locs = res?.locations || [];
+            if (locs.length > 0) {
+              const exact = locs.find(
+                (l) =>
+                  l.area_name.toLowerCase() === rawAddr.toLowerCase() ||
+                  rawAddr.toLowerCase().includes(l.area_name.toLowerCase()) ||
+                  l.area_name.toLowerCase().includes(rawAddr.toLowerCase())
+              );
+              if (exact) {
+                setSelectedArea(exact);
+                setAreaSearch(exact.search_title || exact.area_name);
+                handleEstimateRate(exact.location_id);
+              } else {
+                setAreaOptions(locs.slice(0, 5));
+              }
+            }
+          } catch (locErr) {
+            console.warn('Address auto-match error:', locErr.message);
+          }
         }
       } catch (err) {
         setErrorMsg('Failed to initialize Upaya module: ' + err.message);
@@ -81,7 +127,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       }
     }
     init();
-  }, []);
+  }, [shipment]);
 
   // Search Area Autocomplete
   const handleAreaSearch = async (term) => {

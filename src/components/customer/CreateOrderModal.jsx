@@ -14,7 +14,8 @@ import {
 import { PROMO_CODES } from '../../utils/constants';
 import { printShipmentLabel } from '../../utils/print';
 import { d1Api } from '../../utils/d1Api';
-import { Check, Search, X, Printer, Package, ArrowRight, ShieldAlert } from 'lucide-react';
+import { Check, Search, X, Printer, Package, ArrowRight, ShieldAlert, Truck } from 'lucide-react';
+import { upayaApi } from '../../integrations/upaya/upayaApi';
 import { OrderCreatedSuccessDialog } from '../common/OrderCreatedSuccessDialog';
 import { AddressFields } from '../common/AddressFields';
 import { parseNepalAddress, formatNepalAddress } from '../../utils/nepalAddressData';
@@ -234,6 +235,52 @@ export function CreateOrderModal({
     return !presets.includes(val);
   });
   const [copiedThirdPartyId, setCopiedThirdPartyId] = useState(false);
+
+  // Upaya 3PL Auto-Dispatch Integration
+  const [upayaConfigEnabled, setUpayaConfigEnabled] = useState(false);
+  const [upayaAutoDispatch, setUpayaAutoDispatch] = useState(true);
+  const [upayaMatchingArea, setUpayaMatchingArea] = useState(null);
+  const [upayaSearchingArea, setUpayaSearchingArea] = useState(false);
+  const [upayaAreaOptions, setUpayaAreaOptions] = useState([]);
+  const [upayaEstimatedFee, setUpayaEstimatedFee] = useState(null);
+
+  useEffect(() => {
+    upayaApi.getSettings().then((res) => {
+      if (res?.settings?.is_enabled) {
+        setUpayaConfigEnabled(true);
+      }
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (thirdPartyCourierName === 'Upaya City Cargo' && deliveryAddress.trim().length >= 3) {
+      const seg = deliveryAddress.trim().split('-')[0].split(',')[0].trim();
+      setUpayaSearchingArea(true);
+      upayaApi.getLocations(seg || deliveryAddress).then((res) => {
+        const locs = res?.locations || [];
+        if (locs.length > 0) {
+          const match = locs.find((l) =>
+            l.area_name.toLowerCase() === deliveryAddress.toLowerCase() ||
+            deliveryAddress.toLowerCase().includes(l.area_name.toLowerCase()) ||
+            l.area_name.toLowerCase().includes(deliveryAddress.toLowerCase())
+          );
+          if (match) {
+            setUpayaMatchingArea(match);
+            setUpayaAreaOptions([]);
+            upayaApi.estimateRate({
+              initial_weight: Number(weight) || 1,
+              location_id: match.location_id,
+              service_type_id: 3,
+            }).then((rate) => {
+              setUpayaEstimatedFee(rate?.data?.totalDeliveryCharge || rate?.totalDeliveryCharge || null);
+            }).catch(() => {});
+          } else {
+            setUpayaAreaOptions(locs.slice(0, 5));
+          }
+        }
+      }).catch(() => {}).finally(() => setUpayaSearchingArea(false));
+    }
+  }, [deliveryAddress, thirdPartyCourierName, weight]);
 
   // Right Side: Branch Lookup Search State
   const [areaSearchQuery, setAreaSearchQuery] = useState('');
@@ -592,7 +639,7 @@ export function CreateOrderModal({
   const totalPayable = serviceCharge;
 
   // Form Submission
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
     setFormError('');
@@ -685,8 +732,8 @@ export function CreateOrderModal({
       cod_amount: parseFloat(codAmount) || 0,
       delivery_fee: serviceCharge,
       notes: noteText,
-      third_party_courier_name: isCompanyAdmin && thirdPartyCourierName.trim() ? thirdPartyCourierName.trim() : null,
-      third_party_order_id: isCompanyAdmin && thirdPartyOrderId.trim() ? thirdPartyOrderId.trim() : null,
+      third_party_courier_name: thirdPartyCourierName.trim() ? thirdPartyCourierName.trim() : null,
+      third_party_order_id: thirdPartyOrderId.trim() ? thirdPartyOrderId.trim() : null,
       return_product_category: isExchangeOrder && returnProductCategory.trim() ? returnProductCategory.trim() : null,
       return_product_name: isExchangeOrder && returnProductName.trim() ? returnProductName.trim() : null,
       return_item_value: isExchangeOrder && returnItemValue !== '' ? (parseFloat(returnItemValue) || 0) : null,
@@ -697,6 +744,46 @@ export function CreateOrderModal({
 
     setIsSubmitting(true);
     try {
+      // Automatic live dispatch to Upaya 3PL if Upaya is selected as courier partner
+      if (thirdPartyCourierName === 'Upaya City Cargo' && upayaAutoDispatch) {
+        try {
+          const cleanPhone = receiverPhone.trim().replace(/\D/g, '');
+          let targetArea = upayaMatchingArea;
+          if (!targetArea) {
+            const seg = deliveryAddress.trim().split('-')[0].split(',')[0].trim();
+            const locRes = await upayaApi.getLocations(seg || deliveryAddress.trim());
+            targetArea = locRes?.locations?.[0] || null;
+          }
+
+          if (targetArea && cleanPhone.length === 10) {
+            const trkRef = (newShipment.tracking_number || `RTC_${Date.now()}`).replace(/[^a-zA-Z0-9_ ]/g, '_');
+            const dispatchRes = await upayaApi.dispatchOrders({
+              internal_shipment_id: String(newShipment.tracking_number || Date.now()),
+              order_reference_id: trkRef,
+              receiver_name: receiverName.trim(),
+              receiver_contact: cleanPhone,
+              receiver_address: deliveryAddress.trim(),
+              area_id: Number(targetArea.area_id),
+              service_type_id: 3,
+              product_category_id: categoryRateResult?.category_id || 1,
+              product_price: Math.max(1, parseFloat(itemValue) || parseFloat(codAmount) || 1000),
+              cod_amount: parseFloat(codAmount) || 0,
+              weight: Math.max(0.1, parseFloat(weight) || 1),
+              order_type: isExchangeOrder ? 'exchange_order' : 'delivery_order',
+              client_note: noteText.trim() || undefined,
+            });
+
+            const assignedTracking = dispatchRes?.orders?.[0]?.trackingCode || dispatchRes?.data?.data?.[0]?.trackingCode;
+            if (assignedTracking) {
+              newShipment.third_party_order_id = assignedTracking;
+              newShipment.third_party_courier_name = 'Upaya City Cargo';
+            }
+          }
+        } catch (upayaErr) {
+          console.warn('Auto Upaya dispatch warning on order creation:', upayaErr.message);
+        }
+      }
+
       if (orderToEdit?.id) {
         updateShipment(orderToEdit.id, newShipment);
         if (typeof onOrderUpdated === 'function') {
@@ -1353,8 +1440,8 @@ export function CreateOrderModal({
                   </div>
                 </div>
 
-                {/* 7b. Admin-Only: Third-Party Courier Handover (Manual 3PL Tracking) */}
-                {isCompanyAdmin && (
+                {/* 7b. Third-Party Courier Handover / Upaya 3PL Integration */}
+                {(isCompanyAdmin || upayaConfigEnabled) && (
                   <div
                     style={{
                       background: 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)',
@@ -1369,7 +1456,7 @@ export function CreateOrderModal({
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontSize: '15px' }}>📦</span>
                         <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
-                          Third-Party Courier Handover (Manual)
+                          3PL Courier Partner Handover (Optional)
                         </span>
                       </div>
                       <span
@@ -1378,19 +1465,19 @@ export function CreateOrderModal({
                           fontWeight: 700,
                           padding: '2px 7px',
                           borderRadius: '4px',
-                          background: '#eff6ff',
-                          color: '#1d4ed8',
-                          border: '1px solid #bfdbfe',
+                          background: thirdPartyCourierName === 'Upaya City Cargo' ? '#ecfdf5' : '#eff6ff',
+                          color: thirdPartyCourierName === 'Upaya City Cargo' ? '#047857' : '#1d4ed8',
+                          border: `1px solid ${thirdPartyCourierName === 'Upaya City Cargo' ? '#a7f3d0' : '#bfdbfe'}`,
                           textTransform: 'uppercase',
                           letterSpacing: '0.4px',
                         }}
                       >
-                        Admin Only
+                        {thirdPartyCourierName === 'Upaya City Cargo' ? '⚡ Upaya API Active' : (isCompanyAdmin ? 'Admin / 3PL' : '3PL Integration')}
                       </span>
                     </div>
 
                     <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '12px', lineHeight: 1.4 }}>
-                      Optional: Record external courier details if this order is dispatched or forwarded through a 3PL logistics partner.
+                      Select a logistics partner if this order should be forwarded through a third-party courier like Upaya City Cargo.
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
@@ -1415,8 +1502,8 @@ export function CreateOrderModal({
                           style={{ height: '36px', fontSize: '12px', width: '100%' }}
                         >
                           <option value="">None (Internal RTC Fleet)</option>
+                          <option value="Upaya City Cargo">Upaya City Cargo (Live 3PL API)</option>
                           <option value="NCM">NCM (Nepal Can Move)</option>
-                          <option value="Upaya City Cargo">Upaya City Cargo</option>
                           <option value="Nepal Post">Nepal Post (Hulak)</option>
                           <option value="Aramex">Aramex</option>
                           <option value="Delivery Tiger">Delivery Tiger</option>
@@ -1439,7 +1526,7 @@ export function CreateOrderModal({
                       {/* Third-Party Order / Tracking ID */}
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                          Third-Party Order / Waybill ID
+                          {thirdPartyCourierName === 'Upaya City Cargo' ? 'Upaya Waybill / Tracking Code' : 'Third-Party Order / Waybill ID'}
                         </label>
                         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                           <input
@@ -1477,6 +1564,35 @@ export function CreateOrderModal({
                         </div>
                       </div>
                     </div>
+
+                    {thirdPartyCourierName === 'Upaya City Cargo' && (
+                      <div style={{ marginTop: '12px', padding: '10px 14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', fontSize: '12px', color: '#166534' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                            <input
+                              type="checkbox"
+                              checked={upayaAutoDispatch}
+                              onChange={(e) => setUpayaAutoDispatch(e.target.checked)}
+                            />
+                            <span>Automatically dispatch to Upaya 3PL API upon creating order</span>
+                          </label>
+                          {upayaEstimatedFee !== null && (
+                            <span style={{ fontWeight: 700, color: '#047857' }}>
+                              Est. Upaya Fee: NPR {Number(upayaEstimatedFee).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                        {upayaMatchingArea ? (
+                          <div style={{ marginTop: '6px', fontSize: '11.5px', color: '#15803d' }}>
+                            ✓ Matched Upaya Area: <strong>{upayaMatchingArea.search_title || upayaMatchingArea.area_name}</strong> (ID: {upayaMatchingArea.area_id})
+                          </div>
+                        ) : (
+                          <div style={{ marginTop: '6px', fontSize: '11.5px', color: '#65a30d' }}>
+                            ℹ Tip: Enter the destination area/landmark in Delivery Address above to auto-match Upaya coverage.
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

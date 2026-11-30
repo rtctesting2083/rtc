@@ -33,6 +33,7 @@ import { fmtMoney, fmtDate, formatAddressWithDistrictProvince, getProvinceForDis
 import { d1Api } from '../../utils/d1Api';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
+import { UpayaHandoverModal } from '../../components/company/UpayaHandoverModal';
 
 // Helper to normalize branch and district strings for robust matching
 const cleanBranchStr = (s) =>
@@ -96,6 +97,7 @@ export function CustomerOrdersPage() {
   const [draftSearch, setDraftSearch] = useState('');
   const [draftDatePreset, setDraftDatePreset] = useState('all');
   const [copiedTracking, setCopiedTracking] = useState(null);
+  const [upayaHandoverOrder, setUpayaHandoverOrder] = useState(null);
 
   const copyTracking = (trk, id) => {
     if (!trk) return;
@@ -2217,6 +2219,42 @@ export function CustomerOrdersPage() {
                           <Edit2 size={13} />
                         </button>
                       )}
+
+                      {/* 3PL Upaya Handover Dispatch Button */}
+                      {order.third_party_order_id ? (
+                        <span
+                          title={`Dispatched to ${order.third_party_courier_name || 'Upaya'}: #${order.third_party_order_id}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '2px 6px',
+                            background: '#ecfdf5',
+                            color: '#059669',
+                            border: '1px solid #a7f3d0',
+                            borderRadius: '4px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          3PL
+                        </span>
+                      ) : (
+                        ['pending', 'pickup_requested'].includes(String(order.rawShipment?.status || order.status || '').toLowerCase()) && (
+                          <button
+                            type="button"
+                            className="action-icon-btn"
+                            onClick={() => setUpayaHandoverOrder(order.rawShipment || order)}
+                            title="Dispatch to Upaya 3PL"
+                            style={{
+                              color: '#0284c7',
+                              background: '#e0f2fe',
+                              border: '1px solid #bae6fd',
+                            }}
+                          >
+                            <Truck size={13} />
+                          </button>
+                        )
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -2270,6 +2308,69 @@ export function CustomerOrdersPage() {
           </tbody>
         </table>
       </div>
+
+      {/* Upaya Handover Modal Popup */}
+      {upayaHandoverOrder && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setUpayaHandoverOrder(null)}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '12px',
+              padding: '24px',
+              maxWidth: '820px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              position: 'relative',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Truck size={20} color="#0284c7" />
+                  <span>Dispatch Order to Upaya 3PL: {upayaHandoverOrder.tracking_number}</span>
+                </h3>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Receiver: {upayaHandoverOrder.receiver_name} ({upayaHandoverOrder.receiver_phone}) | COD: NPR {Number(upayaHandoverOrder.cod_amount || 0).toLocaleString()}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpayaHandoverOrder(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <UpayaHandoverModal
+              shipment={upayaHandoverOrder}
+              onClose={() => setUpayaHandoverOrder(null)}
+              onSuccess={() => {
+                setUpayaHandoverOrder(null);
+                if (typeof loadVendorOrders === 'function') {
+                  loadVendorOrders(effectiveCustId);
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
