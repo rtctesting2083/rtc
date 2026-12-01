@@ -14364,6 +14364,32 @@ export async function onRequest(context) {
           return jsonResponse({ success: true, ...recResult });
         }
 
+        // 11b. Upaya COD Settlement Requests & Reconciliation
+        if (path === 'admin/upaya/cod-requests' && method === 'GET') {
+          const dashboard = await upaya.getUpayaCodDashboard(db);
+          return jsonResponse({ success: true, ...dashboard });
+        }
+
+        if (path === 'admin/upaya/cod-requests' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const created = await upaya.createUpayaCodRequest(db, body);
+          return jsonResponse({ success: true, ...created });
+        }
+
+        if (path === 'admin/upaya/cod-requests/sync-status' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const synced = await upaya.syncUpayaCodStatuses(db, body.limit || 30);
+          return jsonResponse({ success: true, ...synced });
+        }
+
+        if (path.startsWith('admin/upaya/cod-requests/') && (method === 'PUT' || method === 'PATCH')) {
+          const parts = path.split('/');
+          const requestId = parts[3];
+          const body = await request.json().catch(() => ({}));
+          const updated = await upaya.updateUpayaCodRequest(db, requestId, body);
+          return jsonResponse({ success: true, request: updated });
+        }
+
         // 12. Audit & Webhook Logs
         if (path === 'admin/upaya/logs' && method === 'GET') {
           const type = url.searchParams.get('type') || '';

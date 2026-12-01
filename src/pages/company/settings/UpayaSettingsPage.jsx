@@ -27,9 +27,11 @@ import {
   Camera,
   MessageSquare,
   Edit2,
+  Wallet,
 } from 'lucide-react';
 import { upayaApi } from '../../../integrations/upaya/upayaApi';
 import { UpayaHandoverModal } from '../../../components/company/UpayaHandoverModal';
+import { UpayaCodRequestsTab } from '../../../components/company/UpayaCodRequestsTab';
 import {
   UPAYA_ENVIRONMENTS,
   UPAYA_SERVICE_TYPES,
@@ -108,6 +110,13 @@ export function UpayaSettingsPage() {
   const [logStatusFilter, setLogStatusFilter] = useState('');
   const [logSearchQuery, setLogSearchQuery] = useState('');
   const [selectedRawLog, setSelectedRawLog] = useState(null);
+
+  // COD Requests Summary State (for Hero button & Tab badge)
+  const [codSummary, setCodSummary] = useState({
+    eligibleOrderCount: 0,
+    eligibleNetReceivable: 0,
+    pendingRequestCount: 0,
+  });
 
   // Webhook Origin
   const hostOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://rtccourrier.pages.dev';
@@ -230,11 +239,21 @@ export function UpayaSettingsPage() {
     }
   };
 
+  const loadCodSummary = async () => {
+    try {
+      const res = await upayaApi.getCodRequests();
+      if (res?.summary) {
+        setCodSummary(res.summary);
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     loadSettings();
     loadCategories();
     loadBranches();
     loadOrders();
+    loadCodSummary();
   }, []);
 
   useEffect(() => {
@@ -550,6 +569,30 @@ export function UpayaSettingsPage() {
           </div>
 
           <div className="upaya-hero-actions">
+            {activeTab !== 'cod' && (
+              <button
+                type="button"
+                className="upaya-btn upaya-btn-green"
+                onClick={() => setActiveTab('cod')}
+              >
+                <Wallet size={15} />
+                <span>COD Request</span>
+                {codSummary.eligibleOrderCount > 0 && (
+                  <span
+                    style={{
+                      background: 'rgba(255,255,255,0.22)',
+                      color: '#fff',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      padding: '1px 7px',
+                      borderRadius: '999px',
+                    }}
+                  >
+                    {codSummary.eligibleOrderCount}
+                  </span>
+                )}
+              </button>
+            )}
             {activeTab !== 'orders' && (
               <button
                 type="button"
@@ -682,6 +725,17 @@ export function UpayaSettingsPage() {
             label: 'Dispatch & Orders',
             Icon: Package,
             badge: pendingOrders.length > 0 ? `${pendingOrders.length} Pending` : String(ordersList.length),
+          },
+          {
+            id: 'cod',
+            label: 'COD Requests',
+            Icon: Wallet,
+            badge:
+              codSummary.eligibleOrderCount > 0
+                ? `${codSummary.eligibleOrderCount} Ready`
+                : codSummary.pendingRequestCount > 0
+                ? `${codSummary.pendingRequestCount} Open`
+                : undefined,
           },
           { id: 'cache', label: 'Branches & Categories', Icon: MapPin, badge: String(branchesTotal) },
           { id: 'webhook', label: 'Webhook Setup', Icon: Webhook },
@@ -1701,6 +1755,18 @@ export function UpayaSettingsPage() {
             </ul>
           </div>
         </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════
+          TAB: COD REQUESTS & SETTLEMENT TRACKER
+         ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'cod' && (
+        <UpayaCodRequestsTab
+          onToast={showToast}
+          onTrackOrder={handleOpenTrack}
+          onSummaryChange={setCodSummary}
+          isPrepaidAccount={isPrepaidAccount}
+        />
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════

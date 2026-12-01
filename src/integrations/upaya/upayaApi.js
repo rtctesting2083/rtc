@@ -112,4 +112,22 @@ export const upayaApi = {
     if (offset) params.set('offset', offset);
     return fetchJson(`/logs?${params.toString()}`);
   },
+
+  // 8. COD Settlement Requests & Reconciliation
+  getCodRequests: () => fetchJson('/cod-requests'),
+  createCodRequest: (payload) =>
+    fetchJson('/cod-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCodRequest: (id, payload) =>
+    fetchJson(`/cod-requests/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  syncCodStatuses: (limit = 30) =>
+    fetchJson('/cod-requests/sync-status', {
+      method: 'POST',
+      body: JSON.stringify({ limit }),
+    }),
 };
