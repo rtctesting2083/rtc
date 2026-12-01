@@ -245,12 +245,13 @@ export function CreateOrderModal({
   const [upayaEstimatedFee, setUpayaEstimatedFee] = useState(null);
 
   useEffect(() => {
+    if (!isCompanyAdmin) return;
     upayaApi.getSettings().then((res) => {
       if (res?.settings?.is_enabled) {
         setUpayaConfigEnabled(true);
       }
     }).catch(() => {});
-  }, []);
+  }, [isCompanyAdmin]);
 
   useEffect(() => {
     if (thirdPartyCourierName === 'Upaya City Cargo' && deliveryAddress.trim().length >= 3) {
@@ -744,8 +745,8 @@ export function CreateOrderModal({
 
     setIsSubmitting(true);
     try {
-      // Automatic live dispatch to Upaya 3PL if Upaya is selected as courier partner
-      if (thirdPartyCourierName === 'Upaya City Cargo' && upayaAutoDispatch) {
+      // Automatic live dispatch to Upaya 3PL if Upaya is selected as courier partner (Admin Portal only)
+      if (isCompanyAdmin && thirdPartyCourierName === 'Upaya City Cargo' && upayaAutoDispatch) {
         try {
           const cleanPhone = receiverPhone.trim().replace(/\D/g, '');
           let targetArea = upayaMatchingArea;
@@ -1440,8 +1441,8 @@ export function CreateOrderModal({
                   </div>
                 </div>
 
-                {/* 7b. Third-Party Courier Handover / Upaya 3PL Integration */}
-                {(isCompanyAdmin || upayaConfigEnabled) && (
+                {/* 7b. Third-Party Courier Handover / Upaya 3PL Integration (Admin Portal Only) */}
+                {isCompanyAdmin && (
                   <div
                     style={{
                       background: 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)',
