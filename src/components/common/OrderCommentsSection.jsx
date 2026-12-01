@@ -260,21 +260,43 @@ export function OrderCommentsSection({
   };
 
   if (variant === 'reference') {
+    const isVendorSession = currentSessionType === 'customer';
     return (
       <div className="order-comments-reference-container">
-        {/* Header matching reference image: Title on left, + Comment button on right */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+        {/* Header matching reference image: Title on left, Refresh & + Comment button on right */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', gap: '8px' }}>
           <h3 className="order-detail-section-heading" style={{ margin: 0, padding: 0, border: 'none' }}>
             Order Comments
           </h3>
-          <button
-            type="button"
-            className="order-add-comment-btn"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            title="Add a new comment or delivery note"
-          >
-            + Comment
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <button
+              type="button"
+              onClick={() => loadComments(true)}
+              disabled={refreshing}
+              title="Refresh live comments"
+              style={{
+                background: 'none',
+                border: '1px solid #e2e8f0',
+                borderRadius: '4px',
+                padding: '3px 6px',
+                fontSize: '11px',
+                color: '#475569',
+                cursor: refreshing ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+              }}
+            >
+              <RefreshCw size={11} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              className="order-add-comment-btn"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              title="Add a new comment or delivery note"
+            >
+              + Comment
+            </button>
+          </div>
         </div>
 
         {/* Collapsible Add Comment Box */}
@@ -389,7 +411,16 @@ export function OrderCommentsSection({
           ) : (
             comments.map((c) => {
               const rType = (c.author_type || 'staff').toLowerCase();
-              const initialLetter = (c.author_name || c.author_type || 'U').trim().charAt(0).toUpperCase();
+              const isExternalUpaya = c.external_source === 'upaya';
+              const isExternalOps = isExternalUpaya && rType !== 'admin' && rType !== 'vendor';
+              const rawAuthor = c.author_name || 'Staff';
+              const displayAuthor =
+                isVendorSession && isExternalOps
+                  ? 'Hub Operations'
+                  : isVendorSession && /upaya|3pl/i.test(rawAuthor)
+                  ? 'Hub Operations'
+                  : rawAuthor;
+              const initialLetter = displayAuthor.trim().charAt(0).toUpperCase() || 'H';
 
               // Palette matching reference image
               let avatarBg = '#3730a3'; // Indigo / purple (R)
@@ -397,8 +428,10 @@ export function OrderCommentsSection({
               else if (initialLetter === 'O') avatarBg = '#2563eb'; // Blue (O)
               else if (rType === 'vendor') avatarBg = '#059669'; // Green (Vendor)
               else if (rType === 'rider') avatarBg = '#0284c7'; // Rider
+              else if (isExternalOps) avatarBg = '#0369a1';
 
               const timeStr = formatCommentTime(c.created_at || c.created_at_formatted);
+              const canEditOrDelete = !isExternalOps && (currentSessionType === 'company' || c.author_type === detectedType);
 
               return (
                 <div key={c.id} className="order-comment-card-row">
@@ -461,11 +494,25 @@ export function OrderCommentsSection({
                       <>
                         <div className="order-comment-text">{c.comment || c.text}</div>
                         <div className="order-comment-author-footer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
-                          <div>
-                            <span className="order-comment-author-name">{c.author_name || 'Staff'}</span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
+                            <span className="order-comment-author-name">{displayAuthor}</span>
+                            {!isVendorSession && isExternalUpaya && (
+                              <span
+                                style={{
+                                  fontSize: '9.5px',
+                                  fontWeight: 700,
+                                  padding: '1px 5px',
+                                  borderRadius: '4px',
+                                  background: '#e0f2fe',
+                                  color: '#0369a1',
+                                }}
+                              >
+                                Upaya
+                              </span>
+                            )}
                             <span className="order-comment-date-time">{timeStr}</span>
                           </div>
-                          {(currentSessionType === 'company' || c.author_type === detectedType) && (
+                          {canEditOrDelete && (
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                               <button
                                 type="button"
@@ -664,9 +711,17 @@ export function OrderCommentsSection({
           </div>
         ) : (
           comments.map((c) => {
+            const isVendorSession = currentSessionType === 'customer';
             const rType = (c.author_type || 'admin').toLowerCase();
             const rCfg = ROLE_CONFIG[rType] || ROLE_CONFIG.admin;
-            const isMe = rType === detectedType;
+            const isExternalUpaya = c.external_source === 'upaya';
+            const isExternalOps = isExternalUpaya && rType !== 'admin' && rType !== 'vendor';
+            const rawAuthor = c.author_name || rCfg.label;
+            const displayAuthor =
+              isVendorSession && (isExternalOps || /upaya|3pl/i.test(rawAuthor))
+                ? 'Hub Operations'
+                : rawAuthor;
+            const isMe = !isExternalOps && rType === detectedType;
 
             // Date & Time AM/PM string
             const timeDisplay = c.created_at_formatted || formatDateTimeAMPM(c.created_at);
@@ -705,10 +760,10 @@ export function OrderCommentsSection({
                       fontWeight: 700,
                     }}
                   >
-                    {rType.charAt(0).toUpperCase()}
+                    {displayAuthor.charAt(0).toUpperCase()}
                   </span>
                   <span style={{ fontWeight: 700, color: '#1e293b' }}>
-                    {c.author_name || rCfg.label}
+                    {displayAuthor}
                   </span>
                   <span
                     style={{
@@ -721,7 +776,7 @@ export function OrderCommentsSection({
                       border: `1px solid ${rCfg.bubbleBorder}`,
                     }}
                   >
-                    {rCfg.label}
+                    {!isVendorSession && isExternalUpaya ? 'Upaya Ops' : rCfg.label}
                   </span>
                 </div>
 
@@ -823,7 +878,7 @@ export function OrderCommentsSection({
                     <span>{timeDisplay}</span>
                   </div>
 
-                  {(currentSessionType === 'company' || c.author_type === detectedType) && editingCommentId !== c.id && (
+                  {!isExternalOps && (currentSessionType === 'company' || c.author_type === detectedType) && editingCommentId !== c.id && (
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                       <button
                         type="button"

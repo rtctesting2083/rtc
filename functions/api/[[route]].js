@@ -7421,9 +7421,11 @@ export async function onRequest(context) {
           author_name TEXT NOT NULL,
           comment TEXT NOT NULL,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          created_at_formatted TEXT
+          created_at_formatted TEXT,
+          external_source TEXT
         )
       `).run().catch(() => {});
+      await db.prepare('ALTER TABLE order_comments ADD COLUMN external_source TEXT').run().catch(() => {});
 
       const companyId = url.searchParams.get('company_id') || 1;
       let trackingNumber = url.searchParams.get('tracking_number');
@@ -7458,6 +7460,20 @@ export async function onRequest(context) {
 
       // GET /api/comments
       if (method === 'GET') {
+        // Sync live Upaya comments if this order was dispatched to Upaya 3PL
+        if (trackingNumber || shipmentId) {
+          try {
+            const upaya = await import('./upayaService.js');
+            await upaya.getSyncedUpayaCommentsForOrder(db, {
+              trackingNumber: trackingNumber || '',
+              shipmentId: shipmentId || null,
+              refreshLive: true,
+            });
+          } catch (upayaErr) {
+            console.warn('Upaya comment sync skipped on GET /api/comments:', upayaErr.message);
+          }
+        }
+
         let query = 'SELECT * FROM order_comments WHERE company_id = ?';
         const params = [Number(companyId)];
 
@@ -7540,6 +7556,18 @@ export async function onRequest(context) {
               WHERE tracking_number = ?
             `).bind(commentText, tNumber).run();
           } catch (e) {}
+        }
+
+        // Also forward comment to Upaya operations if this order is dispatched to Upaya & active
+        try {
+          const upaya = await import('./upayaService.js');
+          await upaya.forwardCommentToUpayaIfLinked(db, {
+            trackingNumber: tNumber,
+            shipmentId: sId,
+            comment: commentText,
+          });
+        } catch (upayaErr) {
+          console.warn('Upaya comment forward skipped:', upayaErr.message);
         }
 
         return jsonResponse({

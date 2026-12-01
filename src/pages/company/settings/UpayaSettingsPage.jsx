@@ -2197,12 +2197,39 @@ export function UpayaSettingsPage() {
                   </div>
                 )}
 
-                {/* Operations Comment Composer */}
+                {/* Operations Comments Thread & Composer */}
                 <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
-                  <h4 style={{ margin: '0 0 8px', fontSize: '13.5px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <h4 style={{ margin: '0 0 10px', fontSize: '13.5px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <MessageSquare size={15} color="#0284c7" />
-                    <span>Message Upaya Operations</span>
+                    <span>Order Comments ({Array.isArray(selectedOrderTrack.comments) ? selectedOrderTrack.comments.length : 0})</span>
                   </h4>
+
+                  {Array.isArray(selectedOrderTrack.comments) && selectedOrderTrack.comments.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px', maxHeight: '190px', overflowY: 'auto' }}>
+                      {selectedOrderTrack.comments.map((cm, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: '9px 12px',
+                            borderRadius: '9px',
+                            background: cm.isClient ? '#fff1f2' : '#eff6ff',
+                            border: `1px solid ${cm.isClient ? '#fecdd3' : '#bfdbfe'}`,
+                            fontSize: '12.5px',
+                          }}
+                        >
+                          <div style={{ fontWeight: 600, color: '#0f172a' }}>{cm.comment}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b', marginTop: '3px', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>
+                              <strong>{cm.userName || (cm.isClient ? 'R.T.C. Admin' : 'Upaya Ops')}</strong>
+                              {cm.isClient ? ' (You)' : ' (Upaya Hub)'}
+                            </span>
+                            {cm.commentedAt && <span>{cm.commentedAt}</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   <form onSubmit={handleAddComment} style={{ display: 'flex', gap: '8px' }}>
                     <input
                       type="text"

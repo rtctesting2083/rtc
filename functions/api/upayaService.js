@@ -1600,22 +1600,262 @@ export async function trackUpayaOrder(db, trackingCode) {
   // Sync status & sanitized tracking timeline into core shipments & vendor_order tables
   await syncUpayaTrackingToCoreTables(db, trackingCode, enriched);
 
+  // Sync Upaya comments into unified order_comments table (for both Admin & Vendor portals)
+  if (Array.isArray(data.comments) && data.comments.length > 0) {
+    await syncUpayaCommentsToOrderComments(db, trackingCode, data.comments);
+  }
+
   return enriched;
+}
+
+/**
+ * Helper: Ensure order_comments table exists and has external_source column
+ */
+async function ensureOrderCommentsTable(db) {
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS order_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      shipment_id INTEGER,
+      tracking_number TEXT NOT NULL,
+      company_id INTEGER DEFAULT 1,
+      author_type TEXT NOT NULL,
+      author_id INTEGER,
+      author_name TEXT NOT NULL,
+      comment TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      created_at_formatted TEXT,
+      external_source TEXT
+    )
+  `).run().catch(() => {});
+  await db.prepare('ALTER TABLE order_comments ADD COLUMN external_source TEXT').run().catch(() => {});
+}
+
+/**
+ * Helper: Sync Upaya comments into D1 'order_comments' table idempotently (no duplicates)
+ */
+export async function syncUpayaCommentsToOrderComments(db, trackingCode, commentsArray = [], fallbackTrackingNumber = null) {
+  if (!trackingCode || !Array.isArray(commentsArray) || commentsArray.length === 0) return;
+
+  try {
+    await ensureOrderCommentsTable(db);
+
+    const link = await db
+      .prepare('SELECT internal_shipment_id, order_reference_id FROM upaya_shipment_links WHERE tracking_code = ?')
+      .bind(trackingCode)
+      .first()
+      .catch(() => null);
+
+    let shipmentRow = await db
+      .prepare('SELECT id, tracking_number, company_id FROM shipments WHERE third_party_order_id = ?')
+      .bind(trackingCode)
+      .first()
+      .catch(() => null);
+
+    if (!shipmentRow && link?.internal_shipment_id) {
+      shipmentRow = await db
+        .prepare('SELECT id, tracking_number, company_id FROM shipments WHERE id = ? OR tracking_number = ?')
+        .bind(link.internal_shipment_id, link.internal_shipment_id)
+        .first()
+        .catch(() => null);
+    }
+
+    const refWithDash = link?.order_reference_id ? String(link.order_reference_id).replace(/_/g, '-') : null;
+    const targetTrackingNumber =
+      shipmentRow?.tracking_number || fallbackTrackingNumber || refWithDash || link?.order_reference_id || null;
+    const targetShipmentId = shipmentRow?.id || (link?.internal_shipment_id && /^\d+$/.test(String(link.internal_shipment_id)) ? Number(link.internal_shipment_id) : null);
+    const companyId = shipmentRow?.company_id || 1;
+
+    if (!targetTrackingNumber) return;
+
+    // Fetch existing comments for deduplication
+    const { results: existingRows } = await db
+      .prepare('SELECT comment, author_type, external_source FROM order_comments WHERE tracking_number = ?')
+      .bind(targetTrackingNumber)
+      .all()
+      .catch(() => ({ results: [] }));
+
+    const existingTexts = new Set(
+      (existingRows || []).map((r) => String(r.comment || '').trim().toLowerCase())
+    );
+
+    let latestCommentText = null;
+    for (const c of commentsArray) {
+      const commentText = String(c?.comment || c?.text || '').trim();
+      if (!commentText) continue;
+
+      const normKey = commentText.toLowerCase();
+      if (existingTexts.has(normKey)) continue;
+      existingTexts.add(normKey);
+
+      const isClient = Boolean(c?.isClient);
+      const authorType = isClient ? 'admin' : 'branch';
+      const rawAuthor = String(c?.userName || c?.commented_by || '').trim();
+      const authorName = isClient
+        ? (rawAuthor || 'R.T.C. Admin')
+        : (rawAuthor || 'Hub Operations');
+      const createdAtRaw = c?.commentedAt || c?.commented_at || c?.createdAt || c?.created_at || null;
+      const formattedTime = createdAtRaw || new Date().toISOString();
+
+      await db.prepare(`
+        INSERT INTO order_comments (
+          shipment_id, tracking_number, company_id,
+          author_type, author_id, author_name,
+          comment, created_at, created_at_formatted, external_source
+        ) VALUES (?, ?, ?, ?, NULL, ?, ?, COALESCE(?, datetime('now')), ?, 'upaya')
+      `).bind(
+        targetShipmentId,
+        targetTrackingNumber,
+        companyId,
+        authorType,
+        authorName,
+        commentText,
+        createdAtRaw,
+        formattedTime
+      ).run();
+
+      latestCommentText = commentText;
+    }
+
+    if (latestCommentText) {
+      try {
+        await db.prepare(`
+          UPDATE vendor_order SET notes = ?, updated_at = datetime('now') WHERE tracking_number = ?
+        `).bind(latestCommentText, targetTrackingNumber).run();
+      } catch {}
+    }
+  } catch (err) {
+    console.warn('syncUpayaCommentsToOrderComments warning:', err.message);
+  }
+}
+
+/**
+ * Helper: Pull live Upaya comments for an order when opening Order Comments on Admin or Vendor portal
+ */
+export async function getSyncedUpayaCommentsForOrder(db, { trackingNumber = '', shipmentId = null, refreshLive = true } = {}) {
+  try {
+    await ensureUpayaTables(db);
+    const trk = String(trackingNumber || '').trim();
+    const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+
+    let link = null;
+    if (trk) {
+      link = await db.prepare(`
+        SELECT * FROM upaya_shipment_links
+        WHERE order_reference_id = ? OR order_reference_id = ? OR internal_shipment_id = ?
+        ORDER BY id DESC LIMIT 1
+      `).bind(trk, trkUnderscore, trk).first().catch(() => null);
+    }
+
+    if (!link && shipmentId) {
+      link = await db.prepare(`
+        SELECT * FROM upaya_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+      `).bind(String(shipmentId)).first().catch(() => null);
+    }
+
+    if (!link && trk) {
+      const ship = await db.prepare(`
+        SELECT id, third_party_order_id FROM shipments WHERE tracking_number = ? LIMIT 1
+      `).bind(trk).first().catch(() => null);
+      if (ship?.third_party_order_id) {
+        link = await db.prepare(`
+          SELECT * FROM upaya_shipment_links WHERE tracking_code = ? ORDER BY id DESC LIMIT 1
+        `).bind(ship.third_party_order_id).first().catch(() => null);
+      }
+      if (!link && ship?.id) {
+        link = await db.prepare(`
+          SELECT * FROM upaya_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+        `).bind(String(ship.id)).first().catch(() => null);
+      }
+    }
+
+    if (!link || !link.tracking_code) return null;
+
+    // Live-refresh from Upaya so any newly posted Upaya hub/rider comments appear immediately
+    let fetchedLive = false;
+    if (refreshLive) {
+      try {
+        await trackUpayaOrder(db, link.tracking_code);
+        fetchedLive = true;
+      } catch (e) {
+        console.warn('Live Upaya comment sync fell back to cached D1 data:', e.message);
+      }
+    }
+
+    // Fallback: sync cached comments from raw_details_json if live call was skipped or failed
+    if (!fetchedLive && link.raw_details_json) {
+      try {
+        const parsed = JSON.parse(link.raw_details_json);
+        if (Array.isArray(parsed?.comments) && parsed.comments.length > 0) {
+          await syncUpayaCommentsToOrderComments(db, link.tracking_code, parsed.comments, trk);
+        }
+      } catch {}
+    }
+
+    return { trackingCode: link.tracking_code, synced: true };
+  } catch (err) {
+    console.warn('getSyncedUpayaCommentsForOrder warning:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Helper: Forward a comment posted from Admin or Vendor portal to Upaya if order is linked & active
+ */
+export async function forwardCommentToUpayaIfLinked(db, { trackingNumber = '', shipmentId = null, comment = '' } = {}) {
+  const text = String(comment || '').trim();
+  if (!text) return null;
+  try {
+    await ensureUpayaTables(db);
+    const trk = String(trackingNumber || '').trim();
+    const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+
+    let link = null;
+    if (trk) {
+      link = await db.prepare(`
+        SELECT tracking_code, is_final_status FROM upaya_shipment_links
+        WHERE order_reference_id = ? OR order_reference_id = ? OR internal_shipment_id = ?
+        ORDER BY id DESC LIMIT 1
+      `).bind(trk, trkUnderscore, trk).first().catch(() => null);
+    }
+    if (!link && shipmentId) {
+      link = await db.prepare(`
+        SELECT tracking_code, is_final_status FROM upaya_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+      `).bind(String(shipmentId)).first().catch(() => null);
+    }
+    if (!link?.tracking_code || link.is_final_status) return null;
+
+    return await addUpayaOrderComment(db, link.tracking_code, text, { skipLocalSync: true });
+  } catch (err) {
+    console.warn('Forwarding comment to Upaya skipped:', err.message);
+    return null;
+  }
 }
 
 /**
  * 6. Add Order Comment: POST /orders/{tracking_code}/comments
  */
-export async function addUpayaOrderComment(db, trackingCode, comment) {
+export async function addUpayaOrderComment(db, trackingCode, comment, { skipLocalSync = false } = {}) {
   if (!trackingCode) throw new Error('trackingCode is required.');
   if (!comment || !comment.trim()) throw new Error('comment text is required.');
 
+  const trimmed = comment.trim();
   const res = await callUpayaApi(db, {
     endpoint: `/orders/${encodeURIComponent(trackingCode)}/comments`,
     method: 'POST',
-    body: { comment: comment.trim() },
+    body: { comment: trimmed },
     trackingCode,
   });
+
+  if (!skipLocalSync) {
+    await syncUpayaCommentsToOrderComments(db, trackingCode, [
+      {
+        userName: 'R.T.C. Admin',
+        comment: trimmed,
+        isClient: true,
+        commentedAt: new Date().toISOString(),
+      },
+    ]);
+  }
 
   return res;
 }
@@ -1724,6 +1964,15 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
       await db.prepare(`
         UPDATE upaya_shipment_links SET raw_details_json = ?, last_synced_at = datetime('now') WHERE tracking_code = ?
       `).bind(JSON.stringify(details), trackingCode).run();
+
+      await syncUpayaCommentsToOrderComments(db, trackingCode, [
+        {
+          comment: payload.comment,
+          commentedAt: payload.commented_at,
+          userName: payload.commented_by,
+          isClient: false,
+        },
+      ]);
     }
   } catch (err) {
     processingError = err.message;
