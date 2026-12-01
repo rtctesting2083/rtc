@@ -268,7 +268,7 @@ export function CreateOrderModal({
             setUpayaMatchingArea(match);
             setUpayaAreaOptions([]);
             upayaApi.estimateRate({
-              initial_weight: Number(weight) || 1,
+              initial_weight: parseFloat(weightKg) || 1,
               location_id: match.location_id,
               service_type_id: 3,
             }).then((rate) => {
@@ -280,7 +280,7 @@ export function CreateOrderModal({
         }
       }).catch(() => {}).finally(() => setUpayaSearchingArea(false));
     }
-  }, [deliveryAddress, thirdPartyCourierName, weight]);
+  }, [deliveryAddress, thirdPartyCourierName, weightKg]);
 
   // Right Side: Branch Lookup Search State
   const [areaSearchQuery, setAreaSearchQuery] = useState('');
