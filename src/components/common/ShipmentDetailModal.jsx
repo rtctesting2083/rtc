@@ -874,7 +874,7 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                         <span className="kv-val" style={{ fontWeight: 500 }}>
-                          {shipment.package_description || (shipment.sender_name ? `Sender ${shipment.sender_name}` : '—')}
+                          {(shipment.package_description && String(shipment.package_description).trim()) || '—'}
                         </span>
                         <button
                           type="button"
