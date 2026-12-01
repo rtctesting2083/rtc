@@ -595,7 +595,7 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
             {copied && <span className="order-detail-copied-toast">Copied!</span>}
           </div>
           <div className="order-detail-subtext">{bannerSubtext}</div>
-          {(currentShipment?.third_party_order_id || shipment.third_party_order_id) && (
+          {isAdminPortal && (currentShipment?.third_party_order_id || shipment.third_party_order_id) && (
             <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <span
                 style={{
