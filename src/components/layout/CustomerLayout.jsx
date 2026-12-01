@@ -25,6 +25,7 @@ import {
   User,
   Menu,
   X,
+  Plus,
   Truck,
   RotateCcw,
   MapPin,
@@ -307,7 +308,7 @@ export function CustomerLayout() {
           </div>
         </div>
 
-        {/* Center: Search Bar */}
+        {/* Center: Desktop Search Bar + Mobile Center Search Icon */}
         <form className="vendor-topbar-search" onSubmit={handleSearchSubmit}>
           <input
             type="text"
@@ -321,19 +322,18 @@ export function CustomerLayout() {
           </button>
         </form>
 
+        <button
+          type="button"
+          className={`vendor-topbar-search-toggle ${mobileSearchOpen ? 'active' : ''}`}
+          onClick={() => setMobileSearchOpen((prev) => !prev)}
+          aria-label="Search orders"
+          title="Search orders"
+        >
+          {mobileSearchOpen ? <X size={21} strokeWidth={2.2} /> : <Search size={21} strokeWidth={2.2} />}
+        </button>
+
         {/* Right: Date Filter, + Create Order, Notifications & Profile */}
         <div className="vendor-topbar-right">
-          {/* Mobile Search Toggle Button (visible <= 991px) */}
-          <button
-            type="button"
-            className={`vendor-topbar-search-toggle ${mobileSearchOpen ? 'active' : ''}`}
-            onClick={() => setMobileSearchOpen((prev) => !prev)}
-            aria-label="Search orders"
-            title="Search orders"
-          >
-            {mobileSearchOpen ? <X size={18} /> : <Search size={18} />}
-          </button>
-
           <div className="vendor-topbar-theme-wrap">
             <ThemeToggleBtn variant="pill" />
           </div>
@@ -395,7 +395,7 @@ export function CustomerLayout() {
 
           {/* Bell Notification Badge */}
           <div
-            className="vendor-icon-badge-btn"
+            className="vendor-icon-badge-btn vendor-topbar-bell-btn"
             title="Notice Board & Announcements"
             onClick={() => navigate('/customer/notices')}
           >
@@ -714,14 +714,28 @@ export function CustomerLayout() {
                 </select>
                 <ThemeToggleBtn variant="pill" style={{ color: 'var(--vendor-text, #0f172a)' }} />
               </div>
-              <button
-                type="button"
-                className="vendor-mobile-cod-drawer-btn"
-                onClick={handleOpenCodModal}
-              >
-                <Wallet size={15} />
-                <span>Submit COD Request</span>
-              </button>
+              <div className="vendor-mobile-tool-row">
+                <button
+                  type="button"
+                  className="vendor-mobile-cod-drawer-btn"
+                  onClick={handleOpenCodModal}
+                  style={{ flex: 1 }}
+                >
+                  <Wallet size={15} />
+                  <span>COD Request</span>
+                </button>
+                <button
+                  type="button"
+                  className="vendor-mobile-notice-drawer-btn"
+                  onClick={() => {
+                    closeMobileMenu();
+                    navigate('/customer/notices');
+                  }}
+                >
+                  <Bell size={15} />
+                  <span>Notices</span>
+                </button>
+              </div>
             </div>
 
             {/* Sidebar Navigation Items */}
@@ -1202,46 +1216,53 @@ export function CustomerLayout() {
         </div>
       </div>
 
-      {/* ── Mobile Bottom Navigation Bar (<= 767px) ── */}
+      {/* ── Floating Mobile Bottom Navigation Dock (<= 767px, Matches Reference) ── */}
       <nav className="vendor-mobile-bottom-nav" aria-label="Mobile quick navigation">
         <NavLink
           to="/customer/dashboard"
           className={({ isActive }) => `vendor-bottom-nav-item ${isActive ? 'active' : ''}`}
         >
-          <Home size={19} />
-          <span>Home</span>
+          <Home size={20} strokeWidth={1.9} />
+          <span>Dashboard</span>
         </NavLink>
+        <button
+          type="button"
+          className={`vendor-bottom-nav-item ${mobileSearchOpen ? 'active' : ''}`}
+          onClick={() => {
+            setMobileSearchOpen((prev) => !prev);
+            if (typeof window !== 'undefined') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          }}
+        >
+          <Search size={20} strokeWidth={1.9} />
+          <span>Search</span>
+        </button>
+        <div className="vendor-bottom-fab-slot">
+          <button
+            type="button"
+            className="vendor-bottom-fab-btn"
+            onClick={handleOpenCreateOrder}
+            aria-label="Create New Order"
+            title="Create New Order"
+          >
+            <Plus size={24} strokeWidth={2.2} />
+          </button>
+        </div>
         <NavLink
           to="/customer/orders"
           end
           className={({ isActive }) => `vendor-bottom-nav-item ${isActive ? 'active' : ''}`}
         >
-          <Package size={19} />
+          <ClipboardList size={20} strokeWidth={1.9} />
           <span>Orders</span>
-        </NavLink>
-        <button
-          type="button"
-          className="vendor-bottom-nav-item create-cta"
-          onClick={handleOpenCreateOrder}
-        >
-          <span className="vendor-bottom-create-circle">
-            <PlusCircle size={20} />
-          </span>
-          <span>Create</span>
-        </button>
-        <NavLink
-          to="/customer/cod-settlement"
-          className={({ isActive }) => `vendor-bottom-nav-item ${isActive ? 'active' : ''}`}
-        >
-          <Wallet size={19} />
-          <span>COD</span>
         </NavLink>
         <button
           type="button"
           className={`vendor-bottom-nav-item ${mobileMenuOpen ? 'active' : ''}`}
           onClick={() => setMobileMenuOpen((prev) => !prev)}
         >
-          <Menu size={19} />
+          <Menu size={20} strokeWidth={1.9} />
           <span>Menu</span>
         </button>
       </nav>

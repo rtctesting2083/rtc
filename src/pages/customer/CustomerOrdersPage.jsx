@@ -1627,6 +1627,7 @@ export function CustomerOrdersPage() {
           }}
         >
           <div
+            className="vendor-order-filter-grid"
             style={{
               display: 'flex',
               alignItems: 'flex-end',
@@ -1816,7 +1817,7 @@ export function CustomerOrdersPage() {
             </div>
 
             {/* 6. Filter Action Buttons */}
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div className="vendor-order-filter-btns" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <button
                 type="submit"
                 style={{
