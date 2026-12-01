@@ -276,7 +276,7 @@ export function CustomerAddressBookPage() {
           background: 'var(--card-bg, #ffffff)',
           border: '1px solid var(--border-color, #e2e8f0)',
           borderRadius: '8px',
-          padding: '24px 24px 20px',
+          padding: 'clamp(12px, 3vw, 24px)',
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.02)',
         }}
       >
@@ -297,7 +297,7 @@ export function CustomerAddressBookPage() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr)) 90px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(170px, 100%), 1fr))',
             gap: '14px',
             alignItems: 'flex-end',
             marginBottom: '20px',

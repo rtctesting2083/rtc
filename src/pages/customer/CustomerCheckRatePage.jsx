@@ -195,7 +195,7 @@ export function CustomerCheckRatePage() {
           background: 'var(--card-bg, #ffffff)',
           border: '1px solid var(--border-color, #e2e8f0)',
           borderRadius: '10px',
-          padding: '28px 32px 32px',
+          padding: 'clamp(14px, 4vw, 32px)',
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
         }}
       >
@@ -204,7 +204,7 @@ export function CustomerCheckRatePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
               gap: '24px',
               marginBottom: '20px',
             }}
@@ -285,7 +285,7 @@ export function CustomerCheckRatePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
               gap: '24px',
               marginBottom: '20px',
             }}
@@ -363,7 +363,7 @@ export function CustomerCheckRatePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
               gap: '24px',
               marginBottom: '24px',
             }}

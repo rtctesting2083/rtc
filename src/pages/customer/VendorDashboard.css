@@ -20,9 +20,18 @@
   flex-direction: column;
   min-height: 100vh;
   width: 100%;
+  max-width: 100vw;
+  overflow-x: clip;
   background: var(--vendor-bg);
   color: var(--vendor-text);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  box-sizing: border-box;
+}
+
+.vendor-shell *,
+.vendor-shell *::before,
+.vendor-shell *::after {
+  box-sizing: border-box;
 }
 
 /* ── Top Navbar (Matches Screenshot) ──────────────────────── */
@@ -1329,13 +1338,18 @@
   }
 }
 
-/* Ensure all tables scroll horizontally on touch devices */
-.vendor-content-pane table,
-.vendor-page-main table {
-  display: block;
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+/* Tables scroll horizontally inside wrappers on touch devices without breaking table layout */
+@media (max-width: 991px) {
+  .vendor-content-pane .table-wrap,
+  .vendor-page-main .table-wrap,
+  .vendor-content-pane .order-table-card,
+  .vendor-content-pane .cod-table-card,
+  .vendor-content-pane .user-list-table-responsive {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
 /* ==========================================================================
@@ -3389,4 +3403,609 @@
   font-size: 12.5px;
   color: #94a3b8;
   text-align: center;
+}
+
+/* ==========================================================================
+   COMPREHENSIVE MOBILE & TABLET RESPONSIVENESS FOR VENDOR PORTAL
+   ========================================================================== */
+
+/* Topbar COD Request Button */
+.vendor-btn-cod-request {
+  background: #0052cc;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 2px 4px rgba(0, 82, 204, 0.2);
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.vendor-btn-cod-request:hover {
+  background: #0747a6;
+  transform: translateY(-1px);
+}
+
+.vendor-btn-cod-request .cod-btn-short,
+.vendor-btn-create-order .create-btn-short {
+  display: none;
+}
+
+/* Mobile Search Toggle Button (Hidden on desktop) */
+.vendor-topbar-search-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.vendor-topbar-search-toggle.active,
+.vendor-topbar-search-toggle:hover {
+  background: #fef2f2;
+  color: var(--vendor-red, #dc2626);
+  border-color: #fecaca;
+}
+
+/* Topbar Profile Pill */
+.vendor-topbar-profile-btn {
+  background: transparent;
+  border: 1px solid #e2e8f0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  transition: all 0.15s ease;
+  color: #0f172a;
+}
+
+.vendor-topbar-profile-btn:hover,
+.vendor-topbar-profile-btn.open {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.vendor-topbar-profile-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #fef2f2;
+  color: var(--vendor-red, #dc2626);
+  border: 1px solid #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vendor-topbar-profile-name {
+  color: #0f172a;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vendor-topbar-profile-chevron {
+  color: #64748b;
+}
+
+.vendor-profile-dropdown-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 220px;
+  max-width: calc(100vw - 24px);
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px -4px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  z-index: 99999;
+  padding: 4px 0;
+  box-sizing: border-box;
+}
+
+/* Night mode adjustments for new controls */
+html[data-theme="night"] .vendor-topbar-profile-btn,
+body.night-mode .vendor-topbar-profile-btn {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+}
+
+html[data-theme="night"] .vendor-topbar-profile-name,
+body.night-mode .vendor-topbar-profile-name {
+  color: #f8fafc;
+}
+
+html[data-theme="night"] .vendor-topbar-profile-chevron,
+body.night-mode .vendor-topbar-profile-chevron {
+  color: #cbd5e1;
+}
+
+html[data-theme="night"] .vendor-topbar-search-toggle,
+body.night-mode .vendor-topbar-search-toggle {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #e2e8f0;
+}
+
+/* Slide-down Mobile Search Bar */
+.vendor-mobile-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  position: sticky;
+  top: 56px;
+  z-index: 48;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.vendor-mobile-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 6px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+  color: #0f172a;
+  background: #f8fafc;
+  outline: none;
+}
+
+.vendor-mobile-search-input:focus {
+  border-color: var(--vendor-red, #dc2626);
+  background: #ffffff;
+}
+
+.vendor-mobile-search-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--vendor-red, #dc2626);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Mobile-only Drawer Quick Controls */
+.vendor-sidebar-mobile-tools {
+  display: none;
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  background: #f8fafc;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vendor-mobile-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vendor-mobile-date-select {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.vendor-mobile-cod-drawer-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 8px;
+  background: #0052cc;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Mobile Bottom Navigation Bar (Hidden on desktop/tablet >= 768px) */
+.vendor-mobile-bottom-nav {
+  display: none;
+}
+
+/* ── Tablet & Narrow Laptop Breakpoint (<= 1180px) ── */
+@media (max-width: 1180px) {
+  .vendor-topbar-profile-name {
+    max-width: 100px;
+  }
+  .vendor-topbar-search {
+    width: 280px;
+    max-width: 30vw;
+  }
+  .vendor-topbar-right {
+    gap: 8px;
+  }
+}
+
+/* ── Tablet Portrait & Mobile Drawer Breakpoint (<= 991px) ── */
+@media (max-width: 991px) {
+  .vendor-topbar-search {
+    display: none !important;
+  }
+  .vendor-topbar-search-toggle {
+    display: inline-flex;
+  }
+  .vendor-topbar-profile-name {
+    display: none;
+  }
+  .vendor-topbar-profile-btn {
+    padding: 2px 6px 2px 2px;
+    gap: 4px;
+  }
+  .vendor-sidebar.mobile-open {
+    width: 280px !important;
+    max-width: 85vw;
+    z-index: 1200;
+  }
+  .vendor-sidebar.mobile-open .vendor-nav-label,
+  .vendor-sidebar.mobile-open .vendor-chevron,
+  .vendor-sidebar.mobile-open .vendor-sub-list,
+  .vendor-sidebar.mobile-open .vendor-user-info,
+  .vendor-sidebar.mobile-open .mobile-head-title {
+    display: flex !important;
+  }
+  .vendor-sidebar.mobile-open .vendor-sub-list {
+    display: flex !important;
+    flex-direction: column;
+  }
+  .vendor-sidebar.mobile-open .vendor-user-info {
+    display: flex !important;
+    flex-direction: column;
+  }
+  .vendor-sidebar-backdrop {
+    z-index: 1190;
+  }
+  .vendor-sidebar-mobile-tools {
+    display: flex;
+  }
+  .vendor-nav-item {
+    min-height: 40px;
+    font-size: 13.5px;
+    padding: 9px 12px;
+  }
+  .vendor-sub-item {
+    min-height: 38px;
+    font-size: 13px;
+    padding: 8px 10px;
+  }
+}
+
+/* ── Mobile Phones (<= 767px) ── */
+@media (max-width: 767px) {
+  .vendor-global-topbar {
+    height: 56px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .vendor-topbar-left {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .vendor-brand-logo-img {
+    height: 28px;
+    max-width: 86px;
+  }
+  .vendor-topbar-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  /* Move secondary controls to drawer so topbar never overflows */
+  .vendor-topbar-theme-wrap,
+  .vendor-topbar-date-wrap,
+  .vendor-topbar-bag-btn {
+    display: none !important;
+  }
+  .vendor-btn-cod-request {
+    padding: 6px 9px;
+    font-size: 11.5px;
+  }
+  .vendor-btn-cod-request .cod-btn-full,
+  .vendor-btn-create-order .create-btn-full {
+    display: none;
+  }
+  .vendor-btn-cod-request .cod-btn-short,
+  .vendor-btn-create-order .create-btn-short {
+    display: inline;
+  }
+  .vendor-btn-create-order {
+    padding: 6px 10px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .vendor-topbar-profile-chevron {
+    display: none;
+  }
+  .vendor-topbar-profile-btn {
+    padding: 2px;
+    border: none;
+  }
+
+  /* Add bottom padding so fixed mobile bottom nav never overlaps footer or actions */
+  .vendor-content-pane {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .vendor-page-main {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  /* Generic page containers & headings inside Vendor Portal */
+  .vendor-page-main .view-head {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 10px;
+    padding: 12px 12px 8px;
+  }
+  .vendor-page-main .view-head h1 {
+    font-size: 18px;
+  }
+  .vendor-page-main .panel {
+    padding: 14px !important;
+    border-radius: 10px;
+  }
+
+  /* Mobile Bottom Navigation Bar */
+  .vendor-mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(58px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+    z-index: 950;
+  }
+
+  html[data-theme="night"] .vendor-mobile-bottom-nav,
+  body.night-mode .vendor-mobile-bottom-nav {
+    background: #0f172a;
+    border-top-color: #1e293b;
+  }
+
+  .vendor-bottom-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 100%;
+    background: none;
+    border: none;
+    color: #64748b;
+    text-decoration: none;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 2px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .vendor-bottom-nav-item.active {
+    color: var(--vendor-red, #dc2626);
+    font-weight: 700;
+  }
+
+  .vendor-bottom-nav-item.create-cta {
+    color: var(--vendor-red, #dc2626);
+    font-weight: 700;
+  }
+
+  .vendor-bottom-create-circle {
+    width: 34px;
+    height: 26px;
+    border-radius: 13px;
+    background: var(--vendor-red, #dc2626);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 3px 8px rgba(220, 38, 38, 0.3);
+  }
+
+  /* ── Order List Page Mobile Refinements ── */
+  .order-list-page-container {
+    padding: 12px 10px 24px;
+  }
+  .order-list-header-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .order-list-top-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .order-list-top-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+  .order-table {
+    min-width: 820px;
+    font-size: 12px;
+  }
+  .order-table th,
+  .order-table td {
+    padding: 10px 10px;
+  }
+  /* Unstick last column on tiny phones so it does not consume half the screen */
+  .order-table th:last-child,
+  .order-table td:last-child {
+    position: static;
+    box-shadow: none;
+  }
+
+  /* ── Order Detail Modal Mobile Refinements ── */
+  .order-detail-modal-root {
+    gap: 12px;
+  }
+  .order-detail-header-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+  .order-detail-main-title {
+    font-size: 17px;
+  }
+  .order-detail-header-bar > div {
+    flex-wrap: wrap;
+    gap: 6px !important;
+  }
+  .order-detail-top-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .order-detail-tracking-code {
+    font-size: 16px;
+    word-break: break-all;
+  }
+  .order-detail-top-card-right,
+  .order-detail-tabs {
+    width: 100%;
+  }
+  .order-detail-tab-btn {
+    flex: 1;
+    text-align: center;
+    padding: 8px 12px;
+  }
+  .order-detail-section-block {
+    padding: 12px 14px;
+  }
+  .kv-row {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .kv-label {
+    min-width: 92px;
+    font-size: 11.5px;
+  }
+  .timeline-node-content {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .timeline-node-time {
+    text-align: left;
+    font-size: 10.5px;
+  }
+  .order-detail-proof-container {
+    padding: 14px;
+  }
+  .proof-meta-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .proof-label {
+    min-width: 0;
+    font-size: 11.5px;
+  }
+  .order-comment-bubble {
+    max-width: 92%;
+  }
+
+  /* ── Create Order Mobile Refinements ── */
+  .customer-create-order-page-wrapper {
+    padding: 10px 10px 24px;
+  }
+  .create-order-card,
+  .create-order-side-card {
+    padding: 14px;
+  }
+  .create-order-card-title {
+    font-size: 16px;
+    margin-bottom: 14px;
+  }
+  .create-order-input,
+  .create-order-select,
+  .create-order-textarea,
+  .branch-lookup-input,
+  .branch-combobox-input {
+    font-size: 16px !important; /* Prevents iOS Safari auto-zoom on focus */
+  }
+  .order-created-success-panel {
+    padding: 20px 14px;
+  }
+  .success-actions-row {
+    width: 100%;
+    flex-direction: column;
+  }
+  .success-actions-row > button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* ── Extra Small Mobile (<= 380px) ── */
+@media (max-width: 380px) {
+  .vendor-global-topbar {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .vendor-brand-logo-img {
+    height: 24px;
+    max-width: 72px;
+  }
+  .vendor-btn-cod-request {
+    display: none; /* Accessible via bottom nav COD tab & mobile menu drawer */
+  }
+  .vendor-btn-create-order {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
 }

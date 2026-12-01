@@ -1596,7 +1596,7 @@ export function CustomerWalletLedgerPage() {
             }}
           >
             {/* Select Date Range */}
-            <div style={{ flex: '1.2', minWidth: '220px', position: 'relative' }}>
+            <div style={{ flex: '1.2', minWidth: 'min(220px, 100%)', position: 'relative' }}>
               <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '5px' }}>
                 Select Date Range
               </label>
@@ -1633,7 +1633,8 @@ export function CustomerWalletLedgerPage() {
                     borderRadius: '8px',
                     padding: '12px',
                     boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
-                    minWidth: '280px',
+                    minWidth: 'min(280px, calc(100vw - 32px))',
+                    maxWidth: 'calc(100vw - 24px)',
                   }}
                 >
                   <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
@@ -1717,7 +1718,7 @@ export function CustomerWalletLedgerPage() {
             </div>
 
             {/* Entry Type */}
-            <div style={{ flex: '1.2', minWidth: '180px' }}>
+            <div style={{ flex: '1.2', minWidth: 'min(180px, 100%)' }}>
               <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '5px' }}>
                 Entry Type
               </label>
@@ -1821,7 +1822,7 @@ export function CustomerWalletLedgerPage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))',
               gap: '18px',
               marginBottom: '26px',
             }}

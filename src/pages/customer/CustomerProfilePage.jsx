@@ -27,7 +27,7 @@ export function CustomerProfilePage() {
           <b>{branch ? branch.name : 'Central'}</b>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', fontSize: '13.5px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '16px', fontSize: '13.5px' }}>
           <div>
             <div className="muted">Primary Phone</div>
             <div style={{ fontWeight: 600, marginTop: '2px' }}>{currentCustomer.phone}</div>
@@ -55,7 +55,7 @@ export function CustomerProfilePage() {
             <h3 style={{ fontSize: '14px', margin: '0 0 12px', textTransform: 'uppercase', color: 'var(--accent)' }}>
               Bank Details for COD Settlement
             </h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', fontSize: '13px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '14px', fontSize: '13px' }}>
               <div><span className="muted">Bank:</span> <b>{currentCustomer.bank_details.bank_name || '—'}</b></div>
               <div><span className="muted">Branch:</span> <b>{currentCustomer.bank_details.branch_name || '—'}</b></div>
               <div><span className="muted">Account Name:</span> <b>{currentCustomer.bank_details.account_holder_name || '—'}</b></div>
@@ -68,7 +68,7 @@ export function CustomerProfilePage() {
           <h3 style={{ fontSize: '14px', margin: '0 0 12px', textTransform: 'uppercase', color: 'var(--accent)' }}>
             KYC & Document Status
           </h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '10px' }}>
             {VENDOR_DOCUMENTS.map((docDef) => {
               const doc = currentCustomer.documents?.[docDef.key];
               return (

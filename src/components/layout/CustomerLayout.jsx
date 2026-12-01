@@ -100,9 +100,31 @@ export function CustomerLayout() {
   const [dateFilterOpen, setDateFilterOpen] = useState(false);
   const [dateFilter, setDateFilter] = useState('Overall');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Close mobile drawer & search bar on route navigation
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setMobileSearchOpen(false);
+    setUserDropdownOpen(false);
+    setDateFilterOpen(false);
+  }, [location.pathname]);
+
+  // Lock body scroll when mobile sidebar drawer is open
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (mobileMenuOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [mobileMenuOpen]);
 
   const currentCustomer = (customers || []).find((c) => Number(c.id) === Number(session?.customerId)) ||
     (customers && customers.length > 0 ? customers[0] : null) || {
@@ -220,6 +242,7 @@ export function CustomerLayout() {
   const handleSearchSubmit = (e) => {
     if (e) e.preventDefault();
     if (searchQuery.trim()) {
+      setMobileSearchOpen(false);
       navigate(`/customer/orders?search=${encodeURIComponent(searchQuery.trim())}`);
     }
   };
@@ -300,34 +323,34 @@ export function CustomerLayout() {
 
         {/* Right: Date Filter, + Create Order, Notifications & Profile */}
         <div className="vendor-topbar-right">
-          {/* COD Request Topbar Button (Matches Screenshot) */}
+          {/* Mobile Search Toggle Button (visible <= 991px) */}
+          <button
+            type="button"
+            className={`vendor-topbar-search-toggle ${mobileSearchOpen ? 'active' : ''}`}
+            onClick={() => setMobileSearchOpen((prev) => !prev)}
+            aria-label="Search orders"
+            title="Search orders"
+          >
+            {mobileSearchOpen ? <X size={18} /> : <Search size={18} />}
+          </button>
+
+          {/* COD Request Topbar Button */}
           <button
             type="button"
             onClick={handleOpenCodModal}
-            style={{
-              background: '#0052cc',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '6px 14px',
-              fontSize: '12.5px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: '0 2px 4px rgba(0, 82, 204, 0.2)',
-              whiteSpace: 'nowrap',
-            }}
+            className="vendor-btn-cod-request"
             title="Submit Vendor COD Request"
           >
-            COD Request
+            <span className="cod-btn-full">COD Request</span>
+            <span className="cod-btn-short">COD</span>
           </button>
 
-          <ThemeToggleBtn variant="pill" style={{ color: 'var(--vendor-text, #0f172a)' }} />
+          <div className="vendor-topbar-theme-wrap">
+            <ThemeToggleBtn variant="pill" style={{ color: 'var(--vendor-text, #0f172a)' }} />
+          </div>
 
           {/* Date Filter Dropdown */}
-          <div className="vendor-filter-dropdown-wrapper">
+          <div className="vendor-filter-dropdown-wrapper vendor-topbar-date-wrap">
             <button
               type="button"
               className="vendor-date-filter-btn"
@@ -365,14 +388,15 @@ export function CustomerLayout() {
               style={!isVerified ? { opacity: 0.9, background: '#e11d48' } : {}}
               title={!isVerified ? 'Account Unverified — Click to view verification requirements' : 'Create New Order'}
             >
-              {!isVerified && <ShieldAlert size={14} style={{ marginRight: '5px', verticalAlign: 'middle', display: 'inline' }} />}
-              + Create Order
+              {!isVerified && <ShieldAlert size={14} style={{ verticalAlign: 'middle', display: 'inline' }} />}
+              <span className="create-btn-full">+ Create Order</span>
+              <span className="create-btn-short">+ Order</span>
             </button>
           )}
 
           {/* Parcel Bag Notification Badge */}
           <div
-            className="vendor-icon-badge-btn"
+            className="vendor-icon-badge-btn vendor-topbar-bag-btn"
             title="Active / Pending Shipments"
             onClick={() => navigate('/customer/orders')}
           >
@@ -390,69 +414,28 @@ export function CustomerLayout() {
             <span className="vendor-badge-pill red">1</span>
           </div>
 
-          {/* ── Vendor Profile Pill & Dropdown (Matches Screenshot) ── */}
+          {/* ── Vendor Profile Pill & Dropdown ── */}
           <div className="vendor-profile-wrapper" ref={profileDropdownRef} style={{ position: 'relative' }}>
             <button
               type="button"
+              className={`vendor-topbar-profile-btn ${userDropdownOpen ? 'open' : ''}`}
               onClick={() => setUserDropdownOpen((prev) => !prev)}
-              style={{
-                background: userDropdownOpen ? 'rgba(255, 255, 255, 0.16)' : 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '4px 8px',
-                borderRadius: '24px',
-                transition: 'all 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                if (!userDropdownOpen) e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)';
-              }}
-              onMouseLeave={(e) => {
-                if (!userDropdownOpen) e.currentTarget.style.background = 'transparent';
-              }}
               title={`Logged in as: ${vendorBusinessName}`}
             >
-              {/* White Round Circle with Red User Silhouette Icon */}
-              <div
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '50%',
-                  background: '#ffffff',
-                  color: '#dc2626',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                }}
-              >
-                <User size={18} strokeWidth={2.4} />
+              {/* Round Circle with User Silhouette Icon */}
+              <div className="vendor-topbar-profile-avatar">
+                <User size={17} strokeWidth={2.4} />
               </div>
 
-              {/* Vendor Business / Store Name in Uppercase */}
-              <span
-                style={{
-                  color: '#ffffff',
-                  fontWeight: 700,
-                  fontSize: '13px',
-                  letterSpacing: '0.3px',
-                  textTransform: 'uppercase',
-                  whiteSpace: 'nowrap',
-                  maxWidth: '200px',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
+              {/* Vendor Business / Store Name (hidden on small mobile) */}
+              <span className="vendor-topbar-profile-name">
                 {vendorBusinessName}
               </span>
 
               {/* Down Arrow / Chevron */}
               <ChevronDown
                 size={14}
-                color="#ffffff"
+                className="vendor-topbar-profile-chevron"
                 style={{
                   transform: userDropdownOpen ? 'rotate(180deg)' : 'none',
                   transition: 'transform 0.15s ease',
@@ -463,21 +446,7 @@ export function CustomerLayout() {
 
             {/* Dropdown Menu Popover with Speech Bubble Pointer */}
             {userDropdownOpen && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 8px)',
-                  right: 0,
-                  minWidth: '220px',
-                  background: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '8px',
-                  boxShadow: '0 12px 28px -4px rgba(0, 0, 0, 0.22), 0 8px 10px -6px rgba(0, 0, 0, 0.12)',
-                  zIndex: 99999,
-                  padding: '4px 0',
-                  boxSizing: 'border-box',
-                }}
-              >
+              <div className="vendor-profile-dropdown-popover">
                 {/* Speech Bubble Pointer / Triangle Diamond */}
                 <div
                   style={{
@@ -694,6 +663,24 @@ export function CustomerLayout() {
         </div>
       </header>
 
+      {/* ── Slide-Down Mobile Search Bar (visible when toggled on <= 991px) ── */}
+      {mobileSearchOpen && (
+        <form className="vendor-mobile-search-bar" onSubmit={handleSearchSubmit}>
+          <input
+            type="text"
+            className="vendor-mobile-search-input"
+            placeholder="Search by Name, Phone, Tracking Code, Ref ID..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            autoFocus
+          />
+          <button type="submit" className="vendor-mobile-search-submit">
+            <Search size={15} />
+            <span>Search</span>
+          </button>
+        </form>
+      )}
+
       {/* ── Main Layout Body ── */}
       <div className="vendor-body-wrapper">
         {/* Mobile Backdrop */}
@@ -710,14 +697,41 @@ export function CustomerLayout() {
           <div className="vendor-sidebar-scroll">
             {/* Mobile Close Header */}
             <div className="vendor-sidebar-mobile-head">
-              <span className="mobile-head-title">Vendor Menu</span>
+              <span className="mobile-head-title">{vendorBusinessName}</span>
               <button
                 type="button"
                 className="vendor-sidebar-close-btn"
                 onClick={closeMobileMenu}
                 aria-label="Close menu"
               >
-                <X size={16} />
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Mobile-only Quick Controls (Date Filter, Theme & COD Request) */}
+            <div className="vendor-sidebar-mobile-tools">
+              <div className="vendor-mobile-tool-row">
+                <select
+                  aria-label="Date range filter"
+                  className="vendor-mobile-date-select"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                >
+                  {['Overall', 'Today', 'This Week', 'This Month', 'This Year'].map((opt) => (
+                    <option key={opt} value={opt}>
+                      Period: {opt}
+                    </option>
+                  ))}
+                </select>
+                <ThemeToggleBtn variant="pill" style={{ color: 'var(--vendor-text, #0f172a)' }} />
+              </div>
+              <button
+                type="button"
+                className="vendor-mobile-cod-drawer-btn"
+                onClick={handleOpenCodModal}
+              >
+                <Wallet size={15} />
+                <span>Submit COD Request</span>
               </button>
             </div>
 
@@ -1198,6 +1212,50 @@ export function CustomerLayout() {
           </footer>
         </div>
       </div>
+
+      {/* ── Mobile Bottom Navigation Bar (<= 767px) ── */}
+      <nav className="vendor-mobile-bottom-nav" aria-label="Mobile quick navigation">
+        <NavLink
+          to="/customer/dashboard"
+          className={({ isActive }) => `vendor-bottom-nav-item ${isActive ? 'active' : ''}`}
+        >
+          <Home size={19} />
+          <span>Home</span>
+        </NavLink>
+        <NavLink
+          to="/customer/orders"
+          end
+          className={({ isActive }) => `vendor-bottom-nav-item ${isActive ? 'active' : ''}`}
+        >
+          <Package size={19} />
+          <span>Orders</span>
+        </NavLink>
+        <button
+          type="button"
+          className="vendor-bottom-nav-item create-cta"
+          onClick={handleOpenCreateOrder}
+        >
+          <span className="vendor-bottom-create-circle">
+            <PlusCircle size={20} />
+          </span>
+          <span>Create</span>
+        </button>
+        <NavLink
+          to="/customer/cod-settlement"
+          className={({ isActive }) => `vendor-bottom-nav-item ${isActive ? 'active' : ''}`}
+        >
+          <Wallet size={19} />
+          <span>COD</span>
+        </NavLink>
+        <button
+          type="button"
+          className={`vendor-bottom-nav-item ${mobileMenuOpen ? 'active' : ''}`}
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+        >
+          <Menu size={19} />
+          <span>Menu</span>
+        </button>
+      </nav>
 
       {/* ── Unverified Restriction Modal ── */}
       {showUnverifiedModal && (
