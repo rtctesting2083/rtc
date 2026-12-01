@@ -52,16 +52,16 @@ export function SearchableBranchFilter({
     });
   }, [branches, extraOptions]);
 
-  // Determine whether value is matching by ID or Name
+  // Determine whether value is matching by ID or Name (default to ID when empty/unset)
   const isMatchingById = useMemo(() => {
     if (valueKey === 'id') return true;
     if (valueKey === 'name') return false;
-    // Auto-detect: if value is numeric or matches an existing branch ID
-    if (value === undefined || value === null || value === '' || value === 'all') return false;
+    // Default to ID mode when value is empty, null, undefined, or 'all'
+    if (value === undefined || value === null || value === '' || value === 'all' || value === allValue) return true;
     if (typeof value === 'number') return true;
     if (/^\d+$/.test(String(value))) return true;
     return combinedBranches.some((b) => String(b.id) === String(value));
-  }, [value, valueKey, combinedBranches]);
+  }, [value, valueKey, allValue, combinedBranches]);
 
   // Find currently selected branch object
   const selectedBranch = useMemo(() => {
@@ -138,7 +138,9 @@ export function SearchableBranchFilter({
       if (onChange) onChange(emptyVal, null);
       setQuery('');
     } else {
-      const targetVal = isMatchingById ? branch.id : (valueKey === 'id' ? branch.id : branch.name);
+      const targetVal = valueKey === 'name'
+        ? branch.name
+        : (isMatchingById && branch.id !== undefined ? branch.id : branch.name);
       if (onChange) onChange(targetVal, branch);
       setQuery(branch.name);
     }

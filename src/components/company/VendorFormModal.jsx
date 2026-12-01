@@ -57,6 +57,10 @@ export function VendorFormModal({
     return safeDocs;
   });
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const activeVendorTypeOptions = (vendorTypes || []).filter((vt) => (vt.status || 'active') === 'active');
+  const activeVendorCategoryOptions = (vendorCategories || []).filter((vc) => (vc.status || 'active') === 'active');
 
   const handleBankChange = (field, val) => {
     setBankDetails((prev) => ({ ...prev, [field]: val }));
@@ -66,7 +70,7 @@ export function VendorFormModal({
     setDocuments((prev) => ({ ...prev, [key]: docObj }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -78,7 +82,7 @@ export function VendorFormModal({
 
     // Duplicate check
     const existing = customers.find(
-      (c) => c.phone === phone.trim() && (!isEditing || c.id !== initialVendor.id)
+      (c) => c.phone === phone.trim() && (!isEditing || Number(c.id) !== Number(initialVendor.id))
     );
     if (existing) {
       setError('Another vendor is already registered with this phone number.');
@@ -86,6 +90,25 @@ export function VendorFormModal({
     }
 
     const isAutoVerified = isRegistration ? false : verified;
+
+    // Safely resolve branch_id whether branchId is an ID or branch name
+    let resolvedBranchId = null;
+    if (branchId !== '' && branchId !== null && branchId !== undefined && branchId !== 'all') {
+      const numId = Number(branchId);
+      if (!Number.isNaN(numId) && numId > 0) {
+        resolvedBranchId = numId;
+      } else {
+        const matchedBranch = (branches || []).find(
+          (b) =>
+            b &&
+            (String(b.id) === String(branchId) ||
+              (b.name || '').toLowerCase().trim() === String(branchId).toLowerCase().trim())
+        );
+        if (matchedBranch?.id) {
+          resolvedBranchId = Number(matchedBranch.id);
+        }
+      }
+    }
 
     const payload = {
       name: name.trim(),
@@ -101,7 +124,7 @@ export function VendorFormModal({
       contact_person: contactPerson.trim(),
       vendor_type: vendorType,
       vendor_category: vendorCategory,
-      branch_id: branchId ? Number(branchId) : null,
+      branch_id: resolvedBranchId,
       address,
       bank_details: bankDetails,
       documents,
@@ -110,14 +133,26 @@ export function VendorFormModal({
       status: isAutoVerified ? 'active' : 'unverified',
     };
 
-    if (isEditing) {
-      updateCustomer(initialVendor.id, payload);
-    } else {
-      addCustomer(payload);
-    }
+    setSaving(true);
+    try {
+      if (isEditing) {
+        const res = await updateCustomer(initialVendor.id, payload);
+        if (res && res.success === false) {
+          setError(res.error || 'Failed to save vendor changes to database.');
+          setSaving(false);
+          return;
+        }
+      } else {
+        await addCustomer(payload);
+      }
 
-    if (handleClose) handleClose();
-    if (onDone) onDone(payload);
+      if (handleClose) handleClose();
+      if (onDone) onDone(payload);
+    } catch (err) {
+      setError(err?.message || 'Failed to save vendor changes. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const inputStyle = {
@@ -309,7 +344,8 @@ export function VendorFormModal({
             </label>
             <SearchableBranchFilter
               value={branchId}
-              onChange={(val) => setBranchId(val === 'all' ? '' : val)}
+              valueKey="id"
+              onChange={(val) => setBranchId(val === 'all' || val === null || val === undefined ? '' : val)}
               branches={(branches || []).filter((b) => b && b.status !== 'inactive' && b.status !== 'disabled')}
               showAllOption={true}
               allLabel="No specific branch (Select nearest hub)"
@@ -331,13 +367,14 @@ export function VendorFormModal({
               onChange={(e) => setVendorType(e.target.value)}
               required
             >
-              {(vendorTypes || [])
-                .filter((vt) => (vt.status || 'active') === 'active')
-                .map((vt) => (
-                  <option key={vt.id} value={vt.name}>
-                    {vt.name}
-                  </option>
-                ))}
+              {vendorType && !activeVendorTypeOptions.some((vt) => vt.name === vendorType) && (
+                <option value={vendorType}>{vendorType}</option>
+              )}
+              {activeVendorTypeOptions.map((vt) => (
+                <option key={vt.id} value={vt.name}>
+                  {vt.name}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -352,13 +389,14 @@ export function VendorFormModal({
               onChange={(e) => setVendorCategory(e.target.value)}
               required
             >
-              {(vendorCategories || [])
-                .filter((vc) => (vc.status || 'active') === 'active')
-                .map((vc) => (
-                  <option key={vc.id} value={vc.name}>
-                    {vc.name}
-                  </option>
-                ))}
+              {vendorCategory && !activeVendorCategoryOptions.some((vc) => vc.name === vendorCategory) && (
+                <option value={vendorCategory}>{vendorCategory}</option>
+              )}
+              {activeVendorCategoryOptions.map((vc) => (
+                <option key={vc.id} value={vc.name}>
+                  {vc.name}
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -553,15 +591,16 @@ export function VendorFormModal({
 
         <button
           type="submit"
+          disabled={saving}
           style={{
             padding: '10px 24px',
             borderRadius: '8px',
             border: 'none',
-            background: '#dc2626',
+            background: saving ? '#94a3b8' : '#dc2626',
             color: '#ffffff',
             fontSize: '13.5px',
             fontWeight: 700,
-            cursor: 'pointer',
+            cursor: saving ? 'not-allowed' : 'pointer',
             boxShadow: '0 2px 4px rgba(220, 38, 38, 0.25)',
             display: 'inline-flex',
             alignItems: 'center',
@@ -569,7 +608,7 @@ export function VendorFormModal({
             transition: 'background 0.15s ease',
           }}
         >
-          <span>{isRegistration ? 'Complete Registration' : isEditing ? 'Save Changes' : '+ Add Vendor'}</span>
+          <span>{saving ? 'Saving...' : isRegistration ? 'Complete Registration' : isEditing ? 'Save Changes' : '+ Add Vendor'}</span>
         </button>
       </div>
     </form>

@@ -1871,7 +1871,7 @@ export function CustomerOrdersPage() {
                   fontWeight: 600,
                 }}
               >
-                Branch: {appliedFilters.hub}
+                Branch: {(allKnownBranches || []).find((b) => String(b.id) === String(appliedFilters.hub))?.name || appliedFilters.hub}
                 <X
                   size={12}
                   style={{ cursor: 'pointer' }}

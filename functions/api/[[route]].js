@@ -2828,8 +2828,11 @@ export async function onRequest(context) {
 
       // PUT /api/vendors/:id (Update vendor or update verification status or bank details)
       if (method === 'PUT' || method === 'PATCH') {
-        const vendorId = Number(path.split('/')[1] || (await request.json().catch(() => ({}))).id);
         const body = await request.json().catch(() => ({}));
+        const vendorId = Number(path.split('/')[1] || body.id);
+        if (!vendorId || Number.isNaN(vendorId)) {
+          return jsonResponse({ success: false, error: 'Invalid vendor ID' }, 400);
+        }
         const current = (await db.prepare('SELECT * FROM vendors WHERE id = ?').bind(vendorId).first()) || {};
 
         const verified = body.verified !== undefined ? (body.verified ? 1 : 0) : (current.verified ?? 1);
@@ -2850,7 +2853,9 @@ export async function onRequest(context) {
         const contactPerson = body.contact_person !== undefined ? body.contact_person.trim() : (current.contact_person || '');
         const vendorType = body.vendor_type !== undefined ? body.vendor_type : (current.vendor_type || 'E-Commerce / Online Store');
         const vendorCategory = body.vendor_category !== undefined ? body.vendor_category : (current.vendor_category || 'General Merchandise');
-        const branchId = body.branch_id !== undefined ? (body.branch_id ? Number(body.branch_id) : null) : current.branch_id;
+        const branchId = body.branch_id !== undefined
+          ? (body.branch_id !== null && body.branch_id !== '' && !Number.isNaN(Number(body.branch_id)) ? Number(body.branch_id) : null)
+          : current.branch_id;
 
         const address = body.address || null;
         const province = address?.province !== undefined ? address.province : (body.province ?? current.province ?? '');
@@ -2974,6 +2979,7 @@ export async function onRequest(context) {
         return jsonResponse({
           success: true,
           id: vendorId,
+          branch_id: branchId,
           vendor_type: vendorType,
           vendor_category: vendorCategory,
           bank_details: {

@@ -2925,7 +2925,7 @@ export function CompanyShipmentsPage({ view }) {
                       fontWeight: 600,
                     }}
                   >
-                    Branch: {appliedFilters.hub}
+                    Branch: {(branches || []).find((b) => String(b.id) === String(appliedFilters.hub))?.name || appliedFilters.hub}
                     <X
                       size={12}
                       style={{ cursor: 'pointer' }}

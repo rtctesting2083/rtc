@@ -1251,16 +1251,26 @@ export function CompanyProvider({ children }) {
     }
   };
 
-  const updateCustomer = (id, updates) => {
+  const updateCustomer = async (id, updates) => {
+    const numId = Number(id);
     updateData((prev) => ({
       ...prev,
-      customers: prev.customers.map((c) => (c.id === Number(id) ? { ...c, ...updates } : c)),
+      customers: prev.customers.map((c) => (Number(c.id) === numId ? { ...c, ...updates } : c)),
     }));
     if (companyId) {
-      d1Api.updateVendor(id, updates).catch((err) => {
+      try {
+        const res = await d1Api.updateVendor(numId, updates);
+        if (res && res.success === false) {
+          console.warn('Failed to update vendor on D1:', res.error);
+          return res;
+        }
+        return res || { success: true };
+      } catch (err) {
         console.warn('Failed to update vendor on D1:', err);
-      });
+        return { success: false, error: err?.message || 'Network error while saving vendor' };
+      }
     }
+    return { success: true };
   };
 
   // Couriers (Riders)

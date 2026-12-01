@@ -1769,10 +1769,13 @@ export const d1Api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: Number(vendorId), ...vendorPayload }),
       });
-      if (!res.ok) return null;
-      return await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { success: false, error: data?.error || `Server error (${res.status})` };
+      }
+      return data || { success: true };
     } catch (e) {
-      return null;
+      return { success: false, error: e?.message || 'Network error' };
     }
   },
 
