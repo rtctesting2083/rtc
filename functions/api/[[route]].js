@@ -8725,6 +8725,17 @@ export async function onRequest(context) {
             };
           });
 
+          try {
+            const upaya = await import('./upayaService.js');
+            const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
+              isSingleLookup: Boolean(trackingNumber),
+              stripThirdParty: false,
+            });
+            return jsonResponse(enriched);
+          } catch (upayaErr) {
+            console.warn('Shipments Upaya enrichment skipped:', upayaErr.message);
+          }
+
           return jsonResponse(formatted);
         }
 
@@ -9685,12 +9696,23 @@ export async function onRequest(context) {
               return ev;
             });
             const { third_party_courier_name, third_party_order_id, ...safeRow } = row;
-            return jsonResponse({
+            const baseSingle = {
               ...safeRow,
               third_party_courier_name: null,
               third_party_order_id: null,
               tracking_events: cleanEvents,
-            });
+            };
+            try {
+              const upaya = await import('./upayaService.js');
+              const [enrichedSingle] = await upaya.enrichOrdersWithUpayaTracking(db, [baseSingle], {
+                isSingleLookup: true,
+                stripThirdParty: true,
+              });
+              return jsonResponse(enrichedSingle || baseSingle);
+            } catch (upayaErr) {
+              console.warn('Vendor order single Upaya enrichment skipped:', upayaErr.message);
+            }
+            return jsonResponse(baseSingle);
           }
 
           let query = 'SELECT * FROM vendor_order WHERE company_id = ?';
@@ -9709,7 +9731,20 @@ export async function onRequest(context) {
           }
           query += ' ORDER BY id DESC';
 
-          const { results } = await db.prepare(query).bind(...params).all();
+          let { results } = await db.prepare(query).bind(...params).all();
+
+          // Fallback to shipments table on single tracking_number lookup if order was created via admin/branch portal
+          if ((!results || results.length === 0) && trackingNumber) {
+            const shipFallback = await db
+              .prepare('SELECT * FROM shipments WHERE tracking_number = ? LIMIT 1')
+              .bind(trackingNumber.trim())
+              .first()
+              .catch(() => null);
+            if (shipFallback) {
+              results = [shipFallback];
+            }
+          }
+
           const formatted = (results || []).map((row) => {
             let trackingEvents = [];
             if (row.tracking_events_json) {
@@ -9737,6 +9772,18 @@ export async function onRequest(context) {
               tracking_events: cleanEvents,
             };
           });
+
+          try {
+            const upaya = await import('./upayaService.js');
+            const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
+              isSingleLookup: Boolean(trackingNumber),
+              stripThirdParty: true,
+            });
+            return jsonResponse(enriched);
+          } catch (upayaErr) {
+            console.warn('Vendor orders Upaya enrichment skipped:', upayaErr.message);
+          }
+
           return jsonResponse(formatted);
         }
 

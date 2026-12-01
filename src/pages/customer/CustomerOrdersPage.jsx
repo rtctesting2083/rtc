@@ -482,7 +482,25 @@ export function CustomerOrdersPage() {
         if (o && (o.tracking_number || o.id)) {
           const k = o.tracking_number || `id_${o.id}`;
           const existing = map.get(k) || {};
-          map.set(k, { ...o, ...existing, customer_id: Number(custId), vendor_id: Number(custId) });
+          const mergedStatus = o.live_tracking_status
+            ? (o.status || existing.status)
+            : (existing.status || o.status);
+          const mergedEvents =
+            Array.isArray(o.tracking_events) && o.tracking_events.length >= (existing.tracking_events?.length || 0)
+              ? o.tracking_events
+              : (existing.tracking_events || o.tracking_events);
+          map.set(k, {
+            ...o,
+            ...existing,
+            status: mergedStatus,
+            live_tracking_status: o.live_tracking_status || existing.live_tracking_status || '',
+            live_tracking_hub: o.live_tracking_hub || existing.live_tracking_hub || '',
+            status_updated_at: o.status_updated_at || existing.status_updated_at,
+            tracking_events: mergedEvents,
+            delivery_proof: o.delivery_proof || existing.delivery_proof || null,
+            customer_id: Number(custId),
+            vendor_id: Number(custId),
+          });
         }
       });
 
@@ -581,6 +599,9 @@ export function CustomerOrdersPage() {
         } else if (s.status === 'out_for_delivery') {
           statusLabel = 'Out for Delivery';
           statusType = 'at-destination-hub';
+        } else if (s.status === 'arrived_at_destination') {
+          statusLabel = 'Arrived At Destination Hub';
+          statusType = 'at-destination-hub';
         } else if (s.status === 'in_transit') {
           statusLabel = 'Dispatched (In Transit)';
           statusType = 'dispatched';
@@ -602,6 +623,11 @@ export function CustomerOrdersPage() {
         } else if (s.status === 'cancelled') {
           statusLabel = 'Cancelled';
           statusType = 'cancelled';
+        }
+
+        // Prefer live synced carrier status label (e.g. "Assigned Pickup", "Dispatched With Rider", "Delivered")
+        if (s.live_tracking_status && String(s.live_tracking_status).trim()) {
+          statusLabel = String(s.live_tracking_status).trim();
         }
 
         const dateStr = s.created_at

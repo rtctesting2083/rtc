@@ -1033,6 +1033,19 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         console.warn('Could not update core shipment third_party fields:', shipErr.message);
       }
 
+      try {
+        const refWithDash = refId.replace(/_/g, '-');
+        await db.prepare(`
+          UPDATE vendor_order SET
+            third_party_order_id = ?,
+            third_party_courier_name = 'Upaya City Cargo',
+            updated_at = datetime('now')
+          WHERE tracking_number = ? OR tracking_number = ? OR id = ?
+        `).bind(trackingCode, refId, refWithDash, meta.internalShipmentId).run();
+      } catch (voErr) {
+        console.warn('Could not update vendor_order third_party fields:', voErr.message);
+      }
+
       dispatchedList.push({
         internalShipmentId: meta.internalShipmentId,
         orderReferenceId: refId,
@@ -1078,6 +1091,471 @@ export async function updateUpayaOrderCod(db, trackingCode, newCodAmount) {
 }
 
 /**
+ * Helper: Map Upaya hyphenated status slug to core RTC internal status
+ */
+export function mapUpayaStatusToInternal(rawStatusOrSlug) {
+  const s = String(rawStatusOrSlug || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  if (!s || s === 'pending' || s === 'unassigned-pickup' || s === 'order-created' || s === 'created') {
+    return 'pending';
+  }
+  if (s === 'delivered' || s === 'completed' || (s.includes('deliver') && !s.includes('out') && !s.includes('fail') && !s.includes('attempt') && !s.includes('resched') && !s.includes('undeliver'))) {
+    return 'delivered';
+  }
+  if (s === 'returned-to-vendor' || s === 'returned' || s.includes('return') || s === 'rto') {
+    return 'returned';
+  }
+  if (s === 'cancelled' || s === 'canceled' || s === 'dispose' || s === 'loss-and-damage') {
+    return 'cancelled';
+  }
+  if (s === 'dispatched-with-rider' || s === 'out-for-delivery' || s === 'assigned-for-delivery' || s.includes('out-for-delivery') || s.includes('with-rider')) {
+    return 'out_for_delivery';
+  }
+  if (s.includes('fail') || s.includes('attempt') || s.includes('hold') || s.includes('resched') || s.includes('undeliver')) {
+    return 'failed';
+  }
+  if (s.includes('destination') || s === 'arrived-at-destination' || s === 'received-at-destination-hub') {
+    return 'arrived_at_destination';
+  }
+  if (s.includes('transit') || s.includes('dispatch') || s.includes('manifest') || s.includes('linehaul') || s.includes('forwarded')) {
+    return 'in_transit';
+  }
+  if (s === 'picked-up' || s.includes('picked') || s.includes('collected') || s.includes('received-at-hub') || s.includes('hub-received') || s.includes('origin-hub')) {
+    return 'picked_up';
+  }
+  if (s === 'assigned-pickup' || s.includes('assigned') || s.includes('pickup')) {
+    return 'assigned';
+  }
+  return 'in_transit';
+}
+
+/**
+ * Helper: Format Upaya status slug or title into clean human-readable Title Case
+ */
+export function formatUpayaStatusLabel(rawStatusOrSlug) {
+  const str = String(rawStatusOrSlug || '').trim();
+  if (!str) return 'Pending';
+  return str
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : ''))
+    .join(' ');
+}
+
+/**
+ * Helper: Sanitize Upaya remarks so zero 3PL/Upaya internal names leak to vendor portal
+ */
+function sanitizeUpayaRemark(text, fallbackHub = '') {
+  const raw = String(text || '').trim();
+  if (raw && !/upaya|3pl|third[- ]?party|waybill|external/i.test(raw)) {
+    return fallbackHub ? `${fallbackHub} — ${raw}` : raw;
+  }
+  return fallbackHub ? `Processed at ${fallbackHub}` : '';
+}
+
+/**
+ * Helper: Build chronological (oldest -> newest) vendor-safe tracking events from Upaya trackingHistory
+ */
+export function buildSanitizedUpayaEvents(rawDetails, fallbackStatus = '', fallbackUpdatedAt = '', baseEvents = []) {
+  const history = Array.isArray(rawDetails?.trackingHistory) ? rawDetails.trackingHistory : [];
+
+  // Keep only non-carrier initial events (e.g. "Order created via Vendor portal.")
+  const preservedBase = (Array.isArray(baseEvents) ? baseEvents : []).filter((ev) => {
+    if (!ev) return false;
+    if (ev.source === 'carrier_tracking' || ev.partner) return false;
+    const notes = String(ev.notes || '');
+    if (/3pl|third[- ]?party|upaya|external courier|external waybill/i.test(notes)) return false;
+    return true;
+  });
+
+  // Convert Upaya trackingHistory (Upaya returns newest first -> reverse to oldest first)
+  const carrierEvents = [...history]
+    .reverse()
+    .map((item) => {
+      const title = formatUpayaStatusLabel(item.status || 'In Transit');
+      const internalStatus = mapUpayaStatusToInternal(item.status);
+      const hub = String(item.hubName || '').trim();
+      const notes = sanitizeUpayaRemark(item.actionRemarks, hub);
+      return {
+        status: internalStatus,
+        title,
+        preserve_title: true,
+        source: 'carrier_tracking',
+        location: hub,
+        notes,
+        at: item.createdAt || fallbackUpdatedAt || new Date().toISOString(),
+      };
+    });
+
+  // If no trackingHistory array yet, synthesize single status node from current_status
+  if (carrierEvents.length === 0 && fallbackStatus) {
+    const title = formatUpayaStatusLabel(rawDetails?.status || fallbackStatus);
+    const hub = String(rawDetails?.receiverHub || rawDetails?.clientHub || '').trim();
+    carrierEvents.push({
+      status: mapUpayaStatusToInternal(fallbackStatus),
+      title,
+      preserve_title: true,
+      source: 'carrier_tracking',
+      location: hub,
+      notes: hub ? `Updated at ${hub}` : 'Order status updated.',
+      at: rawDetails?.latestUpdateDate || fallbackUpdatedAt || new Date().toISOString(),
+    });
+  }
+
+  return [...preservedBase, ...carrierEvents];
+}
+
+/**
+ * Helper: Sync Upaya live status & sanitized tracking timeline into core D1 tables ('shipments' & 'vendor_order')
+ */
+export async function syncUpayaTrackingToCoreTables(db, trackingCode, trackingData = {}) {
+  if (!trackingCode) return;
+
+  const normalizedStatus = String(trackingData.normalizedStatus || trackingData.status || '')
+    .toLowerCase()
+    .replace(/\s+/g, '-');
+  const internalStatus = mapUpayaStatusToInternal(normalizedStatus);
+  const latestUpdate = trackingData.latestUpdateDate || new Date().toISOString();
+
+  // Resolve internal shipment / tracking number
+  const link = await db
+    .prepare('SELECT internal_shipment_id, order_reference_id, last_synced_at FROM upaya_shipment_links WHERE tracking_code = ?')
+    .bind(trackingCode)
+    .first()
+    .catch(() => null);
+
+  let shipmentRow = await db
+    .prepare('SELECT id, tracking_number, tracking_events_json FROM shipments WHERE third_party_order_id = ?')
+    .bind(trackingCode)
+    .first()
+    .catch(() => null);
+
+  if (!shipmentRow && link?.internal_shipment_id) {
+    shipmentRow = await db
+      .prepare('SELECT id, tracking_number, tracking_events_json FROM shipments WHERE id = ? OR tracking_number = ?')
+      .bind(link.internal_shipment_id, link.internal_shipment_id)
+      .first()
+      .catch(() => null);
+  }
+
+  const refWithDash = link?.order_reference_id ? String(link.order_reference_id).replace(/_/g, '-') : null;
+  const targetTrackingNumber = shipmentRow?.tracking_number || refWithDash || link?.order_reference_id || null;
+
+  // 1. Update 'shipments' table
+  if (shipmentRow?.id) {
+    let existingShipEvents = [];
+    if (shipmentRow.tracking_events_json) {
+      try { existingShipEvents = JSON.parse(shipmentRow.tracking_events_json); } catch {}
+    }
+    const mergedShipEvents = buildSanitizedUpayaEvents(trackingData, normalizedStatus, latestUpdate, existingShipEvents);
+    try {
+      if (internalStatus === 'delivered') {
+        await db.prepare(`
+          UPDATE shipments SET
+            status = ?,
+            tracking_events_json = ?,
+            delivered_at = COALESCE(delivered_at, datetime('now')),
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(internalStatus, JSON.stringify(mergedShipEvents), shipmentRow.id).run();
+      } else {
+        await db.prepare(`
+          UPDATE shipments SET
+            status = ?,
+            tracking_events_json = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(internalStatus, JSON.stringify(mergedShipEvents), shipmentRow.id).run();
+      }
+    } catch (e) {
+      console.warn('Could not sync Upaya tracking into shipments:', e.message);
+    }
+  }
+
+  // 2. Update 'vendor_order' table
+  try {
+    let voRow = null;
+    if (targetTrackingNumber) {
+      voRow = await db
+        .prepare('SELECT id, tracking_events_json FROM vendor_order WHERE tracking_number = ? OR third_party_order_id = ?')
+        .bind(targetTrackingNumber, trackingCode)
+        .first()
+        .catch(() => null);
+    } else {
+      voRow = await db
+        .prepare('SELECT id, tracking_events_json FROM vendor_order WHERE third_party_order_id = ?')
+        .bind(trackingCode)
+        .first()
+        .catch(() => null);
+    }
+
+    if (voRow?.id) {
+      let existingVoEvents = [];
+      if (voRow.tracking_events_json) {
+        try { existingVoEvents = JSON.parse(voRow.tracking_events_json); } catch {}
+      }
+      const mergedVoEvents = buildSanitizedUpayaEvents(trackingData, normalizedStatus, latestUpdate, existingVoEvents);
+      if (internalStatus === 'delivered') {
+        await db.prepare(`
+          UPDATE vendor_order SET
+            status = ?,
+            tracking_events_json = ?,
+            status_updated_at = ?,
+            delivered_at = COALESCE(delivered_at, datetime('now')),
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(internalStatus, JSON.stringify(mergedVoEvents), latestUpdate, voRow.id).run();
+      } else {
+        await db.prepare(`
+          UPDATE vendor_order SET
+            status = ?,
+            tracking_events_json = ?,
+            status_updated_at = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(internalStatus, JSON.stringify(mergedVoEvents), latestUpdate, voRow.id).run();
+      }
+    }
+  } catch (e) {
+    console.warn('Could not sync Upaya tracking into vendor_order:', e.message);
+  }
+}
+
+/**
+ * Helper: Fetch vendor-safe Upaya tracking status & timeline for a given order (no 3PL/Upaya leakage)
+ */
+export async function getVendorSafeUpayaTracking(db, { trackingNumber = '', shipmentId = null, refreshLive = true, existingEvents = [] } = {}) {
+  await ensureUpayaTables(db);
+  const trk = String(trackingNumber || '').trim();
+  const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+
+  let link = null;
+  if (trk) {
+    link = await db.prepare(`
+      SELECT * FROM upaya_shipment_links
+      WHERE order_reference_id = ? OR order_reference_id = ? OR internal_shipment_id = ?
+      ORDER BY id DESC LIMIT 1
+    `).bind(trk, trkUnderscore, trk).first().catch(() => null);
+  }
+
+  if (!link && shipmentId) {
+    link = await db.prepare(`
+      SELECT * FROM upaya_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+    `).bind(String(shipmentId)).first().catch(() => null);
+  }
+
+  if (!link && trk) {
+    const ship = await db.prepare(`
+      SELECT id, third_party_order_id FROM shipments WHERE tracking_number = ? LIMIT 1
+    `).bind(trk).first().catch(() => null);
+    if (ship?.third_party_order_id) {
+      link = await db.prepare(`
+        SELECT * FROM upaya_shipment_links WHERE tracking_code = ? ORDER BY id DESC LIMIT 1
+      `).bind(ship.third_party_order_id).first().catch(() => null);
+    }
+    if (!link && ship?.id) {
+      link = await db.prepare(`
+        SELECT * FROM upaya_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+      `).bind(String(ship.id)).first().catch(() => null);
+    }
+  }
+
+  if (!link || !link.tracking_code) return null;
+
+  let rawDetails = null;
+  if (link.raw_details_json) {
+    try { rawDetails = JSON.parse(link.raw_details_json); } catch {}
+  }
+
+  // Refresh live from Upaya if non-final or not yet fetched
+  if (refreshLive && (!link.is_final_status || !rawDetails || !Array.isArray(rawDetails.trackingHistory))) {
+    try {
+      const live = await trackUpayaOrder(db, link.tracking_code);
+      if (live) {
+        rawDetails = live;
+        link.current_status = live.normalizedStatus || link.current_status;
+        link.is_final_status = live.isFinalStatus ? 1 : 0;
+      }
+    } catch (e) {
+      console.warn('Live Upaya track refresh fell back to cached D1 state:', e.message);
+    }
+  }
+
+  const normalizedStatus = String(rawDetails?.normalizedStatus || rawDetails?.status || link.current_status || '')
+    .toLowerCase()
+    .replace(/\s+/g, '-');
+  const liveStatusLabel = formatUpayaStatusLabel(rawDetails?.status || link.current_status || 'Pending');
+  const internalStatus = mapUpayaStatusToInternal(normalizedStatus);
+  const latestUpdateDate = rawDetails?.latestUpdateDate || link.last_synced_at || null;
+  const latestHistoryItem = Array.isArray(rawDetails?.trackingHistory) && rawDetails.trackingHistory.length > 0
+    ? rawDetails.trackingHistory[0]
+    : null;
+  const currentHub = String(latestHistoryItem?.hubName || rawDetails?.receiverHub || rawDetails?.clientHub || '').trim();
+
+  const mergedEvents = buildSanitizedUpayaEvents(rawDetails, normalizedStatus, latestUpdateDate, existingEvents);
+
+  const proof = rawDetails?.proof || null;
+  const hasRealProof = Boolean(
+    proof?.proofOfDelivery?.signature ||
+    (Array.isArray(proof?.proofOfDelivery?.images) && proof.proofOfDelivery.images.length > 0) ||
+    proof?.proofOfPickup?.signature ||
+    (Array.isArray(proof?.proofOfPickup?.images) && proof.proofOfPickup.images.length > 0)
+  );
+
+  return {
+    hasCarrierTracking: true,
+    internalStatus,
+    liveStatusLabel,
+    latestUpdateDate,
+    currentHub,
+    events: mergedEvents,
+    proof: hasRealProof ? proof : null,
+    isFinalStatus: Boolean(link.is_final_status),
+  };
+}
+
+/**
+ * Helper: Batch-enrich a list of vendor_order or shipments rows with live Upaya status & sanitized timeline
+ */
+export async function enrichOrdersWithUpayaTracking(db, rows = [], { isSingleLookup = false, stripThirdParty = false } = {}) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  try {
+    await ensureUpayaTables(db);
+    const { results: links } = await db
+      .prepare('SELECT * FROM upaya_shipment_links ORDER BY id DESC LIMIT 500')
+      .all()
+      .catch(() => ({ results: [] }));
+
+    if (!links || links.length === 0) return rows;
+
+    // Build fast lookup maps
+    const byRef = new Map();
+    const byShipId = new Map();
+    const byTrkCode = new Map();
+    for (const l of links) {
+      if (l.order_reference_id) {
+        const ref = String(l.order_reference_id).trim();
+        byRef.set(ref, l);
+        byRef.set(ref.replace(/_/g, '-'), l);
+        byRef.set(ref.replace(/[^a-zA-Z0-9_ ]/g, '_'), l);
+      }
+      if (l.internal_shipment_id) {
+        byShipId.set(String(l.internal_shipment_id).trim(), l);
+      }
+      if (l.tracking_code) {
+        byTrkCode.set(String(l.tracking_code).trim(), l);
+      }
+    }
+
+    // Match rows to links and identify stale non-final links to refresh live
+    const matchedPairs = rows.map((row) => {
+      const trk = String(row.tracking_number || '').trim();
+      const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+      const link =
+        (row.third_party_order_id && byTrkCode.get(String(row.third_party_order_id).trim())) ||
+        (trk && (byRef.get(trk) || byRef.get(trkUnderscore) || byShipId.get(trk))) ||
+        (row.id && byShipId.get(String(row.id))) ||
+        null;
+      return { row, link };
+    });
+
+    // Live-refresh stale non-final links (always refresh on single lookup; refresh up to 5 stale >2 min on list lookup)
+    const nowMs = Date.now();
+    const toRefresh = [];
+    const seenCodes = new Set();
+    for (const { link } of matchedPairs) {
+      if (!link || !link.tracking_code || seenCodes.has(link.tracking_code)) continue;
+      let hasHistory = false;
+      if (link.raw_details_json) {
+        try {
+          const parsed = JSON.parse(link.raw_details_json);
+          hasHistory = Array.isArray(parsed?.trackingHistory) && parsed.trackingHistory.length > 0;
+        } catch {}
+      }
+      const lastSyncMs = link.last_synced_at ? Date.parse(String(link.last_synced_at).replace(' ', 'T') + 'Z') : 0;
+      const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || nowMs - lastSyncMs > 2 * 60 * 1000;
+
+      if (isSingleLookup && (!link.is_final_status || !hasHistory)) {
+        seenCodes.add(link.tracking_code);
+        toRefresh.push(link);
+      } else if (!isSingleLookup && !link.is_final_status && (isStale || !hasHistory) && toRefresh.length < 5) {
+        seenCodes.add(link.tracking_code);
+        toRefresh.push(link);
+      }
+    }
+
+    if (toRefresh.length > 0) {
+      await Promise.all(
+        toRefresh.map(async (lnk) => {
+          try {
+            const live = await trackUpayaOrder(db, lnk.tracking_code);
+            if (live) {
+              lnk.current_status = live.normalizedStatus || lnk.current_status;
+              lnk.is_final_status = live.isFinalStatus ? 1 : 0;
+              lnk.raw_details_json = JSON.stringify(live);
+              lnk.last_synced_at = new Date().toISOString();
+            }
+          } catch (err) {
+            console.warn(`Live Upaya refresh skipped for ${lnk.tracking_code}:`, err.message);
+          }
+        })
+      );
+    }
+
+    return matchedPairs.map(({ row, link }) => {
+      if (!link) return row;
+
+      let rawDetails = null;
+      if (link.raw_details_json) {
+        try { rawDetails = JSON.parse(link.raw_details_json); } catch {}
+      }
+
+      const normalizedStatus = String(rawDetails?.normalizedStatus || rawDetails?.status || link.current_status || '')
+        .toLowerCase()
+        .replace(/\s+/g, '-');
+      const liveStatusLabel = formatUpayaStatusLabel(rawDetails?.status || link.current_status || 'Pending');
+      const internalStatus = mapUpayaStatusToInternal(normalizedStatus);
+      const latestUpdateDate = rawDetails?.latestUpdateDate || link.last_synced_at || row.status_updated_at || null;
+      const latestHistoryItem = Array.isArray(rawDetails?.trackingHistory) && rawDetails.trackingHistory.length > 0
+        ? rawDetails.trackingHistory[0]
+        : null;
+      const currentHub = String(latestHistoryItem?.hubName || rawDetails?.receiverHub || rawDetails?.clientHub || '').trim();
+
+      const existingEvents = Array.isArray(row.tracking_events) ? row.tracking_events : [];
+      const mergedEvents = buildSanitizedUpayaEvents(rawDetails, normalizedStatus, latestUpdateDate, existingEvents);
+
+      const proof = rawDetails?.proof || null;
+      const hasRealProof = Boolean(
+        proof?.proofOfDelivery?.signature ||
+        (Array.isArray(proof?.proofOfDelivery?.images) && proof.proofOfDelivery.images.length > 0) ||
+        proof?.proofOfPickup?.signature ||
+        (Array.isArray(proof?.proofOfPickup?.images) && proof.proofOfPickup.images.length > 0)
+      );
+
+      const enrichedRow = {
+        ...row,
+        status: internalStatus,
+        live_tracking_status: liveStatusLabel,
+        live_tracking_hub: currentHub || undefined,
+        status_updated_at: latestUpdateDate || row.status_updated_at,
+        tracking_events: mergedEvents,
+        delivery_proof: hasRealProof ? proof : (row.delivery_proof || null),
+      };
+
+      if (stripThirdParty) {
+        enrichedRow.third_party_courier_name = null;
+        enrichedRow.third_party_order_id = null;
+      }
+
+      return enrichedRow;
+    });
+  } catch (err) {
+    console.warn('enrichOrdersWithUpayaTracking warning:', err.message);
+    return rows;
+  }
+}
+
+/**
  * 5. Track Order: GET /track-order/{tracking_code}
  */
 export async function trackUpayaOrder(db, trackingCode) {
@@ -1113,32 +1591,16 @@ export async function trackUpayaOrder(db, trackingCode) {
     trackingCode
   ).run();
 
-  if (normalizedStatus === 'delivered') {
-    try {
-      await db.prepare(`
-        UPDATE shipments SET
-          status = 'Delivered',
-          delivery_date = datetime('now'),
-          updated_at = datetime('now')
-        WHERE third_party_order_id = ?
-      `).bind(trackingCode).run();
-    } catch {}
-  } else if (normalizedStatus === 'returned-to-vendor') {
-    try {
-      await db.prepare(`
-        UPDATE shipments SET
-          status = 'Returned',
-          updated_at = datetime('now')
-        WHERE third_party_order_id = ?
-      `).bind(trackingCode).run();
-    } catch {}
-  }
-
-  return {
+  const enriched = {
     ...data,
     normalizedStatus,
     isFinalStatus: Boolean(isFinal),
   };
+
+  // Sync status & sanitized tracking timeline into core shipments & vendor_order tables
+  await syncUpayaTrackingToCoreTables(db, trackingCode, enriched);
+
+  return enriched;
 }
 
 /**
@@ -1234,6 +1696,16 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
             last_synced_at = datetime('now')
           WHERE tracking_code = ?
         `).bind(normalizedStatus, isFinal, trackingCode).run();
+
+        try {
+          await syncUpayaTrackingToCoreTables(db, trackingCode, {
+            status: rawStatus || normalizedStatus,
+            normalizedStatus,
+            latestUpdateDate: payload.updated_at || new Date().toISOString(),
+          });
+        } catch (syncErr) {
+          console.warn('Webhook core table sync warning:', syncErr.message);
+        }
       }
     } else if (updateType === 'comment' && trackingCode) {
       const existing = await db.prepare('SELECT raw_details_json FROM upaya_shipment_links WHERE tracking_code = ?').bind(trackingCode).first();

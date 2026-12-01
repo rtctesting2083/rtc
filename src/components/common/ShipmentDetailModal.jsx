@@ -168,6 +168,10 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   };
 
   const [rawEvents, setRawEvents] = useState(() => parseInitialEvents(shipment));
+  const [liveStatus, setLiveStatus] = useState(shipment?.status || 'pending');
+  const [liveStatusLabel, setLiveStatusLabel] = useState(shipment?.live_tracking_status || '');
+  const [liveTrackingHub, setLiveTrackingHub] = useState(shipment?.live_tracking_hub || '');
+  const [liveProof, setLiveProof] = useState(shipment?.delivery_proof || null);
   const [isRefreshingTracking, setIsRefreshingTracking] = useState(false);
   const [newTrackingStatus, setNewTrackingStatus] = useState(shipment?.status || 'picked_up');
   const [newTrackingNotes, setNewTrackingNotes] = useState('');
@@ -199,7 +203,7 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
 
   const customer = findCustomer(shipment?.customer_id || shipment?.vendor_id);
 
-  // Fetch live events directly from Cloudflare D1
+  // Fetch live events directly from Cloudflare D1 (including live Upaya tracking if dispatched)
   const fetchLiveTrackingFromD1 = async () => {
     if (!shipment?.tracking_number) return;
     setIsRefreshingTracking(true);
@@ -220,7 +224,17 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
             } catch (e) {}
           }
           if (fresh.status) {
+            setLiveStatus(fresh.status);
             shipment.status = fresh.status;
+          }
+          if (fresh.live_tracking_status) {
+            setLiveStatusLabel(fresh.live_tracking_status);
+          }
+          if (fresh.live_tracking_hub) {
+            setLiveTrackingHub(fresh.live_tracking_hub);
+          }
+          if (fresh.delivery_proof) {
+            setLiveProof(fresh.delivery_proof);
           }
         }
       }
@@ -232,6 +246,10 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   };
 
   useEffect(() => {
+    setLiveStatus(shipment?.status || 'pending');
+    setLiveStatusLabel(shipment?.live_tracking_status || '');
+    setLiveTrackingHub(shipment?.live_tracking_hub || '');
+    setLiveProof(shipment?.delivery_proof || null);
     fetchLiveTrackingFromD1();
   }, [shipment?.tracking_number]);
 
@@ -378,8 +396,14 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   // Formatter for Timeline: DD Mon YYYY, HH:mm (e.g. 30 Oct 2026, 14:48) matching reference
   const formatTimelineTime = (dateInput) => {
     if (!dateInput) return '—';
+    const rawStr = String(dateInput).trim();
+    // Handle carrier format like "01-Dec-2026, 16:35:10" -> "01 Dec 2026, 16:35"
+    const carrierMatch = rawStr.match(/^(\d{2})-([A-Za-z]{3})-(\d{4}),?\s+(\d{2}:\d{2})(?::\d{2})?$/);
+    if (carrierMatch) {
+      return `${carrierMatch[1]} ${carrierMatch[2]} ${carrierMatch[3]}, ${carrierMatch[4]}`;
+    }
     const d = new Date(dateInput);
-    if (isNaN(d.getTime())) return String(dateInput);
+    if (isNaN(d.getTime())) return rawStr;
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const day = String(d.getDate()).padStart(2, '0');
     const mon = months[d.getMonth()];
@@ -390,21 +414,28 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   };
 
   // Status text normalization
-  const statusRaw = String(shipment.status || 'pending').toLowerCase();
+  const statusRaw = String(liveStatus || shipment.status || 'pending').toLowerCase();
   const statusLabel =
-    statusRaw === 'delivered'
+    liveStatusLabel ||
+    (statusRaw === 'delivered'
       ? 'Delivered'
       : statusRaw.includes('out')
       ? 'Out for Delivery'
       : statusRaw.includes('destination') || statusRaw.includes('arrived')
       ? 'Arrived At Destination Hub'
-      : statusRaw.includes('dispatch')
+      : statusRaw.includes('dispatch') || statusRaw === 'in_transit'
       ? 'Dispatched'
-      : statusRaw.includes('pickup')
+      : statusRaw === 'picked_up'
+      ? 'Picked Up'
+      : statusRaw === 'assigned' || statusRaw.includes('pickup')
       ? 'Pickup Process'
+      : statusRaw === 'cancelled'
+      ? 'Cancelled'
+      : statusRaw === 'returned'
+      ? 'Returned'
       : statusRaw === 'pending'
       ? 'Pending'
-      : statusRaw.charAt(0).toUpperCase() + statusRaw.slice(1);
+      : statusRaw.charAt(0).toUpperCase() + statusRaw.slice(1));
 
   const originHubName = getHubName(originBranch, 'Butwal Hub');
   const destHubName = getHubName(destBranch, 'Kathmandu Hub');
@@ -419,15 +450,17 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   const returnReasonMatch = notesText.match(/Reason:\s*([^|]+)/i) || pkgDescText.match(/\(([^)]+)\)$/);
   const returnReasonStr = returnReasonMatch ? returnReasonMatch[1].trim() : '';
 
-  // Top banner subtext: e.g. "Out for Delivery At Phedikhola Hub" or "Pending At Kathmandu Hub"
-  const bannerSubtext = `${statusLabel} At ${destHubName}`;
+  // Top banner subtext: e.g. "Assigned Pickup At Butwal Hub" or "Pending At Kathmandu Hub"
+  const bannerSubtext = `${statusLabel} At ${liveTrackingHub || destHubName}`;
 
   // Map each real D1 tracking event to milestone stage
   const formatTimelineEvent = (ev) => {
     const st = String(ev.status || ev.title || 'pending').toLowerCase();
     let title = 'Order Created';
 
-    if (st.includes('deliver') && !st.includes('out')) {
+    if (ev.preserve_title && ev.title) {
+      title = ev.title;
+    } else if (st.includes('deliver') && !st.includes('out')) {
       title = 'Delivered';
     } else if (st.includes('out') || st === 'out_for_delivery') {
       title = 'Out for Delivery';
@@ -1093,28 +1126,51 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
             <div className="order-detail-section-block">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                 <h3 className="order-detail-section-heading" style={{ margin: 0 }}>Order Tracking</h3>
-                {canUpdateStatus && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <button
                     type="button"
-                    onClick={() => setShowStatusUpdateForm(!showStatusUpdateForm)}
-                    title="Update order status in Cloudflare D1"
+                    onClick={fetchLiveTrackingFromD1}
+                    disabled={isRefreshingTracking}
+                    title="Refresh live tracking status"
                     style={{
                       background: 'none',
                       border: '1px solid #e2e8f0',
                       borderRadius: '4px',
-                      padding: '2px 8px',
+                      padding: '2px 7px',
                       fontSize: '11px',
                       color: '#475569',
-                      cursor: 'pointer',
+                      cursor: isRefreshingTracking ? 'not-allowed' : 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '4px',
                     }}
                   >
-                    <Edit2 size={11} />
-                    <span>{showStatusUpdateForm ? 'Close' : 'Update'}</span>
+                    <RotateCw size={11} className={isRefreshingTracking ? 'animate-spin' : ''} />
+                    <span>{isRefreshingTracking ? 'Syncing...' : 'Refresh'}</span>
                   </button>
-                )}
+                  {canUpdateStatus && (
+                    <button
+                      type="button"
+                      onClick={() => setShowStatusUpdateForm(!showStatusUpdateForm)}
+                      title="Update order status in Cloudflare D1"
+                      style={{
+                        background: 'none',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '4px',
+                        padding: '2px 8px',
+                        fontSize: '11px',
+                        color: '#475569',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <Edit2 size={11} />
+                      <span>{showStatusUpdateForm ? 'Close' : 'Update'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Status Update Control for Admin / Branch / Rider (Collapsible so default view is 100% clean) */}
@@ -1259,13 +1315,21 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
                 <span>Recipient Digital Signature</span>
               </div>
               <div className="proof-signature-box">
-                <div className="signature-svg-mock">
-                  <span className="signature-handwritten">
-                    {shipment.receiver_name || 'Sabita Shrestha'}
-                  </span>
-                </div>
+                {liveProof?.proofOfDelivery?.signature ? (
+                  <img
+                    src={liveProof.proofOfDelivery.signature}
+                    alt="Recipient Signature"
+                    style={{ maxWidth: '100%', maxHeight: '140px', objectFit: 'contain', borderRadius: '6px', background: '#fff' }}
+                  />
+                ) : (
+                  <div className="signature-svg-mock">
+                    <span className="signature-handwritten">
+                      {shipment.receiver_name || 'Recipient'}
+                    </span>
+                  </div>
+                )}
                 <div className="signature-caption">
-                  Signed by {shipment.receiver_name || 'Sabita Shrestha'} on 14 Oct 2026, 18:38
+                  Signed by {shipment.receiver_name || 'Recipient'}
                 </div>
               </div>
             </div>
@@ -1277,12 +1341,26 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
                 <span>Delivery Photo Proof</span>
               </div>
               <div className="proof-photo-box">
-                <div className="photo-placeholder-graphic">
-                  <div className="photo-badge">Delivered at Doorstep</div>
-                  <div className="photo-meta-overlay">
-                    📍 {shipment.delivery_address || 'Rampur Palpa'} · 14 Oct 2026 18:38
+                {Array.isArray(liveProof?.proofOfDelivery?.images) && liveProof.proofOfDelivery.images.length > 0 ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
+                    {liveProof.proofOfDelivery.images.map((imgUrl, idx) => (
+                      <a key={idx} href={imgUrl} target="_blank" rel="noopener noreferrer">
+                        <img
+                          src={imgUrl}
+                          alt={`Delivery proof ${idx + 1}`}
+                          style={{ width: '130px', height: '130px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #e2e8f0' }}
+                        />
+                      </a>
+                    ))}
                   </div>
-                </div>
+                ) : (
+                  <div className="photo-placeholder-graphic">
+                    <div className="photo-badge">Delivered at Doorstep</div>
+                    <div className="photo-meta-overlay">
+                      📍 {shipment.delivery_address || 'Delivery Address'}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
