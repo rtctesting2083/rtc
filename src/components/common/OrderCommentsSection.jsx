@@ -212,8 +212,9 @@ export function OrderCommentsSection({
     return `${day}-${mon}-${y} ${hh}:${mm}:${ss}`;
   };
 
-  // Edit Comment Handlers (Cloudflare D1)
+  // Edit Comment Handlers (Cloudflare D1 — disabled on Vendor Portal)
   const handleStartEdit = (comment) => {
+    if (currentSessionType === 'customer') return;
     setEditingCommentId(comment.id);
     setEditingText(comment.comment || comment.text || '');
   };
@@ -224,6 +225,7 @@ export function OrderCommentsSection({
   };
 
   const handleSaveEdit = async (commentId) => {
+    if (currentSessionType === 'customer') return;
     const trimmed = editingText.trim();
     if (!trimmed) {
       alert('Comment text cannot be empty.');
@@ -245,6 +247,7 @@ export function OrderCommentsSection({
   };
 
   const handleDeleteComment = async (commentId) => {
+    if (currentSessionType === 'customer') return;
     if (!window.confirm('Are you sure you want to delete this order comment from Cloudflare D1 database?')) {
       return;
     }
@@ -431,7 +434,7 @@ export function OrderCommentsSection({
               else if (isExternalOps) avatarBg = '#0369a1';
 
               const timeStr = formatCommentTime(c.created_at || c.created_at_formatted);
-              const canEditOrDelete = !isExternalOps && (currentSessionType === 'company' || c.author_type === detectedType);
+              const canEditOrDelete = !isVendorSession && !isExternalOps && (currentSessionType === 'company' || c.author_type === detectedType);
 
               return (
                 <div key={c.id} className="order-comment-card-row">
@@ -878,7 +881,7 @@ export function OrderCommentsSection({
                     <span>{timeDisplay}</span>
                   </div>
 
-                  {!isExternalOps && (currentSessionType === 'company' || c.author_type === detectedType) && editingCommentId !== c.id && (
+                  {currentSessionType !== 'customer' && !isExternalOps && (currentSessionType === 'company' || c.author_type === detectedType) && editingCommentId !== c.id && (
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                       <button
                         type="button"
