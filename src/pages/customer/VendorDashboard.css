@@ -34,7 +34,7 @@
   box-sizing: border-box;
 }
 
-/* ── Top Navbar (Matches Screenshot) ──────────────────────── */
+/* ── Top Navbar (Cleanly Aligned Across Desktop & Mobile) ─── */
 .vendor-global-topbar {
   height: 60px;
   background: #ffffff;
@@ -43,6 +43,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   position: sticky;
   top: 0;
   z-index: 50;
@@ -52,7 +53,8 @@
 .vendor-topbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .vendor-hamburger-btn {
@@ -60,12 +62,15 @@
   border: none;
   color: #475569;
   cursor: pointer;
-  padding: 6px;
-  border-radius: 6px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: all 0.15s ease;
+  flex-shrink: 0;
 }
 
 .vendor-hamburger-btn:hover {
@@ -98,13 +103,15 @@
 /* Search Bar in Topbar */
 .vendor-topbar-search {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   background: #ffffff;
   border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
-  width: 440px;
-  max-width: 38vw;
+  flex: 1 1 320px;
+  max-width: 460px;
+  height: 36px;
+  margin: 0 auto;
   transition: all 0.15s ease;
 }
 
@@ -115,11 +122,13 @@
 
 .vendor-search-input {
   flex: 1;
+  min-width: 0;
   border: none;
   outline: none;
-  padding: 7px 12px;
-  font-size: 12px;
+  padding: 0 12px;
+  font-size: 12.5px;
   color: #1e293b;
+  height: 100%;
 }
 
 .vendor-search-input::placeholder {
@@ -130,11 +139,15 @@
   background: var(--vendor-red, #dc2626);
   color: #ffffff;
   border: none;
-  padding: 7px 16px;
-  font-size: 12px;
+  padding: 0 16px;
+  height: 100%;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background 0.15s ease;
 }
 
@@ -146,25 +159,31 @@
 .vendor-topbar-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .vendor-filter-dropdown-wrapper {
   position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .vendor-date-filter-btn {
   background: #ffffff;
   border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 500;
+  border-radius: 8px;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: #334155;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -217,13 +236,15 @@
   background: var(--vendor-red, #dc2626);
   color: #ffffff;
   border: none;
-  border-radius: 6px;
-  padding: 7px 16px;
+  border-radius: 8px;
+  height: 36px;
+  padding: 0 15px;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   white-space: nowrap;
   transition: all 0.15s ease;
@@ -238,12 +259,16 @@
 .vendor-icon-badge-btn {
   position: relative;
   cursor: pointer;
-  padding: 6px 8px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   color: #475569;
-  border-radius: 6px;
-  display: flex;
+  border-radius: 8px;
+  display: inline-flex;
   align-items: center;
-  transition: background 0.15s ease;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .vendor-icon-badge-btn:hover {
@@ -253,19 +278,21 @@
 
 .vendor-badge-pill {
   position: absolute;
-  top: 1px;
+  top: 2px;
   right: 2px;
   font-size: 10px;
   font-weight: 700;
-  border-radius: 10px;
-  padding: 0 5px;
+  border-radius: 999px;
+  padding: 0 4px;
   min-width: 16px;
   height: 16px;
+  line-height: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
   background: var(--vendor-red, #dc2626);
+  border: 1.5px solid #ffffff;
 }
 
 .vendor-badge-pill.green,
@@ -3409,30 +3436,56 @@
    COMPREHENSIVE MOBILE & TABLET RESPONSIVENESS FOR VENDOR PORTAL
    ========================================================================== */
 
-/* Topbar COD Request Button */
-.vendor-btn-cod-request {
-  background: #0052cc;
-  color: #ffffff;
-  border: none;
-  border-radius: 6px;
-  padding: 6px 14px;
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
+/* Theme Toggle Pill inside Light Vendor Topbar */
+.vendor-topbar-theme-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  box-shadow: 0 2px 4px rgba(0, 82, 204, 0.2);
+}
+
+.vendor-topbar-theme-wrap .theme-toggle-pill-btn,
+.vendor-mobile-tool-row .theme-toggle-pill-btn {
+  height: 36px !important;
+  padding: 0 12px 0 7px !important;
+  border-radius: 8px !important;
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #334155 !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
   white-space: nowrap;
-  transition: background 0.15s ease, transform 0.15s ease;
 }
 
-.vendor-btn-cod-request:hover {
-  background: #0747a6;
-  transform: translateY(-1px);
+.vendor-topbar-theme-wrap .theme-toggle-pill-btn:hover,
+.vendor-mobile-tool-row .theme-toggle-pill-btn:hover {
+  background: #f1f5f9 !important;
+  border-color: #94a3b8 !important;
 }
 
-.vendor-btn-cod-request .cod-btn-short,
+.vendor-topbar-theme-wrap .theme-toggle-pill-btn > span:first-child,
+.vendor-mobile-tool-row .theme-toggle-pill-btn > span:first-child {
+  background: #fef3c7 !important;
+  color: #d97706 !important;
+  width: 22px !important;
+  height: 22px !important;
+}
+
+html[data-theme="night"] .vendor-topbar-theme-wrap .theme-toggle-pill-btn,
+body.night-mode .vendor-topbar-theme-wrap .theme-toggle-pill-btn,
+html[data-theme="night"] .vendor-mobile-tool-row .theme-toggle-pill-btn,
+body.night-mode .vendor-mobile-tool-row .theme-toggle-pill-btn {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="night"] .vendor-topbar-theme-wrap .theme-toggle-pill-btn > span:first-child,
+body.night-mode .vendor-topbar-theme-wrap .theme-toggle-pill-btn > span:first-child,
+html[data-theme="night"] .vendor-mobile-tool-row .theme-toggle-pill-btn > span:first-child,
+body.night-mode .vendor-mobile-tool-row .theme-toggle-pill-btn > span:first-child {
+  background: #334155 !important;
+  color: #fbbf24 !important;
+}
+
 .vendor-btn-create-order .create-btn-short {
   display: none;
 }
@@ -3462,13 +3515,14 @@
 
 /* Topbar Profile Pill */
 .vendor-topbar-profile-btn {
-  background: transparent;
+  background: #f8fafc;
   border: 1px solid #e2e8f0;
   cursor: pointer;
+  height: 36px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 3px 10px 3px 4px;
+  padding: 0 10px 0 4px;
   border-radius: 999px;
   transition: all 0.15s ease;
   color: #0f172a;
@@ -3740,28 +3794,31 @@ body.night-mode .vendor-topbar-search-toggle {
   .vendor-topbar-bag-btn {
     display: none !important;
   }
-  .vendor-btn-cod-request {
-    padding: 6px 9px;
-    font-size: 11.5px;
-  }
-  .vendor-btn-cod-request .cod-btn-full,
   .vendor-btn-create-order .create-btn-full {
     display: none;
   }
-  .vendor-btn-cod-request .cod-btn-short,
   .vendor-btn-create-order .create-btn-short {
     display: inline;
   }
   .vendor-btn-create-order {
-    padding: 6px 10px;
-    font-size: 11.5px;
+    height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
     gap: 4px;
+  }
+  .vendor-icon-badge-btn {
+    width: 34px;
+    height: 34px;
   }
   .vendor-topbar-profile-chevron {
     display: none;
   }
   .vendor-topbar-profile-btn {
-    padding: 2px;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
     border: none;
   }
 
@@ -4001,11 +4058,9 @@ body.night-mode .vendor-topbar-search-toggle {
     height: 24px;
     max-width: 72px;
   }
-  .vendor-btn-cod-request {
-    display: none; /* Accessible via bottom nav COD tab & mobile menu drawer */
-  }
   .vendor-btn-create-order {
-    padding: 6px 8px;
-    font-size: 11px;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11.5px;
   }
 }

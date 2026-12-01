@@ -334,19 +334,8 @@ export function CustomerLayout() {
             {mobileSearchOpen ? <X size={18} /> : <Search size={18} />}
           </button>
 
-          {/* COD Request Topbar Button */}
-          <button
-            type="button"
-            onClick={handleOpenCodModal}
-            className="vendor-btn-cod-request"
-            title="Submit Vendor COD Request"
-          >
-            <span className="cod-btn-full">COD Request</span>
-            <span className="cod-btn-short">COD</span>
-          </button>
-
           <div className="vendor-topbar-theme-wrap">
-            <ThemeToggleBtn variant="pill" style={{ color: 'var(--vendor-text, #0f172a)' }} />
+            <ThemeToggleBtn variant="pill" />
           </div>
 
           {/* Date Filter Dropdown */}
