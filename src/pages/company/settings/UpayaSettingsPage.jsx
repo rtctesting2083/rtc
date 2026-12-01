@@ -1,47 +1,49 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Truck,
-  Globe,
   CheckCircle2,
   AlertTriangle,
   Copy,
   Check,
   RefreshCw,
-  ExternalLink,
   Shield,
-  Layers,
-  MessageSquare,
-  FileText,
   Sliders,
   X,
   Search,
   Clock,
-  ArrowRight,
   Eye,
   EyeOff,
   Key,
   MapPin,
   Tag,
-  DollarSign,
   Send,
-  Radio,
   Zap,
+  Package,
+  FileText,
+  ChevronDown,
+  ChevronUp,
+  Webhook,
+  Activity,
+  Camera,
+  MessageSquare,
+  Edit2,
 } from 'lucide-react';
 import { upayaApi } from '../../../integrations/upaya/upayaApi';
 import { UpayaHandoverModal } from '../../../components/company/UpayaHandoverModal';
 import {
   UPAYA_ENVIRONMENTS,
   UPAYA_SERVICE_TYPES,
-  UPAYA_ORDER_TYPES,
   getUpayaStatusMeta,
 } from '../../../integrations/upaya/types';
+import './UpayaSettingsPage.css';
 
 export function UpayaSettingsPage() {
-  const [activeTab, setActiveTab] = useState('config'); // 'config' | 'cache' | 'webhook' | 'orders' | 'logs'
+  const [activeTab, setActiveTab] = useState('config'); // 'config' | 'orders' | 'cache' | 'webhook' | 'logs'
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
+  const [showAdvancedUrls, setShowAdvancedUrls] = useState(false);
 
   // Settings State
   const [isEnabled, setIsEnabled] = useState(false);
@@ -60,28 +62,44 @@ export function UpayaSettingsPage() {
   const [webhookSecretSlug, setWebhookSecretSlug] = useState('');
   const [lastReferenceSyncAt, setLastReferenceSyncAt] = useState(null);
 
-  // Reference Cache State
+  // Reference Cache State (Branches + Areas + Categories)
   const [isSyncingRef, setIsSyncingRef] = useState(false);
   const [refSyncResult, setRefSyncResult] = useState(null);
   const [cachedLocationsCount, setCachedLocationsCount] = useState(0);
+  const [branchesList, setBranchesList] = useState([]);
+  const [branchesTotal, setBranchesTotal] = useState(906);
+  const [branchSearchMode, setBranchSearchMode] = useState('branches'); // 'branches' | 'areas'
   const [locationSearch, setLocationSearch] = useState('');
   const [locationSearchResults, setLocationSearchResults] = useState([]);
   const [locationSearchLoading, setLocationSearchLoading] = useState(false);
   const [categoriesList, setCategoriesList] = useState([]);
+  const [categorySearch, setCategorySearch] = useState('');
 
   // Webhook Registration State
   const [isRegisteringWebhook, setIsRegisteringWebhook] = useState(false);
   const [webhookRegSuccess, setWebhookRegSuccess] = useState('');
 
   // Orders State
+  const [pendingOrders, setPendingOrders] = useState([]);
+  const [loadingPendingOrders, setLoadingPendingOrders] = useState(false);
+  const [handoverShipment, setHandoverShipment] = useState(null);
+  const [pendingSearch, setPendingSearch] = useState('');
+
   const [ordersList, setOrdersList] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [dispatchedSearch, setDispatchedSearch] = useState('');
+  const [dispatchedStatusFilter, setDispatchedStatusFilter] = useState('all');
   const [isReconciling, setIsReconciling] = useState(false);
   const [reconcileResult, setReconcileResult] = useState(null);
+
+  // Track & Proof Modal State
   const [selectedOrderTrack, setSelectedOrderTrack] = useState(null);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
   const [newCommentText, setNewCommentText] = useState('');
   const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [editingCod, setEditingCod] = useState(false);
+  const [newCodValue, setNewCodValue] = useState('');
+  const [updatingCod, setUpdatingCod] = useState(false);
 
   // Logs State
   const [logsList, setLogsList] = useState([]);
@@ -95,17 +113,25 @@ export function UpayaSettingsPage() {
   const hostOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://rtccourrier.pages.dev';
   const effectiveWebhookUrl = `${hostOrigin}/api/webhooks/upaya/${webhookSecretSlug || 'rtc_upaya_sec'}`;
 
+  const showToast = (type, message, durationMs = 4500) => {
+    setFeedback({ type, message });
+    if (durationMs > 0) {
+      setTimeout(() => {
+        setFeedback((curr) => (curr?.message === message ? null : curr));
+      }, durationMs);
+    }
+  };
+
   const handleCopy = (text, key) => {
     if (!text) return;
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2500);
+    setTimeout(() => setCopiedKey(null), 2200);
   };
 
   // Load Settings
   const loadSettings = async () => {
     setIsLoading(true);
-    setFeedback(null);
     try {
       const res = await upayaApi.getSettings();
       if (res && res.settings) {
@@ -128,16 +154,99 @@ export function UpayaSettingsPage() {
         }
       }
     } catch (err) {
-      setFeedback({ type: 'error', message: 'Failed to load Upaya settings: ' + err.message });
+      showToast('error', 'Failed to load Upaya settings: ' + err.message, 0);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const loadCategories = async () => {
+    try {
+      const res = await upayaApi.getCategories();
+      if (res && res.categories) {
+        setCategoriesList(res.categories);
+      }
+    } catch {}
+  };
+
+  const loadBranches = async () => {
+    try {
+      const res = await upayaApi.getHubs('');
+      const list = res?.branches || res?.hubs || [];
+      setBranchesList(list);
+      if (res?.total || list.length) {
+        setBranchesTotal(res?.total || list.length);
+      }
+    } catch {}
+  };
+
+  const loadPendingOrders = async () => {
+    setLoadingPendingOrders(true);
+    try {
+      const res = await fetch('/api/shipments');
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          const ready = list.filter(
+            (o) => !o.third_party_order_id && String(o.status || '').toLowerCase() === 'pending'
+          );
+          setPendingOrders(ready.slice(0, 50));
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load pending orders for Upaya handover:', err);
+    } finally {
+      setLoadingPendingOrders(false);
+    }
+  };
+
+  const loadOrders = async () => {
+    setOrdersLoading(true);
+    try {
+      const res = await upayaApi.getShipmentLinks();
+      setOrdersList(res?.links || []);
+      loadPendingOrders();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
+  const loadLogs = async () => {
+    setLogsLoading(true);
+    try {
+      const res = await upayaApi.getLogs({
+        type: logTypeFilter,
+        status: logStatusFilter,
+        tracking_code: logSearchQuery,
+        limit: 50,
+      });
+      setLogsList(res?.logs || []);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLogsLoading(false);
     }
   };
 
   useEffect(() => {
     loadSettings();
     loadCategories();
+    loadBranches();
+    loadOrders();
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'cache') {
+      loadCategories();
+      if (branchesList.length === 0) loadBranches();
+    } else if (activeTab === 'orders') {
+      loadOrders();
+    } else if (activeTab === 'logs') {
+      loadLogs();
+    }
+  }, [activeTab, logTypeFilter, logStatusFilter]);
 
   // Save Settings
   const handleSaveSettings = async (e) => {
@@ -170,10 +279,9 @@ export function UpayaSettingsPage() {
         setHasStagingKey(Boolean(res.settings.has_staging_key));
         setHasProdKey(Boolean(res.settings.has_production_key));
       }
-      setFeedback({ type: 'success', message: 'Upaya 3PL Settings updated and saved successfully!' });
-      setTimeout(() => setFeedback(null), 4000);
+      showToast('success', 'Upaya Client API settings saved to Cloudflare D1.');
     } catch (err) {
-      setFeedback({ type: 'error', message: 'Failed to save settings: ' + err.message });
+      showToast('error', 'Failed to save settings: ' + err.message, 0);
     } finally {
       setIsSaving(false);
     }
@@ -181,17 +289,18 @@ export function UpayaSettingsPage() {
 
   // Regenerate Webhook Slug
   const handleRegenerateSlug = async () => {
-    if (!window.confirm('Are you sure you want to regenerate the Webhook Secret Slug? Any existing webhook registered on Upaya must be updated immediately with the new URL.')) {
+    if (!window.confirm('Regenerate the Webhook Secret Slug? Remember to click "Register Webhook on Upaya" immediately afterward so Upaya pushes events to the new URL.')) {
       return;
     }
     try {
       const res = await upayaApi.regenerateWebhookSlug();
       if (res && res.slug) {
         setWebhookSecretSlug(res.slug);
-        setFeedback({ type: 'success', message: 'New Webhook secret slug generated!' });
+        setWebhookRegSuccess('');
+        showToast('success', 'New webhook secret slug generated. Click "Register Webhook on Upaya" to activate.');
       }
     } catch (err) {
-      alert('Failed to regenerate slug: ' + err.message);
+      showToast('error', 'Failed to regenerate slug: ' + err.message, 0);
     }
   };
 
@@ -201,9 +310,11 @@ export function UpayaSettingsPage() {
     setWebhookRegSuccess('');
     try {
       const res = await upayaApi.registerWebhookRemote(effectiveWebhookUrl);
-      setWebhookRegSuccess(res?.data?.message || 'Webhook URL successfully registered on Upaya!');
+      const msg = res?.data?.message || 'Webhook URL successfully registered on Upaya!';
+      setWebhookRegSuccess(msg);
+      showToast('success', msg);
     } catch (err) {
-      alert('Failed to register webhook on Upaya: ' + err.message);
+      showToast('error', 'Failed to register webhook on Upaya: ' + err.message, 0);
     } finally {
       setIsRegisteringWebhook(false);
     }
@@ -222,33 +333,22 @@ export function UpayaSettingsPage() {
         setCachedLocationsCount(res.locationsSynced);
       }
       loadCategories();
-      setFeedback({
-        type: 'success',
-        message: res.message || `Successfully synchronized ${res.locationsSynced} locations/areas and ${res.categoriesSynced} categories into D1!`,
-      });
+      loadBranches();
+      showToast(
+        'success',
+        res.message || `Synced ${res.locationsSynced} locations/areas and ${res.categoriesSynced} categories into D1.`
+      );
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: err.message || 'Reference sync failed. Please check your Upaya API key and environment.',
-      });
+      showToast('error', err.message || 'Reference sync failed. Check your Upaya API key and environment.', 0);
     } finally {
       setIsSyncingRef(false);
     }
   };
 
-  // Load Categories
-  const loadCategories = async () => {
-    try {
-      const res = await upayaApi.getCategories();
-      if (res && res.categories) {
-        setCategoriesList(res.categories);
-      }
-    } catch {}
-  };
-
-  // Search Locations
+  // Search Locations / Areas
   const handleSearchLocations = async (term) => {
     setLocationSearch(term);
+    if (branchSearchMode === 'branches') return;
     if (!term || term.trim().length < 2) {
       setLocationSearchResults([]);
       return;
@@ -264,45 +364,6 @@ export function UpayaSettingsPage() {
     }
   };
 
-  // Pending Orders ready for Handover
-  const [pendingOrders, setPendingOrders] = useState([]);
-  const [loadingPendingOrders, setLoadingPendingOrders] = useState(false);
-  const [handoverShipment, setHandoverShipment] = useState(null);
-
-  const loadPendingOrders = async () => {
-    setLoadingPendingOrders(true);
-    try {
-      const res = await fetch('/api/shipments');
-      if (res.ok) {
-        const list = await res.json();
-        if (Array.isArray(list)) {
-          const ready = list.filter(
-            (o) => !o.third_party_order_id && String(o.status || '').toLowerCase() === 'pending'
-          );
-          setPendingOrders(ready.slice(0, 20));
-        }
-      }
-    } catch (err) {
-      console.warn('Failed to load pending orders for Upaya handover:', err);
-    } finally {
-      setLoadingPendingOrders(false);
-    }
-  };
-
-  // Load Dispatched Orders
-  const loadOrders = async () => {
-    setOrdersLoading(true);
-    try {
-      const res = await upayaApi.getShipmentLinks();
-      setOrdersList(res?.links || []);
-      loadPendingOrders();
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setOrdersLoading(false);
-    }
-  };
-
   // Trigger 48-Hour Fallback Reconcile
   const handleReconcileStale = async () => {
     setIsReconciling(true);
@@ -311,8 +372,12 @@ export function UpayaSettingsPage() {
       const res = await upayaApi.reconcileStaleOrders(50);
       setReconcileResult(res);
       loadOrders();
+      showToast(
+        'success',
+        `Stale sync finished: checked ${res.totalChecked} orders, updated ${res.reconciledCount}.`
+      );
     } catch (err) {
-      alert('Reconciliation failed: ' + err.message);
+      showToast('error', 'Reconciliation failed: ' + err.message, 0);
     } finally {
       setIsReconciling(false);
     }
@@ -321,445 +386,410 @@ export function UpayaSettingsPage() {
   // Open Track Modal
   const handleOpenTrack = async (trackingCode) => {
     setSelectedOrderTrack({ loading: true, trackingCode });
+    setEditingCod(false);
     setTrackModalOpen(true);
     try {
       const res = await upayaApi.trackOrder(trackingCode);
-      setSelectedOrderTrack(res?.data || res);
+      const trackData = res?.data || res;
+      setSelectedOrderTrack(trackData);
+      setNewCodValue(String(trackData?.codAmount ?? 0));
+      loadOrders();
     } catch (err) {
       setSelectedOrderTrack({ error: err.message, trackingCode });
+    }
+  };
+
+  // Update COD on Upaya (Allowed while unassigned-pickup)
+  const handleUpdateCod = async (e) => {
+    e.preventDefault();
+    const code = selectedOrderTrack?.orderId || selectedOrderTrack?.trackingCode;
+    if (!code) return;
+    setUpdatingCod(true);
+    try {
+      await upayaApi.updateCod(code, Number(newCodValue) || 0);
+      setEditingCod(false);
+      const res = await upayaApi.trackOrder(code);
+      setSelectedOrderTrack(res?.data || res);
+      loadOrders();
+      showToast('success', `COD updated to NPR ${Number(newCodValue || 0).toLocaleString()} on Upaya.`);
+    } catch (err) {
+      showToast('error', 'Failed to update COD: ' + err.message, 0);
+    } finally {
+      setUpdatingCod(false);
     }
   };
 
   // Add Comment to Order
   const handleAddComment = async (e) => {
     e.preventDefault();
-    if (!newCommentText.trim() || !selectedOrderTrack?.orderId) return;
+    const code = selectedOrderTrack?.orderId || selectedOrderTrack?.trackingCode;
+    if (!newCommentText.trim() || !code) return;
     setCommentSubmitting(true);
     try {
-      await upayaApi.addComment(selectedOrderTrack.orderId, newCommentText.trim());
+      await upayaApi.addComment(code, newCommentText.trim());
       setNewCommentText('');
-      // Reload track details
-      const res = await upayaApi.trackOrder(selectedOrderTrack.orderId);
+      const res = await upayaApi.trackOrder(code);
       setSelectedOrderTrack(res?.data || res);
+      showToast('success', 'Comment sent to Upaya operations.');
     } catch (err) {
-      alert('Failed to send comment: ' + err.message);
+      showToast('error', 'Failed to send comment: ' + err.message, 0);
     } finally {
       setCommentSubmitting(false);
     }
   };
 
-  // Load Logs
-  const loadLogs = async () => {
-    setLogsLoading(true);
-    try {
-      const res = await upayaApi.getLogs({
-        type: logTypeFilter,
-        status: logStatusFilter,
-        tracking_code: logSearchQuery,
-        limit: 50,
-      });
-      setLogsList(res?.logs || []);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLogsLoading(false);
-    }
-  };
+  // Filtered Views
+  const filteredPendingOrders = useMemo(() => {
+    const q = pendingSearch.trim().toLowerCase();
+    if (!q) return pendingOrders;
+    return pendingOrders.filter((o) =>
+      String(o.tracking_number || '').toLowerCase().includes(q) ||
+      String(o.receiver_name || '').toLowerCase().includes(q) ||
+      String(o.receiver_phone || '').toLowerCase().includes(q) ||
+      String(o.sender_name || '').toLowerCase().includes(q) ||
+      String(o.delivery_address || o.receiver_address || '').toLowerCase().includes(q)
+    );
+  }, [pendingOrders, pendingSearch]);
 
-  useEffect(() => {
-    if (activeTab === 'cache') {
-      loadCategories();
-    } else if (activeTab === 'orders') {
-      loadOrders();
-    } else if (activeTab === 'logs') {
-      loadLogs();
-    }
-  }, [activeTab, logTypeFilter, logStatusFilter]);
+  const filteredDispatchedOrders = useMemo(() => {
+    const q = dispatchedSearch.trim().toLowerCase();
+    return ordersList.filter((o) => {
+      if (dispatchedStatusFilter !== 'all') {
+        if (dispatchedStatusFilter === 'active' && o.is_final_status) return false;
+        if (dispatchedStatusFilter === 'final' && !o.is_final_status) return false;
+        if (dispatchedStatusFilter !== 'active' && dispatchedStatusFilter !== 'final' && o.current_status !== dispatchedStatusFilter) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        String(o.tracking_code || '').toLowerCase().includes(q) ||
+        String(o.order_reference_id || '').toLowerCase().includes(q) ||
+        String(o.internal_shipment_id || '').toLowerCase().includes(q) ||
+        String(o.current_status || '').toLowerCase().includes(q)
+      );
+    });
+  }, [ordersList, dispatchedSearch, dispatchedStatusFilter]);
+
+  const filteredBranches = useMemo(() => {
+    const q = locationSearch.trim().toLowerCase();
+    if (!q) return branchesList.slice(0, 40);
+    return branchesList
+      .filter((b) =>
+        String(b.branch_name || b.hub_name || '').toLowerCase().includes(q) ||
+        String(b.parent_hub || '').toLowerCase().includes(q) ||
+        String(b.area_name || '').toLowerCase().includes(q) ||
+        String(b.location_id || '').includes(q)
+      )
+      .slice(0, 60);
+  }, [branchesList, locationSearch]);
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return categoriesList;
+    return categoriesList.filter(
+      (c) =>
+        String(c.category_name || '').toLowerCase().includes(q) ||
+        String(c.category_id || '').includes(q)
+    );
+  }, [categoriesList, categorySearch]);
 
   if (isLoading) {
     return (
-      <div style={{ padding: '40px 20px', textAlign: 'center', color: '#64748b' }}>
-        <RefreshCw className="animate-spin" size={28} style={{ margin: '0 auto 12px' }} />
-        <div>Loading Upaya Client API Module...</div>
+      <div className="upaya-page" style={{ padding: '64px 20px', textAlign: 'center', color: '#64748b' }}>
+        <RefreshCw className="animate-spin" size={28} style={{ margin: '0 auto 12px', color: '#dc2626' }} />
+        <div style={{ fontWeight: 600, fontSize: '14px' }}>Loading Upaya Client API v1 Module...</div>
       </div>
     );
   }
 
-  const isStaging = environment === 'STAGING';
   const activeEnvMeta = UPAYA_ENVIRONMENTS[environment] || UPAYA_ENVIRONMENTS.STAGING;
+  const activeKeyConfigured = environment === 'PRODUCTION' ? hasProdKey : hasStagingKey;
 
   return (
-    <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '10px 16px 40px' }}>
-      {/* ── Header Card ── */}
-      <div
-        style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 2px 6px rgba(0, 0, 0, 0.04)',
-          padding: '24px 28px',
-          marginBottom: '20px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div
-              style={{
-                width: '48px',
-                height: '48px',
-                borderRadius: '10px',
-                background: '#fef2f2',
-                border: '1px solid #fecaca',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#dc2626',
-              }}
-            >
+    <div className="upaya-page">
+      {/* ── HERO HEADER ── */}
+      <div className="upaya-hero">
+        <div className="upaya-hero-top">
+          <div className="upaya-hero-brand">
+            <div className="upaya-hero-icon">
               <Truck size={26} strokeWidth={2.2} />
             </div>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>
-                  Upaya Client API v1 Integration
-                </h1>
+              <div className="upaya-hero-title-row">
+                <h1 className="upaya-hero-title">Upaya Client API v1 Integration</h1>
                 <span
+                  className="upaya-pill"
                   style={{
-                    padding: '3px 10px',
-                    borderRadius: '20px',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    background: activeEnvMeta.badgeColor,
-                    color: activeEnvMeta.textColor,
-                    border: '1px solid currentColor',
+                    background: environment === 'PRODUCTION' ? '#fee2e2' : '#e0f2fe',
+                    color: environment === 'PRODUCTION' ? '#b91c1c' : '#0369a1',
+                    border: `1px solid ${environment === 'PRODUCTION' ? '#fca5a5' : '#7dd3fc'}`,
                   }}
                 >
                   {environment}
                 </span>
                 <span
+                  className="upaya-pill"
                   style={{
-                    padding: '3px 10px',
-                    borderRadius: '20px',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
                     background: isEnabled ? '#dcfce7' : '#f1f5f9',
                     color: isEnabled ? '#15803d' : '#64748b',
+                    border: `1px solid ${isEnabled ? '#86efac' : '#cbd5e1'}`,
                   }}
                 >
-                  {isEnabled ? '● Active' : '○ Disabled'}
+                  <span
+                    className="upaya-pill-dot"
+                    style={{ background: isEnabled ? '#16a34a' : '#94a3b8' }}
+                  />
+                  {isEnabled ? 'Active' : 'Disabled'}
                 </span>
               </div>
-              <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>
-                Automated third-party logistics (3PL) order dispatch, real-time tracking, rate estimation &amp; webhooks backed by Cloudflare D1.
+              <p className="upaya-hero-subtitle">
+                Manage 3PL order handover, 906 destination branches, real-time tracking sync &amp; webhooks — powered by Cloudflare D1.
               </p>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div className="upaya-hero-actions">
+            {activeTab !== 'orders' && (
+              <button
+                type="button"
+                className="upaya-btn upaya-btn-secondary"
+                onClick={() => setActiveTab('orders')}
+              >
+                <Package size={15} />
+                <span>Dispatch Queue</span>
+                {pendingOrders.length > 0 && (
+                  <span
+                    style={{
+                      background: '#dc2626',
+                      color: '#fff',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      padding: '1px 7px',
+                      borderRadius: '999px',
+                    }}
+                  >
+                    {pendingOrders.length}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleSaveSettings}
               disabled={isSaving}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '10px 22px',
-                background: '#dc2626',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '8px',
-                fontSize: '13.5px',
-                fontWeight: 700,
-                cursor: isSaving ? 'not-allowed' : 'pointer',
-                boxShadow: '0 2px 4px rgba(220, 38, 38, 0.25)',
-              }}
+              className="upaya-btn upaya-btn-primary"
             >
               {isSaving ? <RefreshCw className="animate-spin" size={16} /> : <CheckCircle2 size={16} />}
-              Save All Settings
+              <span>{isSaving ? 'Saving...' : 'Save All Settings'}</span>
             </button>
           </div>
-        </div>
-
-        {/* Feedback Alert */}
-        {feedback && (
-          <div
-            style={{
-              marginTop: '16px',
-              padding: '12px 16px',
-              borderRadius: '8px',
-              fontSize: '13.5px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              background: feedback.type === 'success' ? '#f0fdf4' : '#fef2f2',
-              color: feedback.type === 'success' ? '#166534' : '#991b1b',
-              border: `1px solid ${feedback.type === 'success' ? '#86efac' : '#fca5a5'}`,
-            }}
-          >
-            {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
-            <span>{feedback.message}</span>
-          </div>
-        )}
-
-        {/* ── Navigation Tabs ── */}
-        <div
-          style={{
-            display: 'flex',
-            gap: '8px',
-            marginTop: '22px',
-            borderBottom: '1px solid #e2e8f0',
-            overflowX: 'auto',
-            paddingBottom: '2px',
-          }}
-        >
-          {[
-            { id: 'config', label: '⚙️ Configuration & Keys' },
-            { id: 'cache', label: '📍 Locations & Categories' },
-            { id: 'webhook', label: '🔗 Webhook Setup' },
-            { id: 'orders', label: '📦 Dispatched Orders (3PL)' },
-            { id: 'logs', label: '📜 API & Webhook Logs' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              style={{
-                padding: '9px 18px',
-                fontSize: '13px',
-                fontWeight: activeTab === tab.id ? 700 : 500,
-                color: activeTab === tab.id ? '#dc2626' : '#475569',
-                background: 'none',
-                border: 'none',
-                borderBottom: activeTab === tab.id ? '2px solid #dc2626' : '2px solid transparent',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
         </div>
       </div>
 
-      {/* ── TAB 1: Configuration & Keys ── */}
-      {activeTab === 'config' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-          {/* Section A: Integration Mode & Toggle */}
+      {/* ── INLINE TOAST FEEDBACK ── */}
+      {feedback && (
+        <div
+          className={`upaya-alert ${
+            feedback.type === 'success'
+              ? 'upaya-alert-success'
+              : feedback.type === 'error'
+              ? 'upaya-alert-error'
+              : 'upaya-alert-info'
+          }`}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
+            <span>{feedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: '2px' }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* ── QUICK OVERVIEW KPI CARDS ── */}
+      <div className="upaya-kpi-grid">
+        <button type="button" className="upaya-kpi-card" onClick={() => setActiveTab('orders')}>
+          <div className="upaya-kpi-icon" style={{ background: '#eff6ff', color: '#0284c7' }}>
+            <Package size={21} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="upaya-kpi-label">Ready to Dispatch</div>
+            <div className="upaya-kpi-value">{pendingOrders.length}</div>
+            <div className="upaya-kpi-sub">Pending orders for handover</div>
+          </div>
+        </button>
+
+        <button type="button" className="upaya-kpi-card" onClick={() => setActiveTab('orders')}>
+          <div className="upaya-kpi-icon" style={{ background: '#f0fdf4', color: '#16a34a' }}>
+            <Truck size={21} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="upaya-kpi-label">Dispatched (3PL)</div>
+            <div className="upaya-kpi-value">{ordersList.length}</div>
+            <div className="upaya-kpi-sub">
+              {ordersList.filter((o) => !o.is_final_status).length} active in transit
+            </div>
+          </div>
+        </button>
+
+        <button type="button" className="upaya-kpi-card" onClick={() => setActiveTab('cache')}>
+          <div className="upaya-kpi-icon" style={{ background: '#fef2f2', color: '#dc2626' }}>
+            <MapPin size={21} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="upaya-kpi-label">Upaya Branches</div>
+            <div className="upaya-kpi-value">{branchesTotal.toLocaleString()}</div>
+            <div className="upaya-kpi-sub">
+              {categoriesList.length} categories · {cachedLocationsCount.toLocaleString()} areas
+            </div>
+          </div>
+        </button>
+
+        <button type="button" className="upaya-kpi-card" onClick={() => setActiveTab('config')}>
           <div
+            className="upaya-kpi-icon"
             style={{
-              background: '#ffffff',
-              borderRadius: '10px',
-              border: '1px solid #e2e8f0',
-              padding: '22px',
-              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
+              background: activeKeyConfigured ? '#f0fdf4' : '#fffbeb',
+              color: activeKeyConfigured ? '#15803d' : '#d97706',
             }}
           >
-            <h3 style={{ margin: '0 0 16px', fontSize: '15.5px', fontWeight: 700, color: '#0f172a' }}>
-              1. Integration State &amp; Environment
-            </h3>
+            <Shield size={21} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="upaya-kpi-label">API Connection</div>
+            <div className="upaya-kpi-value" style={{ fontSize: '16px' }}>
+              {activeKeyConfigured ? 'Key Connected' : 'Key Missing'}
+            </div>
+            <div className="upaya-kpi-sub">
+              {environment} · {isPrepaidAccount ? 'Prepaid (COD 0)' : 'COD Enabled'}
+            </div>
+          </div>
+        </button>
+      </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px', background: '#f8fafc', borderRadius: '8px', marginBottom: '16px' }}>
+      {/* ── MODERN PILL TAB NAVIGATION ── */}
+      <div className="upaya-tabs-wrap">
+        {[
+          { id: 'config', label: 'Configuration & Keys', Icon: Sliders },
+          {
+            id: 'orders',
+            label: 'Dispatch & Orders',
+            Icon: Package,
+            badge: pendingOrders.length > 0 ? `${pendingOrders.length} Pending` : String(ordersList.length),
+          },
+          { id: 'cache', label: 'Branches & Categories', Icon: MapPin, badge: String(branchesTotal) },
+          { id: 'webhook', label: 'Webhook Setup', Icon: Webhook },
+          { id: 'logs', label: 'API & Webhook Logs', Icon: FileText },
+        ].map(({ id, label, Icon, badge }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveTab(id)}
+            className={`upaya-tab-btn ${activeTab === id ? 'active' : ''}`}
+          >
+            <Icon size={15} />
+            <span>{label}</span>
+            {badge !== undefined && <span className="upaya-tab-badge">{badge}</span>}
+          </button>
+        ))}
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════
+          TAB 1: CONFIGURATION & API KEYS
+         ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'config' && (
+        <div className="upaya-grid-2">
+          {/* Card 1: Module Controls & Target Environment */}
+          <div className="upaya-card">
+            <div className="upaya-card-header">
               <div>
-                <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#1e293b' }}>Enable Upaya 3PL Module</div>
-                <div style={{ fontSize: '12px', color: '#64748b' }}>Allow outbound dispatch and webhook reception</div>
+                <h3 className="upaya-card-title">
+                  <Activity size={17} color="#dc2626" />
+                  <span>Integration State &amp; Environment</span>
+                </h3>
+                <p className="upaya-card-desc">
+                  Control whether Upaya 3PL dispatch is enabled and choose Staging or Production.
+                </p>
               </div>
-              <input
-                type="checkbox"
-                checked={isEnabled}
-                onChange={(e) => setIsEnabled(e.target.checked)}
-                style={{ width: '20px', height: '20px', cursor: 'pointer', accentColor: '#dc2626' }}
-              />
             </div>
 
-            <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontWeight: 600, fontSize: '13px', color: '#334155', marginBottom: '6px' }}>
-                Active Target Environment:
+            {/* Master Enable Switch */}
+            <div className={`upaya-toggle-row ${isEnabled ? 'highlight-active' : ''}`}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#0f172a' }}>
+                  Enable Upaya 3PL Integration
+                </div>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Allow order handover, rate estimation, live tracking &amp; webhooks
+                </div>
+              </div>
+              <label className="upaya-switch">
+                <input
+                  type="checkbox"
+                  checked={isEnabled}
+                  onChange={(e) => setIsEnabled(e.target.checked)}
+                />
+                <span className="upaya-switch-slider" />
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            </div>
+
+            {/* Environment Switcher */}
+            <div className="upaya-field" style={{ marginTop: '16px' }}>
+              <label className="upaya-label">
+                <span>Active Target Environment</span>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                  {activeEnvMeta.baseUrl}
+                </span>
+              </label>
+              <div className="upaya-env-grid">
                 <button
                   type="button"
                   onClick={() => setEnvironment('STAGING')}
-                  style={{
-                    padding: '12px',
-                    borderRadius: '8px',
-                    border: environment === 'STAGING' ? '2px solid #0284c7' : '1px solid #cbd5e1',
-                    background: environment === 'STAGING' ? '#f0f9ff' : '#ffffff',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
+                  className={`upaya-env-card ${environment === 'STAGING' ? 'selected-staging' : ''}`}
                 >
-                  <div style={{ fontWeight: 700, fontSize: '13px', color: '#0369a1' }}>STAGING (Test)</div>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>staging-api.upaya.com.np</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '13.5px', color: '#0369a1' }}>STAGING</span>
+                    {environment === 'STAGING' && <CheckCircle2 size={16} color="#0284c7" />}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#475569' }}>Sandbox Testing</div>
+                  <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '4px', fontFamily: 'monospace' }}>
+                    staging-api.upaya.com.np
+                  </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setEnvironment('PRODUCTION')}
-                  style={{
-                    padding: '12px',
-                    borderRadius: '8px',
-                    border: environment === 'PRODUCTION' ? '2px solid #dc2626' : '1px solid #cbd5e1',
-                    background: environment === 'PRODUCTION' ? '#fef2f2' : '#ffffff',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
+                  className={`upaya-env-card ${environment === 'PRODUCTION' ? 'selected-prod' : ''}`}
                 >
-                  <div style={{ fontWeight: 700, fontSize: '13px', color: '#b91c1c' }}>PRODUCTION (Live)</div>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>portal-api.upaya.com.np</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '13.5px', color: '#b91c1c' }}>PRODUCTION</span>
+                    {environment === 'PRODUCTION' && <CheckCircle2 size={16} color="#dc2626" />}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#475569' }}>Live Operations</div>
+                  <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '4px', fontFamily: 'monospace' }}>
+                    portal-api.upaya.com.np
+                  </div>
                 </button>
               </div>
             </div>
 
-            <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontWeight: 600, fontSize: '12.5px', color: '#475569', marginBottom: '4px' }}>
-                Staging Base URL:
-              </label>
-              <input
-                type="text"
-                value={stagingBaseUrl}
-                onChange={(e) => setStagingBaseUrl(e.target.value)}
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#f8fafc', color: '#334155' }}
-              />
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontWeight: 600, fontSize: '12.5px', color: '#475569', marginBottom: '4px' }}>
-                Production Base URL:
-              </label>
-              <input
-                type="text"
-                value={productionBaseUrl}
-                onChange={(e) => setProductionBaseUrl(e.target.value)}
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#f8fafc', color: '#334155' }}
-              />
-            </div>
-          </div>
-
-          {/* Section B: API Keys (Protected Server Side) */}
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: '10px',
-              border: '1px solid #e2e8f0',
-              padding: '22px',
-              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-              <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, color: '#0f172a' }}>
-                2. Upaya API Keys (32-Char Secret)
-              </h3>
-              <Shield size={18} color="#15803d" />
-            </div>
-
-            <p style={{ margin: '0 0 16px', fontSize: '12px', color: '#64748b' }}>
-              Keys are stored securely in Cloudflare D1 and sent server-side via <code>X-API-Key</code>. Never exposed to browser clients.
-            </p>
-
-            {/* Staging Key */}
-            <div style={{ marginBottom: '18px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <label style={{ fontWeight: 600, fontSize: '13px', color: '#334155' }}>
-                  Staging API Key:
-                </label>
-                {hasStagingKey && (
-                  <span style={{ fontSize: '11px', color: '#15803d', fontWeight: 700 }}>✓ Configured in D1</span>
-                )}
-              </div>
-              <div style={{ position: 'relative' }}>
-                <input
-                  type={showStagingKey ? 'text' : 'password'}
-                  placeholder="Paste 32-character Staging API key from Profile → API Key"
-                  value={stagingApiKey}
-                  onChange={(e) => setStagingApiKey(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 38px 8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    fontFamily: 'monospace',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowStagingKey(!showStagingKey)}
-                  style={{
-                    position: 'absolute',
-                    right: '8px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: '#64748b',
-                  }}
-                >
-                  {showStagingKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Production Key */}
-            <div style={{ marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <label style={{ fontWeight: 600, fontSize: '13px', color: '#334155' }}>
-                  Production API Key:
-                </label>
-                {hasProdKey && (
-                  <span style={{ fontSize: '11px', color: '#15803d', fontWeight: 700 }}>✓ Configured in D1</span>
-                )}
-              </div>
-              <div style={{ position: 'relative' }}>
-                <input
-                  type={showProdKey ? 'text' : 'password'}
-                  placeholder="Paste 32-character Production API key"
-                  value={productionApiKey}
-                  onChange={(e) => setProductionApiKey(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 38px 8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    fontFamily: 'monospace',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowProdKey(!showProdKey)}
-                  style={{
-                    position: 'absolute',
-                    right: '8px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: '#64748b',
-                  }}
-                >
-                  {showProdKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Section C: Service Defaults & Rules */}
-            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px', marginTop: '16px' }}>
-              <h4 style={{ margin: '0 0 10px', fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
-                Service &amp; Financial Policies
-              </h4>
-
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', fontWeight: 600, fontSize: '12.5px', color: '#475569', marginBottom: '4px' }}>
-                  Default Service Type:
+            {/* Service & Financial Policies */}
+            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px', marginTop: '8px' }}>
+              <div className="upaya-field">
+                <label className="upaya-label">
+                  <span>Default Delivery Service Type</span>
                 </label>
                 <select
+                  className="upaya-select"
                   value={defaultServiceTypeId}
                   onChange={(e) => setDefaultServiceTypeId(Number(e.target.value))}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
                 >
                   {UPAYA_SERVICE_TYPES.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -769,467 +799,340 @@ export function UpayaSettingsPage() {
                 </select>
               </div>
 
-              {/* Prepaid Toggle */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', background: isPrepaidAccount ? '#fffbeb' : '#f8fafc', border: `1px solid ${isPrepaidAccount ? '#fcd34d' : '#e2e8f0'}`, borderRadius: '6px', marginBottom: '10px' }}>
+              <div className={`upaya-toggle-row ${isPrepaidAccount ? 'highlight-warn' : ''}`}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: '12.5px', color: isPrepaidAccount ? '#b45309' : '#334155' }}>
+                  <div style={{ fontWeight: 700, fontSize: '13px', color: isPrepaidAccount ? '#b45309' : '#1e293b' }}>
                     Prepaid Account Mode
                   </div>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>
-                    If enabled, <code>cod_amount</code> is strictly set to 0 on all outbound orders.
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                    Enforce <code>cod_amount = 0</code> on all outbound orders
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={isPrepaidAccount}
-                  onChange={(e) => setIsPrepaidAccount(e.target.checked)}
-                  style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#dc2626' }}
-                />
+                <label className="upaya-switch">
+                  <input
+                    type="checkbox"
+                    checked={isPrepaidAccount}
+                    onChange={(e) => setIsPrepaidAccount(e.target.checked)}
+                  />
+                  <span className="upaya-switch-slider amber" />
+                </label>
               </div>
 
-              {/* Auto Sync Toggle */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
+              <div className="upaya-toggle-row" style={{ marginBottom: 0 }}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: '12.5px', color: '#334155' }}>
-                    Auto-Sync Core Shipments
+                  <div style={{ fontWeight: 700, fontSize: '13px', color: '#1e293b' }}>
+                    Auto-Sync Status to Core &amp; Vendor Portal
                   </div>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>
-                    Automatically update R.T.C. shipment status when Upaya webhook delivers or returns.
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                    Automatically reflect Upaya tracking updates on R.T.C. orders
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={autoSyncOrderStatus}
-                  onChange={(e) => setAutoSyncOrderStatus(e.target.checked)}
-                  style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#dc2626' }}
-                />
+                <label className="upaya-switch">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncOrderStatus}
+                    onChange={(e) => setAutoSyncOrderStatus(e.target.checked)}
+                  />
+                  <span className="upaya-switch-slider" />
+                </label>
               </div>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* ── TAB 2: Locations & Categories Reference Cache ── */}
-      {activeTab === 'cache' && (
-        <div style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '20px' }}>
-            <div>
-              <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                Upaya Cached Locations &amp; Product Categories
-              </h3>
-              <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
-                Synced directly from Upaya <code>GET /locations</code> and <code>GET /productCategories</code> into D1 tables.
-              </p>
+          {/* Card 2: API Keys & Advanced URLs */}
+          <div className="upaya-card">
+            <div className="upaya-card-header">
+              <div>
+                <h3 className="upaya-card-title">
+                  <Key size={17} color="#15803d" />
+                  <span>API Credentials (Server-Side Only)</span>
+                </h3>
+                <p className="upaya-card-desc">
+                  32-character <code>X-API-Key</code> secrets are encrypted in Cloudflare D1 and never exposed to browsers.
+                </p>
+              </div>
+              <span
+                className="upaya-pill"
+                style={{ background: '#f0fdf4', color: '#15803d', border: '1px solid #bbf7d0' }}
+              >
+                <Shield size={12} /> Protected
+              </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div style={{ fontSize: '12px', color: '#64748b' }}>
-                Last Synced: <strong>{lastReferenceSyncAt ? new Date(lastReferenceSyncAt).toLocaleString() : 'Never'}</strong>
+            {/* Production Key first if PRODUCTION active */}
+            <div className="upaya-field">
+              <label className="upaya-label">
+                <span>Production API Key (Live)</span>
+                {hasProdKey ? (
+                  <span style={{ fontSize: '11px', color: '#15803d', fontWeight: 700 }}>
+                    ✓ Saved in D1
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '11px', color: '#d97706', fontWeight: 700 }}>
+                    Not configured
+                  </span>
+                )}
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showProdKey ? 'text' : 'password'}
+                  className="upaya-input upaya-input-mono"
+                  placeholder="Paste 32-character Production API key..."
+                  value={productionApiKey}
+                  onChange={(e) => setProductionApiKey(e.target.value)}
+                  style={{ paddingRight: '40px' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowProdKey(!showProdKey)}
+                  style={{
+                    position: 'absolute',
+                    right: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#64748b',
+                    padding: '4px',
+                  }}
+                >
+                  {showProdKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Staging Key */}
+            <div className="upaya-field">
+              <label className="upaya-label">
+                <span>Staging API Key (Sandbox)</span>
+                {hasStagingKey ? (
+                  <span style={{ fontSize: '11px', color: '#15803d', fontWeight: 700 }}>
+                    ✓ Saved in D1
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>
+                    Optional
+                  </span>
+                )}
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showStagingKey ? 'text' : 'password'}
+                  className="upaya-input upaya-input-mono"
+                  placeholder="Paste 32-character Staging API key..."
+                  value={stagingApiKey}
+                  onChange={(e) => setStagingApiKey(e.target.value)}
+                  style={{ paddingRight: '40px' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowStagingKey(!showStagingKey)}
+                  style={{
+                    position: 'absolute',
+                    right: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#64748b',
+                    padding: '4px',
+                  }}
+                >
+                  {showStagingKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '5px' }}>
+                Tip: Leave masked value untouched to preserve your currently saved key.
+              </div>
+            </div>
+
+            {/* Collapsible Advanced Base URLs */}
+            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '14px', marginTop: '14px' }}>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedUrls(!showAdvancedUrls)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  color: '#475569',
+                }}
+              >
+                <span>Advanced API Base URLs</span>
+                {showAdvancedUrls ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+
+              {showAdvancedUrls && (
+                <div style={{ marginTop: '12px' }}>
+                  <div className="upaya-field">
+                    <label className="upaya-label">Production Base URL</label>
+                    <input
+                      type="text"
+                      className="upaya-input upaya-input-mono"
+                      value={productionBaseUrl}
+                      onChange={(e) => setProductionBaseUrl(e.target.value)}
+                      style={{ fontSize: '12px', background: '#f8fafc' }}
+                    />
+                  </div>
+                  <div className="upaya-field" style={{ marginBottom: 0 }}>
+                    <label className="upaya-label">Staging Base URL</label>
+                    <input
+                      type="text"
+                      className="upaya-input upaya-input-mono"
+                      value={stagingBaseUrl}
+                      onChange={(e) => setStagingBaseUrl(e.target.value)}
+                      style={{ fontSize: '12px', background: '#f8fafc' }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Quick Action Footer */}
+            <div
+              style={{
+                marginTop: '20px',
+                padding: '14px 16px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '11px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px',
+              }}
+            >
+              <div style={{ fontSize: '12px', color: '#475569' }}>
+                <strong style={{ color: '#0f172a' }}>Need to refresh Upaya branches?</strong>
+                <div style={{ fontSize: '11px', color: '#64748b' }}>
+                  Last synced: {lastReferenceSyncAt ? new Date(lastReferenceSyncAt).toLocaleString() : 'Never'}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={handleSyncReferences}
                 disabled={isSyncingRef}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 16px',
-                  background: '#0284c7',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: isSyncingRef ? 'not-allowed' : 'pointer',
-                }}
+                className="upaya-btn upaya-btn-blue upaya-btn-sm"
               >
-                <RefreshCw className={isSyncingRef ? 'animate-spin' : ''} size={15} />
-                Sync References Now
+                <RefreshCw className={isSyncingRef ? 'animate-spin' : ''} size={14} />
+                <span>{isSyncingRef ? 'Syncing...' : 'Sync References'}</span>
               </button>
-            </div>
-          </div>
-
-          {feedback && (
-            <div
-              style={{
-                marginBottom: '16px',
-                padding: '12px 16px',
-                borderRadius: '8px',
-                fontSize: '13px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                background: feedback.type === 'success' ? '#f0fdf4' : feedback.type === 'warning' ? '#fffbeb' : '#fef2f2',
-                color: feedback.type === 'success' ? '#166534' : feedback.type === 'warning' ? '#b45309' : '#991b1b',
-                border: `1px solid ${feedback.type === 'success' ? '#86efac' : feedback.type === 'warning' ? '#fcd34d' : '#fca5a5'}`,
-              }}
-            >
-              {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
-              <span>{feedback.message}</span>
-            </div>
-          )}
-
-          {refSyncResult && (
-            <div style={{ padding: '12px 16px', borderRadius: '8px', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', marginBottom: '20px', fontSize: '13px' }}>
-              ✓ Sync successful: <strong>{refSyncResult.locationsSynced}</strong> parent locations/areas and <strong>{refSyncResult.categoriesSynced}</strong> product categories updated in D1.
-            </div>
-          )}
-
-          {/* Quick Metrics Bar */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 16px' }}>
-              <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Total Cached Areas / Hubs</div>
-              <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                {cachedLocationsCount.toLocaleString()}
-              </div>
-            </div>
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 16px' }}>
-              <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Product Categories</div>
-              <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                {categoriesList.length}
-              </div>
-            </div>
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 16px' }}>
-              <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Active Environment</div>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: environment === 'PRODUCTION' ? '#166534' : '#b45309', marginTop: '6px' }}>
-                {environment} {hasProdKey || hasStagingKey ? '✓ (Key Loaded)' : '⚠ (Key Missing)'}
-              </div>
-            </div>
-          </div>
-
-          {/* Location Area Search Inspector */}
-          <div style={{ marginBottom: '24px' }}>
-            <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', color: '#1e293b', marginBottom: '6px' }}>
-              Test Search Cached Areas &amp; Locations:
-            </label>
-            <div style={{ position: 'relative', maxWidth: '500px' }}>
-              <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-              <input
-                type="text"
-                placeholder="Type area name (e.g., Shankhamul, New Baneshwor, Pokhara)..."
-                value={locationSearch}
-                onChange={(e) => handleSearchLocations(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '9px 12px 9px 36px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '13px',
-                }}
-              />
-            </div>
-
-            {locationSearchLoading && <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>Searching cached locations...</div>}
-
-            {locationSearchResults.length > 0 && (
-              <div style={{ marginTop: '10px', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
-                  <thead style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                    <tr>
-                      <th style={{ padding: '8px 12px' }}>Area ID (area_id)</th>
-                      <th style={{ padding: '8px 12px' }}>Area Name</th>
-                      <th style={{ padding: '8px 12px' }}>Location ID (location_id)</th>
-                      <th style={{ padding: '8px 12px' }}>Location Name</th>
-                      <th style={{ padding: '8px 12px' }}>Hub Name</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {locationSearchResults.map((loc) => (
-                      <tr key={loc.area_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '8px 12px', fontWeight: 700, color: '#dc2626' }}>{loc.area_id}</td>
-                        <td style={{ padding: '8px 12px', fontWeight: 600 }}>{loc.area_name}</td>
-                        <td style={{ padding: '8px 12px' }}>{loc.location_id}</td>
-                        <td style={{ padding: '8px 12px' }}>{loc.location_name}</td>
-                        <td style={{ padding: '8px 12px', color: '#64748b' }}>{loc.hub_name || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Categories Grid */}
-          <div>
-            <h4 style={{ margin: '0 0 10px', fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
-              Cached Product Categories ({categoriesList.length}):
-            </h4>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              {categoriesList.map((cat) => (
-                <div
-                  key={cat.category_id}
-                  style={{
-                    padding: '6px 12px',
-                    background: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '6px',
-                    fontSize: '12.5px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <span style={{ fontWeight: 800, color: '#dc2626' }}>#{cat.category_id}</span>
-                  <span style={{ fontWeight: 600, color: '#334155' }}>{cat.category_name}</span>
-                </div>
-              ))}
-              {categoriesList.length === 0 && (
-                <div style={{ fontSize: '12.5px', color: '#64748b' }}>
-                  No categories cached yet. Click "Sync References Now" above.
-                </div>
-              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* ── TAB 3: Webhook Setup ── */}
-      {activeTab === 'webhook' && (
-        <div style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-            <div>
-              <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                Inbound Webhook Configuration
-              </h3>
-              <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
-                Upaya sends HTTP POST notifications on order status changes and comments to this endpoint.
-              </p>
-            </div>
-            <Zap size={22} color="#dc2626" />
-          </div>
-
-          {/* URL Box */}
-          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px', marginBottom: '18px' }}>
-            <label style={{ display: 'block', fontWeight: 700, fontSize: '12.5px', color: '#334155', marginBottom: '6px' }}>
-              Your Secure Webhook URL:
-            </label>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <input
-                type="text"
-                readOnly
-                value={effectiveWebhookUrl}
-                style={{
-                  flex: 1,
-                  padding: '9px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  fontFamily: 'monospace',
-                  fontSize: '13px',
-                  color: '#0f172a',
-                  fontWeight: 600,
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => handleCopy(effectiveWebhookUrl, 'webhook_url')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '9px 16px',
-                  background: '#0f172a',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  fontSize: '12.5px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {copiedKey === 'webhook_url' ? <Check size={14} /> : <Copy size={14} />}
-                {copiedKey === 'webhook_url' ? 'Copied' : 'Copy URL'}
-              </button>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '10px' }}>
-              <span style={{ fontSize: '12px', color: '#64748b' }}>
-                Secret Slug: <code>{webhookSecretSlug}</code>
-              </span>
-              <button
-                type="button"
-                onClick={handleRegenerateSlug}
-                style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Regenerate Secret Slug
-              </button>
-            </div>
-          </div>
-
-          {/* Register Remote Button */}
-          <div style={{ marginBottom: '24px' }}>
-            <button
-              type="button"
-              onClick={handleRegisterWebhookRemote}
-              disabled={isRegisteringWebhook}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '10px 18px',
-                background: '#15803d',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '6px',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: isRegisteringWebhook ? 'not-allowed' : 'pointer',
-              }}
-            >
-              <Send size={15} />
-              Register This Webhook URL on Upaya (PUT /update-webhook)
-            </button>
-            {webhookRegSuccess && (
-              <span style={{ marginLeft: '12px', fontSize: '12.5px', color: '#15803d', fontWeight: 600 }}>
-                ✓ {webhookRegSuccess}
-              </span>
-            )}
-          </div>
-
-          {/* Webhook Guidelines Callout */}
-          <div style={{ padding: '16px', background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', fontSize: '13px', color: '#166534', lineHeight: '1.6' }}>
-            <div style={{ fontWeight: 700, marginBottom: '6px' }}>Upaya Webhook Compliance &amp; Architecture:</div>
-            <ul style={{ margin: 0, paddingLeft: '20px' }}>
-              <li><strong>Zero CSRF &amp; Public Endpoint:</strong> Excluded from login barriers, validated strictly by the unique random slug.</li>
-              <li><strong>Fast 200 OK:</strong> Replies within 10 seconds to satisfy Upaya's latency check.</li>
-              <li><strong>Test Event Shield:</strong> Automatically intercepts <code>X-Upaya-Test: true</code> and test payloads without touching live orders.</li>
-              <li><strong>Financial Verification:</strong> On <code>delivered</code> or <code>returned-to-vendor</code>, queries <code>GET /track-order</code> to verify proof before settling.</li>
-              <li><strong>Fallback Reconciliation:</strong> Stale orders older than 48 hours are automatically polled because Upaya does not retry failed webhooks.</li>
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {/* ── TAB 4: Dispatched Orders (3PL Links) ── */}
+      {/* ═══════════════════════════════════════════════════════════════════
+          TAB 2: DISPATCH & ORDERS (3PL OPERATIONS)
+         ═══════════════════════════════════════════════════════════════════ */}
       {activeTab === 'orders' && (
-        <div style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '20px' }}>
-            <div>
-              <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                Upaya Dispatched Shipments ({ordersList.length})
-              </h3>
-              <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
-                All orders handed over to Upaya City Cargo 3PL fleet.
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <button
-                type="button"
-                onClick={handleReconcileStale}
-                disabled={isReconciling}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 16px',
-                  background: '#f8fafc',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  fontSize: '12.5px',
-                  fontWeight: 600,
-                  color: '#334155',
-                  cursor: isReconciling ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <Clock className={isReconciling ? 'animate-spin' : ''} size={14} />
-                Run 48-Hour Stale Sync
-              </button>
-              <button
-                type="button"
-                onClick={loadOrders}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 14px',
-                  background: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  fontSize: '12.5px',
-                  fontWeight: 600,
-                  color: '#334155',
-                  cursor: 'pointer',
-                }}
-              >
-                <RefreshCw size={14} /> Refresh
-              </button>
-            </div>
-          </div>
-
-          {reconcileResult && (
-            <div style={{ padding: '10px 14px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '6px', marginBottom: '16px', fontSize: '12.5px', color: '#065f46' }}>
-              Reconciliation complete: checked <strong>{reconcileResult.totalChecked}</strong> stale orders; successfully updated <strong>{reconcileResult.reconciledCount}</strong> orders.
-            </div>
-          )}
-
-          {/* Pending Orders Ready for Handover */}
-          <div style={{ marginBottom: '24px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {/* Section A: Pending Orders Queue */}
+          <div className="upaya-card">
+            <div className="upaya-card-header">
               <div>
-                <h4 style={{ margin: '0 0 2px', fontSize: '14px', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>📦</span>
-                  <span>Pending Orders Ready for Upaya Handover ({pendingOrders.length})</span>
-                </h4>
-                <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
-                  Orders created via Vendor Portal or Admin Portal that can be dispatched to Upaya 3PL.
+                <h3 className="upaya-card-title">
+                  <Package size={18} color="#0284c7" />
+                  <span>Pending Orders Ready for Upaya Handover</span>
+                  <span
+                    className="upaya-pill"
+                    style={{ background: '#e0f2fe', color: '#0369a1' }}
+                  >
+                    {pendingOrders.length} Ready
+                  </span>
+                </h3>
+                <p className="upaya-card-desc">
+                  Un-dispatched orders from Vendor &amp; Admin portals ready for 1-click handover to Upaya 3PL.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={loadPendingOrders}
-                disabled={loadingPendingOrders}
-                style={{ fontSize: '12px', padding: '6px 12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer', color: '#334155', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-              >
-                <RefreshCw size={13} className={loadingPendingOrders ? 'animate-spin' : ''} /> Refresh Orders
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div className="upaya-search-box" style={{ minWidth: '200px' }}>
+                  <Search
+                    size={15}
+                    color="#94a3b8"
+                    style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Search tracking #, receiver, phone..."
+                    value={pendingSearch}
+                    onChange={(e) => setPendingSearch(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={loadPendingOrders}
+                  disabled={loadingPendingOrders}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  <RefreshCw size={14} className={loadingPendingOrders ? 'animate-spin' : ''} />
+                  <span>Refresh</span>
+                </button>
+              </div>
             </div>
 
-            {pendingOrders.length > 0 ? (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', background: '#ffffff', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e2e8f0' }}>
+            {filteredPendingOrders.length > 0 ? (
+              <div className="upaya-table-wrap">
+                <table className="upaya-table">
                   <thead>
-                    <tr style={{ background: '#f1f5f9', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#334155' }}>
-                      <th style={{ padding: '8px 12px' }}>Tracking #</th>
-                      <th style={{ padding: '8px 12px' }}>Sender</th>
-                      <th style={{ padding: '8px 12px' }}>Receiver</th>
-                      <th style={{ padding: '8px 12px' }}>Destination Area</th>
-                      <th style={{ padding: '8px 12px' }}>COD Amount</th>
-                      <th style={{ padding: '8px 12px', textAlign: 'center' }}>Dispatch</th>
+                    <tr>
+                      <th>Tracking #</th>
+                      <th>Sender / Vendor</th>
+                      <th>Receiver</th>
+                      <th>Delivery Address</th>
+                      <th>COD Amount</th>
+                      <th style={{ textAlign: 'center' }}>Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {pendingOrders.map((ord) => (
-                      <tr key={ord.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '8px 12px', fontWeight: 700, color: '#dc2626' }}>{ord.tracking_number}</td>
-                        <td style={{ padding: '8px 12px', color: '#475569' }}>{ord.sender_name || 'Vendor'}</td>
-                        <td style={{ padding: '8px 12px' }}>
-                          <div style={{ fontWeight: 600 }}>{ord.receiver_name}</div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>{ord.receiver_phone}</div>
+                    {filteredPendingOrders.map((ord) => (
+                      <tr key={ord.id}>
+                        <td>
+                          <span style={{ fontWeight: 800, color: '#dc2626', fontFamily: 'monospace' }}>
+                            {ord.tracking_number}
+                          </span>
                         </td>
-                        <td style={{ padding: '8px 12px', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {ord.delivery_address || ord.receiver_address || '—'}
+                        <td style={{ color: '#334155', fontWeight: 600 }}>
+                          {ord.sender_name || 'Vendor'}
                         </td>
-                        <td style={{ padding: '8px 12px', fontWeight: 600 }}>NPR {Number(ord.cod_amount || 0).toLocaleString()}</td>
-                        <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                        <td>
+                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{ord.receiver_name}</div>
+                          <div style={{ fontSize: '11.5px', color: '#64748b' }}>{ord.receiver_phone}</div>
+                        </td>
+                        <td style={{ maxWidth: '260px' }}>
+                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#334155' }}>
+                            {ord.delivery_address || ord.receiver_address || '—'}
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className="upaya-pill"
+                            style={{
+                              background: Number(ord.cod_amount || 0) > 0 ? '#f0fdf4' : '#f1f5f9',
+                              color: Number(ord.cod_amount || 0) > 0 ? '#15803d' : '#475569',
+                            }}
+                          >
+                            NPR {Number(ord.cod_amount || 0).toLocaleString()}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
                           <button
                             type="button"
                             onClick={() => setHandoverShipment(ord)}
-                            style={{
-                              padding: '6px 12px',
-                              background: '#0284c7',
-                              color: '#ffffff',
-                              border: 'none',
-                              borderRadius: '6px',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                            }}
+                            className="upaya-btn upaya-btn-blue upaya-btn-sm"
                           >
-                            <Truck size={14} /> Dispatch to Upaya
+                            <Truck size={14} />
+                            <span>Dispatch to Upaya</span>
                           </button>
                         </td>
                       </tr>
@@ -1238,190 +1141,693 @@ export function UpayaSettingsPage() {
                 </table>
               </div>
             ) : (
-              <div style={{ fontSize: '12.5px', color: '#64748b', textAlign: 'center', padding: '16px', background: '#ffffff', borderRadius: '6px', border: '1px dashed #cbd5e1' }}>
-                No un-dispatched pending orders found. New orders created from the Vendor Portal or Admin Portal will appear here ready for 1-click dispatch.
+              <div className="upaya-empty">
+                <Package size={28} color="#94a3b8" style={{ margin: '0 auto 8px' }} />
+                <div style={{ fontWeight: 700, color: '#334155', fontSize: '13.5px' }}>
+                  {pendingSearch ? `No pending orders matching "${pendingSearch}"` : 'All pending orders are dispatched!'}
+                </div>
+                <div style={{ fontSize: '12px', marginTop: '4px' }}>
+                  New orders created from the Vendor Portal or Admin Portal will appear here ready for 1-click handover.
+                </div>
               </div>
             )}
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
-              <thead>
-                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#334155' }}>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>Tracking Code</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>Reference ID</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>Internal ID</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>Order Type</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>COD Amount</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>Status</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700 }}>Last Synced</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'center' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ordersList.map((ord) => {
-                  const meta = getUpayaStatusMeta(ord.current_status);
-                  return (
-                    <tr key={ord.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '12px 14px', fontWeight: 700, color: '#dc2626' }}>
-                        {ord.tracking_code || 'Pending'}
-                      </td>
-                      <td style={{ padding: '12px 14px', fontFamily: 'monospace' }}>{ord.order_reference_id}</td>
-                      <td style={{ padding: '12px 14px', color: '#64748b' }}>{ord.internal_shipment_id}</td>
-                      <td style={{ padding: '12px 14px' }}>{ord.order_type}</td>
-                      <td style={{ padding: '12px 14px', fontWeight: 600 }}>NPR {ord.cod_amount}</td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <span
-                          style={{
-                            padding: '3px 8px',
-                            borderRadius: '12px',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            background: meta.badgeBg,
-                            color: meta.badgeColor,
-                          }}
-                        >
-                          {meta.label}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px 14px', fontSize: '11.5px', color: '#64748b' }}>
-                        {ord.last_synced_at ? new Date(ord.last_synced_at).toLocaleTimeString() : '—'}
-                      </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenTrack(ord.tracking_code)}
-                          disabled={!ord.tracking_code}
-                          style={{
-                            padding: '5px 10px',
-                            background: '#f8fafc',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: '6px',
-                            fontSize: '11.5px',
-                            fontWeight: 600,
-                            color: '#0f172a',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Track &amp; Proof
-                        </button>
+          {/* Section B: Dispatched Shipments */}
+          <div className="upaya-card">
+            <div className="upaya-card-header">
+              <div>
+                <h3 className="upaya-card-title">
+                  <Truck size={18} color="#dc2626" />
+                  <span>Dispatched Upaya Shipments</span>
+                  <span className="upaya-pill" style={{ background: '#f1f5f9', color: '#334155' }}>
+                    {ordersList.length} Total
+                  </span>
+                </h3>
+                <p className="upaya-card-desc">
+                  Track live Upaya delivery progress, view Proof of Delivery (POD), update COD &amp; message operations.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handleReconcileStale}
+                  disabled={isReconciling}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  <Clock className={isReconciling ? 'animate-spin' : ''} size={14} />
+                  <span>{isReconciling ? 'Syncing Stale...' : '48h Stale Sync'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={loadOrders}
+                  disabled={ordersLoading}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  <RefreshCw className={ordersLoading ? 'animate-spin' : ''} size={14} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            </div>
+
+            {reconcileResult && (
+              <div className="upaya-alert upaya-alert-success">
+                <span>
+                  ✓ Reconciliation complete: checked <strong>{reconcileResult.totalChecked}</strong> stale orders and updated{' '}
+                  <strong>{reconcileResult.reconciledCount}</strong>.
+                </span>
+              </div>
+            )}
+
+            {/* Search & Status Filter Toolbar */}
+            <div className="upaya-toolbar">
+              <div className="upaya-search-box">
+                <Search
+                  size={15}
+                  color="#94a3b8"
+                  style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                />
+                <input
+                  type="text"
+                  placeholder="Search Upaya code, RTC reference, status..."
+                  value={dispatchedSearch}
+                  onChange={(e) => setDispatchedSearch(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'active', label: 'Active' },
+                  { id: 'delivered', label: 'Delivered' },
+                  { id: 'cancelled', label: 'Cancelled' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setDispatchedStatusFilter(f.id)}
+                    className={`upaya-btn upaya-btn-sm ${
+                      dispatchedStatusFilter === f.id ? 'upaya-btn-dark' : 'upaya-btn-secondary'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="upaya-table-wrap">
+              <table className="upaya-table">
+                <thead>
+                  <tr>
+                    <th>Upaya Tracking Code</th>
+                    <th>R.T.C. Reference</th>
+                    <th>Type</th>
+                    <th>COD Amount</th>
+                    <th>Live Status</th>
+                    <th>Last Synced</th>
+                    <th style={{ textAlign: 'center' }}>Track &amp; Manage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredDispatchedOrders.map((ord) => {
+                    const meta = getUpayaStatusMeta(ord.current_status);
+                    return (
+                      <tr key={ord.id}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontWeight: 800, color: '#dc2626', fontFamily: 'monospace' }}>
+                              {ord.tracking_code || 'Pending'}
+                            </span>
+                            {ord.tracking_code && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(ord.tracking_code, `trk_${ord.id}`)}
+                                title="Copy Upaya tracking code"
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  cursor: 'pointer',
+                                  color: copiedKey === `trk_${ord.id}` ? '#16a34a' : '#94a3b8',
+                                  padding: '2px',
+                                }}
+                              >
+                                {copiedKey === `trk_${ord.id}` ? <Check size={13} /> : <Copy size={13} />}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 700, fontFamily: 'monospace', color: '#0f172a' }}>
+                            {String(ord.order_reference_id || '').replace(/_/g, '-')}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#94a3b8' }}>ID #{ord.internal_shipment_id}</div>
+                        </td>
+                        <td style={{ textTransform: 'capitalize', color: '#475569' }}>
+                          {String(ord.order_type || 'delivery_order').replace(/_/g, ' ')}
+                        </td>
+                        <td style={{ fontWeight: 700, color: '#0f172a' }}>
+                          NPR {Number(ord.cod_amount || 0).toLocaleString()}
+                        </td>
+                        <td>
+                          <span
+                            className="upaya-pill"
+                            style={{ background: meta.badgeBg, color: meta.badgeColor }}
+                          >
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: '11.5px', color: '#64748b' }}>
+                          {ord.last_synced_at ? new Date(ord.last_synced_at).toLocaleString() : '—'}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenTrack(ord.tracking_code)}
+                            disabled={!ord.tracking_code}
+                            className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                          >
+                            <Activity size={13} color="#dc2626" />
+                            <span>Live Track &amp; POD</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredDispatchedOrders.length === 0 && (
+                    <tr>
+                      <td colSpan={7} style={{ padding: '28px', textAlign: 'center', color: '#94a3b8' }}>
+                        {ordersLoading ? 'Loading dispatched orders...' : 'No dispatched Upaya orders match your filter.'}
                       </td>
                     </tr>
-                  );
-                })}
-                {ordersList.length === 0 && (
-                  <tr>
-                    <td colSpan={8} style={{ padding: '24px', textAlign: 'center', color: '#94a3b8' }}>
-                      {ordersLoading ? 'Loading orders...' : 'No orders dispatched to Upaya yet.'}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* ── TAB 5: API & Webhook Logs ── */}
-      {activeTab === 'logs' && (
-        <div style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '18px' }}>
-            <div>
-              <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                Upaya API &amp; Webhook Audit Logs
-              </h3>
-              <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
-                Inspection trail of all outbound calls and incoming webhooks for debugging &amp; rate limits.
-              </p>
+      {/* ═══════════════════════════════════════════════════════════════════
+          TAB 3: BRANCHES & CATEGORIES REFERENCE CACHE
+         ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'cache' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div className="upaya-card">
+            <div className="upaya-card-header">
+              <div>
+                <h3 className="upaya-card-title">
+                  <MapPin size={18} color="#dc2626" />
+                  <span>Upaya Destination Branches &amp; Coverage Directory</span>
+                </h3>
+                <p className="upaya-card-desc">
+                  Browse all <strong>{branchesTotal}</strong> cached destination branches and{' '}
+                  <strong>{cachedLocationsCount.toLocaleString()}</strong> areas synchronized in Cloudflare D1.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '12px', color: '#64748b' }}>
+                  Last Synced:{' '}
+                  <strong style={{ color: '#0f172a' }}>
+                    {lastReferenceSyncAt ? new Date(lastReferenceSyncAt).toLocaleString() : 'Never'}
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSyncReferences}
+                  disabled={isSyncingRef}
+                  className="upaya-btn upaya-btn-blue upaya-btn-sm"
+                >
+                  <RefreshCw className={isSyncingRef ? 'animate-spin' : ''} size={14} />
+                  <span>{isSyncingRef ? 'Syncing with Upaya...' : 'Sync References Now'}</span>
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <select
-                value={logTypeFilter}
-                onChange={(e) => setLogTypeFilter(e.target.value)}
-                style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }}
-              >
-                <option value="">All Types</option>
-                <option value="OUTBOUND_API">Outbound API Calls</option>
-                <option value="INBOUND_WEBHOOK">Inbound Webhooks</option>
-              </select>
+            {refSyncResult && (
+              <div className="upaya-alert upaya-alert-success">
+                <span>
+                  ✓ Sync successful: <strong>{refSyncResult.locationsSynced}</strong> locations/areas and{' '}
+                  <strong>{refSyncResult.categoriesSynced}</strong> product categories updated in D1.
+                </span>
+              </div>
+            )}
 
+            {/* Mode Switcher + Instant Search */}
+            <div className="upaya-toolbar">
+              <div className="upaya-search-box" style={{ maxWidth: '460px' }}>
+                <Search
+                  size={15}
+                  color="#94a3b8"
+                  style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                />
+                <input
+                  type="text"
+                  placeholder={
+                    branchSearchMode === 'branches'
+                      ? 'Search any of 906 destination branches (e.g., Kathmandu, Pokhara, Arjundhara, Butwal)...'
+                      : 'Search local sub-areas (type at least 2 characters)...'
+                  }
+                  value={locationSearch}
+                  onChange={(e) => handleSearchLocations(e.target.value)}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setBranchSearchMode('branches')}
+                  className={`upaya-btn upaya-btn-sm ${
+                    branchSearchMode === 'branches' ? 'upaya-btn-dark' : 'upaya-btn-secondary'
+                  }`}
+                >
+                  Destination Branches ({branchesTotal})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBranchSearchMode('areas');
+                    if (locationSearch.trim().length >= 2) handleSearchLocations(locationSearch);
+                  }}
+                  className={`upaya-btn upaya-btn-sm ${
+                    branchSearchMode === 'areas' ? 'upaya-btn-dark' : 'upaya-btn-secondary'
+                  }`}
+                >
+                  Sub-Areas ({cachedLocationsCount.toLocaleString()})
+                </button>
+              </div>
+            </div>
+
+            {branchSearchMode === 'branches' ? (
+              <div className="upaya-table-wrap">
+                <table className="upaya-table">
+                  <thead>
+                    <tr>
+                      <th>Branch ID</th>
+                      <th>Destination Branch</th>
+                      <th>Parent Hub</th>
+                      <th>Primary Area ID</th>
+                      <th>Primary Area Name</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredBranches.map((b) => (
+                      <tr key={b.location_id}>
+                        <td style={{ fontWeight: 800, color: '#0284c7', fontFamily: 'monospace' }}>
+                          #{b.location_id}
+                        </td>
+                        <td style={{ fontWeight: 700, color: '#0f172a' }}>{b.branch_name || b.hub_name}</td>
+                        <td>
+                          <span className="upaya-pill" style={{ background: '#f1f5f9', color: '#334155' }}>
+                            {b.parent_hub || b.hub_name || '—'}
+                          </span>
+                        </td>
+                        <td style={{ fontFamily: 'monospace', color: '#dc2626', fontWeight: 700 }}>
+                          #{b.area_id}
+                        </td>
+                        <td style={{ color: '#475569' }}>{b.area_name || '—'}</td>
+                      </tr>
+                    ))}
+                    {filteredBranches.length === 0 && (
+                      <tr>
+                        <td colSpan={5} style={{ padding: '24px', textAlign: 'center', color: '#94a3b8' }}>
+                          No destination branches matched "{locationSearch}".
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div>
+                {locationSearchLoading && (
+                  <div style={{ fontSize: '12.5px', color: '#64748b', marginBottom: '10px' }}>
+                    Searching cached areas...
+                  </div>
+                )}
+                {locationSearchResults.length > 0 ? (
+                  <div className="upaya-table-wrap">
+                    <table className="upaya-table">
+                      <thead>
+                        <tr>
+                          <th>Area ID</th>
+                          <th>Area Name</th>
+                          <th>Location ID</th>
+                          <th>Location Name</th>
+                          <th>Hub Name</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {locationSearchResults.map((loc) => (
+                          <tr key={loc.area_id}>
+                            <td style={{ fontWeight: 800, color: '#dc2626', fontFamily: 'monospace' }}>
+                              #{loc.area_id}
+                            </td>
+                            <td style={{ fontWeight: 600 }}>{loc.area_name}</td>
+                            <td style={{ fontFamily: 'monospace' }}>{loc.location_id}</td>
+                            <td>{loc.location_name}</td>
+                            <td style={{ color: '#64748b' }}>{loc.hub_name || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="upaya-empty">
+                    Type at least 2 characters above to inspect granular Upaya sub-area IDs.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Product Categories Card */}
+          <div className="upaya-card">
+            <div className="upaya-card-header">
+              <div>
+                <h3 className="upaya-card-title">
+                  <Tag size={17} color="#0284c7" />
+                  <span>Cached Product Categories ({categoriesList.length})</span>
+                </h3>
+                <p className="upaya-card-desc">
+                  Product category IDs mapped during Upaya order creation.
+                </p>
+              </div>
+              <div className="upaya-search-box" style={{ maxWidth: '260px' }}>
+                <Search
+                  size={14}
+                  color="#94a3b8"
+                  style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                />
+                <input
+                  type="text"
+                  placeholder="Filter categories..."
+                  value={categorySearch}
+                  onChange={(e) => setCategorySearch(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {filteredCategories.map((cat) => (
+                <div
+                  key={cat.category_id}
+                  style={{
+                    padding: '7px 13px',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '9px',
+                    fontSize: '12.5px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                  }}
+                >
+                  <span style={{ fontWeight: 800, color: '#dc2626', fontFamily: 'monospace' }}>
+                    #{cat.category_id}
+                  </span>
+                  <span style={{ fontWeight: 600, color: '#1e293b' }}>{cat.category_name}</span>
+                </div>
+              ))}
+              {filteredCategories.length === 0 && (
+                <div style={{ fontSize: '12.5px', color: '#64748b' }}>
+                  No categories found. Click "Sync References Now" above to pull from Upaya.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════
+          TAB 4: WEBHOOK SETUP
+         ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'webhook' && (
+        <div className="upaya-card">
+          <div className="upaya-card-header">
+            <div>
+              <h3 className="upaya-card-title">
+                <Zap size={18} color="#dc2626" />
+                <span>Real-Time Inbound Webhook Setup</span>
+              </h3>
+              <p className="upaya-card-desc">
+                Receive instant status updates, delivery proofs &amp; rider comments directly from Upaya into Cloudflare D1.
+              </p>
+            </div>
+            <span
+              className="upaya-pill"
+              style={{ background: '#f0fdf4', color: '#15803d', border: '1px solid #bbf7d0' }}
+            >
+              Public HTTPS Endpoint
+            </span>
+          </div>
+
+          {/* 3-Step Visual Guide */}
+          <div className="upaya-steps-grid">
+            <div className="upaya-step-box">
+              <div className="upaya-step-num">1</div>
+              <div style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>Secure Secret URL</div>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                Your unique unguessable slug protects this public endpoint without blocking Upaya POST requests.
+              </div>
+            </div>
+            <div className="upaya-step-box">
+              <div className="upaya-step-num">2</div>
+              <div style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>Register on Upaya</div>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                Click the green button below to push this URL directly to Upaya via <code>PUT /update-webhook</code>.
+              </div>
+            </div>
+            <div className="upaya-step-box">
+              <div className="upaya-step-num">3</div>
+              <div style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>Auto-Synced Live Status</div>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                Order milestones sync automatically to both Admin &amp; Vendor Portals with 48h fallback polling.
+              </div>
+            </div>
+          </div>
+
+          {/* Endpoint Box */}
+          <div
+            style={{
+              background: '#0f172a',
+              borderRadius: '12px',
+              padding: '18px 20px',
+              marginBottom: '18px',
+              color: '#f8fafc',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Active Webhook Endpoint (HTTP POST)
+              </span>
+              <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>
+                Slug: <code style={{ color: '#38bdf8' }}>{webhookSecretSlug || 'rtc_upaya_sec'}</code>
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                readOnly
+                value={effectiveWebhookUrl}
+                style={{
+                  flex: 1,
+                  minWidth: '240px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid #334155',
+                  background: '#1e293b',
+                  color: '#f8fafc',
+                  fontFamily: 'monospace',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => handleCopy(effectiveWebhookUrl, 'webhook_url')}
+                className="upaya-btn upaya-btn-secondary"
+              >
+                {copiedKey === 'webhook_url' ? <Check size={15} color="#16a34a" /> : <Copy size={15} />}
+                <span>{copiedKey === 'webhook_url' ? 'Copied!' : 'Copy URL'}</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '14px', flexWrap: 'wrap', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={handleRegisterWebhookRemote}
+                disabled={isRegisteringWebhook}
+                className="upaya-btn upaya-btn-green"
+              >
+                {isRegisteringWebhook ? <RefreshCw className="animate-spin" size={15} /> : <Send size={15} />}
+                <span>
+                  {isRegisteringWebhook ? 'Registering on Upaya...' : 'Register Webhook URL on Upaya'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRegenerateSlug}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#fca5a5',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                Regenerate Secret Slug
+              </button>
+            </div>
+          </div>
+
+          {webhookRegSuccess && (
+            <div className="upaya-alert upaya-alert-success">
+              <span>✓ {webhookRegSuccess}</span>
+            </div>
+          )}
+
+          {/* Safeguards Summary */}
+          <div style={{ padding: '16px 18px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', fontSize: '12.5px', color: '#334155', lineHeight: 1.65 }}>
+            <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+              Built-in Webhook Reliability &amp; Safeguards
+            </div>
+            <ul style={{ margin: 0, paddingLeft: '18px' }}>
+              <li><strong>Test Payload Shield:</strong> Automatically ignores <code>X-Upaya-Test: true</code> and test events with HTTP <code>200 OK</code>.</li>
+              <li><strong>Milestone Verification:</strong> Verifies <code>delivered</code> and <code>returned-to-vendor</code> webhooks against <code>GET /track-order</code> before settling.</li>
+              <li><strong>Zero Duplicate / Out-of-Order Bugs:</strong> Keyed idempotently by <code>tracking_code</code> and backed by 48-hour stale reconciliation.</li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════
+          TAB 5: API & WEBHOOK LOGS INSPECTOR
+         ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'logs' && (
+        <div className="upaya-card">
+          <div className="upaya-card-header">
+            <div>
+              <h3 className="upaya-card-title">
+                <FileText size={18} color="#0f172a" />
+                <span>API &amp; Webhook Audit Trail</span>
+              </h3>
+              <p className="upaya-card-desc">
+                Inspect every outbound Upaya API call, inbound webhook notification, HTTP status code, and raw JSON payload.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadLogs}
+              disabled={logsLoading}
+              className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+            >
+              <RefreshCw className={logsLoading ? 'animate-spin' : ''} size={14} />
+              <span>Refresh Logs</span>
+            </button>
+          </div>
+
+          <div className="upaya-toolbar">
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {[
+                { val: '', label: 'All Events' },
+                { val: 'OUTBOUND_API', label: 'Outbound API' },
+                { val: 'INBOUND_WEBHOOK', label: 'Inbound Webhooks' },
+              ].map((t) => (
+                <button
+                  key={t.val || 'all'}
+                  type="button"
+                  onClick={() => setLogTypeFilter(t.val)}
+                  className={`upaya-btn upaya-btn-sm ${
+                    logTypeFilter === t.val ? 'upaya-btn-dark' : 'upaya-btn-secondary'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <select
                 value={logStatusFilter}
                 onChange={(e) => setLogStatusFilter(e.target.value)}
-                style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }}
+                className="upaya-select"
+                style={{ width: 'auto', padding: '7px 12px', fontSize: '12.5px' }}
               >
-                <option value="">All HTTP Codes</option>
+                <option value="">All HTTP Status</option>
                 <option value="200">200 OK</option>
                 <option value="400">400 Bad Request</option>
-                <option value="401">401 Invalid Key</option>
+                <option value="401">401 Unauthorized</option>
                 <option value="422">422 Validation Error</option>
                 <option value="429">429 Rate Limit</option>
                 <option value="500">500 Server Error</option>
               </select>
 
-              <input
-                type="text"
-                placeholder="Search tracking code..."
-                value={logSearchQuery}
-                onChange={(e) => setLogSearchQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && loadLogs()}
-                style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', width: '160px' }}
-              />
+              <div className="upaya-search-box" style={{ minWidth: '180px', maxWidth: '240px' }}>
+                <Search
+                  size={14}
+                  color="#94a3b8"
+                  style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }}
+                />
+                <input
+                  type="text"
+                  placeholder="Tracking code..."
+                  value={logSearchQuery}
+                  onChange={(e) => setLogSearchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && loadLogs()}
+                  style={{ padding: '7px 10px 7px 32px', fontSize: '12.5px' }}
+                />
+              </div>
 
-              <button
-                type="button"
-                onClick={loadLogs}
-                style={{ padding: '6px 12px', background: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Filter
+              <button type="button" onClick={loadLogs} className="upaya-btn upaya-btn-dark upaya-btn-sm">
+                Apply
               </button>
             </div>
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
+          <div className="upaya-table-wrap">
+            <table className="upaya-table">
               <thead>
-                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#334155' }}>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>ID</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>Type</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>Endpoint</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>Tracking Code</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>HTTP Status</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>Error / Message</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700 }}>Timestamp</th>
-                  <th style={{ padding: '8px 12px', fontWeight: 700, textAlign: 'center' }}>Details</th>
+                <tr>
+                  <th>ID</th>
+                  <th>Direction</th>
+                  <th>Endpoint</th>
+                  <th>Tracking Code</th>
+                  <th>HTTP</th>
+                  <th>Message</th>
+                  <th>Timestamp</th>
+                  <th style={{ textAlign: 'center' }}>Payload</th>
                 </tr>
               </thead>
               <tbody>
                 {logsList.map((lg) => {
                   const isOk = lg.http_status >= 200 && lg.http_status < 300;
                   return (
-                    <tr key={lg.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '8px 12px', color: '#64748b' }}>#{lg.id}</td>
-                      <td style={{ padding: '8px 12px' }}>
+                    <tr key={lg.id}>
+                      <td style={{ color: '#64748b', fontFamily: 'monospace' }}>#{lg.id}</td>
+                      <td>
                         <span
+                          className="upaya-pill"
                           style={{
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            fontSize: '10.5px',
-                            fontWeight: 700,
                             background: lg.type === 'INBOUND_WEBHOOK' ? '#f0fdf4' : '#eff6ff',
                             color: lg.type === 'INBOUND_WEBHOOK' ? '#166534' : '#1e40af',
                           }}
                         >
-                          {lg.type}
+                          {lg.type === 'INBOUND_WEBHOOK' ? 'Webhook' : 'Outbound'}
                         </span>
                       </td>
-                      <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: '11.5px' }}>{lg.endpoint}</td>
-                      <td style={{ padding: '8px 12px', fontWeight: 600 }}>{lg.tracking_code || '—'}</td>
-                      <td style={{ padding: '8px 12px' }}>
+                      <td style={{ fontFamily: 'monospace', fontSize: '11.5px', color: '#334155' }}>
+                        {lg.endpoint}
+                      </td>
+                      <td style={{ fontWeight: 700, fontFamily: 'monospace', fontSize: '12px' }}>
+                        {lg.tracking_code || '—'}
+                      </td>
+                      <td>
                         <span
+                          className="upaya-pill"
                           style={{
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            fontSize: '11px',
-                            fontWeight: 700,
                             background: isOk ? '#dcfce7' : '#fee2e2',
                             color: isOk ? '#15803d' : '#b91c1c',
                           }}
@@ -1429,27 +1835,29 @@ export function UpayaSettingsPage() {
                           {lg.http_status}
                         </span>
                       </td>
-                      <td style={{ padding: '8px 12px', color: isOk ? '#64748b' : '#dc2626', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <td
+                        style={{
+                          color: isOk ? '#64748b' : '#dc2626',
+                          maxWidth: '240px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={lg.error_detail || 'Success'}
+                      >
                         {lg.error_detail || 'Success'}
                       </td>
-                      <td style={{ padding: '8px 12px', fontSize: '11px', color: '#64748b' }}>
+                      <td style={{ fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap' }}>
                         {new Date(lg.created_at).toLocaleString()}
                       </td>
-                      <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                      <td style={{ textAlign: 'center' }}>
                         <button
                           type="button"
                           onClick={() => setSelectedRawLog(lg)}
-                          style={{
-                            padding: '3px 8px',
-                            background: '#f8fafc',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: '4px',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                          }}
+                          className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                          style={{ padding: '4px 10px', fontSize: '11.5px' }}
                         >
-                          View JSON
+                          Inspect JSON
                         </button>
                       </td>
                     </tr>
@@ -1457,8 +1865,8 @@ export function UpayaSettingsPage() {
                 })}
                 {logsList.length === 0 && (
                   <tr>
-                    <td colSpan={8} style={{ padding: '24px', textAlign: 'center', color: '#94a3b8' }}>
-                      {logsLoading ? 'Loading logs...' : 'No logs found.'}
+                    <td colSpan={8} style={{ padding: '28px', textAlign: 'center', color: '#94a3b8' }}>
+                      {logsLoading ? 'Loading audit logs...' : 'No API or webhook logs match your filters.'}
                     </td>
                   </tr>
                 )}
@@ -1468,64 +1876,67 @@ export function UpayaSettingsPage() {
         </div>
       )}
 
-      {/* ── LOG JSON INSPECT MODAL ── */}
+      {/* ═══════════════════════════════════════════════════════════════════
+          MODAL 1: LOG JSON INSPECTOR
+         ═══════════════════════════════════════════════════════════════════ */}
       {selectedRawLog && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '16px',
-          }}
-          onClick={() => setSelectedRawLog(null)}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: '10px',
-              padding: '20px',
-              maxWidth: '650px',
-              width: '100%',
-              maxHeight: '80vh',
-              overflowY: 'auto',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', borderBottom: '1px solid #f1f5f9', paddingBottom: '10px' }}>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>
-                Log #{selectedRawLog.id} — {selectedRawLog.type} ({selectedRawLog.http_status})
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSelectedRawLog(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
-              >
-                <X size={18} />
-              </button>
+        <div className="upaya-modal-backdrop" onClick={() => setSelectedRawLog(null)}>
+          <div className="upaya-modal-dialog" style={{ maxWidth: '700px' }} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingBottom: '12px',
+                marginBottom: '14px',
+                borderBottom: '1px solid #f1f5f9',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                  Audit Log #{selectedRawLog.id} — HTTP {selectedRawLog.http_status}
+                </h3>
+                <div style={{ fontSize: '12px', color: '#64748b', fontFamily: 'monospace', marginTop: '2px' }}>
+                  {selectedRawLog.type} · {selectedRawLog.endpoint}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(selectedRawLog.payload_json || '', 'raw_log_json')}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  {copiedKey === 'raw_log_json' ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
+                  <span>{copiedKey === 'raw_log_json' ? 'Copied' : 'Copy JSON'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRawLog(null)}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', padding: '4px' }}
+                >
+                  <X size={19} />
+                </button>
+              </div>
             </div>
 
             {selectedRawLog.error_detail && (
-              <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', color: '#991b1b', fontSize: '12.5px', marginBottom: '12px' }}>
-                <strong>Error Detail:</strong> {selectedRawLog.error_detail}
+              <div className="upaya-alert upaya-alert-error" style={{ marginBottom: '12px' }}>
+                <span>
+                  <strong>Detail:</strong> {selectedRawLog.error_detail}
+                </span>
               </div>
             )}
 
-            <div style={{ fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
-              Raw JSON Payload:
-            </div>
             <pre
               style={{
                 background: '#0f172a',
                 color: '#38bdf8',
-                padding: '12px',
-                borderRadius: '8px',
-                fontSize: '11.5px',
+                padding: '14px',
+                borderRadius: '10px',
+                fontSize: '12px',
                 overflowX: 'auto',
-                maxHeight: '400px',
+                maxHeight: '420px',
+                margin: 0,
               }}
             >
               {(() => {
@@ -1540,50 +1951,36 @@ export function UpayaSettingsPage() {
         </div>
       )}
 
-      {/* Upaya Handover Modal Popup */}
+      {/* ═══════════════════════════════════════════════════════════════════
+          MODAL 2: UPAYA HANDOVER DISPATCH MODAL
+         ═══════════════════════════════════════════════════════════════════ */}
       {handoverShipment && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 99999,
-            background: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-          onClick={() => setHandoverShipment(null)}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: '12px',
-              padding: '24px',
-              maxWidth: '820px',
-              width: '100%',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              position: 'relative',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '12px' }}>
+        <div className="upaya-modal-backdrop" onClick={() => setHandoverShipment(null)}>
+          <div className="upaya-modal-dialog" style={{ maxWidth: '820px' }} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '16px',
+                borderBottom: '1px solid #f1f5f9',
+                paddingBottom: '12px',
+              }}
+            >
               <div>
                 <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Truck size={20} color="#0284c7" />
                   <span>Dispatch Shipment to Upaya 3PL: {handoverShipment.tracking_number}</span>
                 </h3>
-                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-                  Receiver: {handoverShipment.receiver_name} ({handoverShipment.receiver_phone}) | COD: NPR {Number(handoverShipment.cod_amount || 0).toLocaleString()}
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                  Receiver: <strong>{handoverShipment.receiver_name}</strong> ({handoverShipment.receiver_phone}) · COD: NPR{' '}
+                  {Number(handoverShipment.cod_amount || 0).toLocaleString()}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setHandoverShipment(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', padding: '4px' }}
               >
                 <X size={20} />
               </button>
@@ -1593,108 +1990,218 @@ export function UpayaSettingsPage() {
               shipment={handoverShipment}
               onClose={() => setHandoverShipment(null)}
               onSuccess={() => {
+                const trk = handoverShipment.tracking_number;
                 setHandoverShipment(null);
                 loadOrders();
                 loadPendingOrders();
-                setFeedback({ type: 'success', message: `Order ${handoverShipment.tracking_number} successfully dispatched to Upaya 3PL!` });
+                showToast('success', `Order ${trk} dispatched to Upaya 3PL successfully!`);
               }}
             />
           </div>
         </div>
       )}
 
-      {/* ── TRACK ORDER & PROOF MODAL ── */}
+      {/* ═══════════════════════════════════════════════════════════════════
+          MODAL 3: LIVE TRACKING, COD UPDATE, POD & COMMENTS
+         ═══════════════════════════════════════════════════════════════════ */}
       {trackModalOpen && selectedOrderTrack && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '16px',
-          }}
-          onClick={() => setTrackModalOpen(false)}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: '10px',
-              padding: '24px',
-              maxWidth: '700px',
-              width: '100%',
-              maxHeight: '85vh',
-              overflowY: 'auto',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '12px' }}>
+        <div className="upaya-modal-backdrop" onClick={() => setTrackModalOpen(false)}>
+          <div className="upaya-modal-dialog" style={{ maxWidth: '720px' }} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '16px',
+                borderBottom: '1px solid #f1f5f9',
+                paddingBottom: '12px',
+              }}
+            >
               <div>
                 <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
                   Live Upaya Tracking: {selectedOrderTrack.orderId || selectedOrderTrack.trackingCode}
                 </h3>
-                <div style={{ fontSize: '12px', color: '#64748b' }}>
-                  Reference ID: {selectedOrderTrack.refId || '—'}
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Reference: <strong>{selectedOrderTrack.refId || '—'}</strong>
+                  {selectedOrderTrack.clientHub && selectedOrderTrack.receiverHub && (
+                    <span> · {selectedOrderTrack.clientHub} → {selectedOrderTrack.receiverHub}</span>
+                  )}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setTrackModalOpen(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', padding: '4px' }}
               >
-                <X size={18} />
+                <X size={19} />
               </button>
             </div>
 
             {selectedOrderTrack.loading ? (
-              <div style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>
-                <RefreshCw className="animate-spin" size={24} style={{ margin: '0 auto 8px' }} />
-                <div>Fetching live tracking details from Upaya...</div>
+              <div style={{ textAlign: 'center', padding: '36px 20px', color: '#64748b' }}>
+                <RefreshCw className="animate-spin" size={26} style={{ margin: '0 auto 10px', color: '#dc2626' }} />
+                <div style={{ fontWeight: 600 }}>Fetching live tracking details from Upaya...</div>
               </div>
             ) : selectedOrderTrack.error ? (
-              <div style={{ padding: '16px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', color: '#991b1b', fontSize: '13px' }}>
-                {selectedOrderTrack.error}
-              </div>
+              <div className="upaya-alert upaya-alert-error">{selectedOrderTrack.error}</div>
             ) : (
               <div>
-                {/* Status Bar */}
-                <div style={{ padding: '12px 16px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                {/* Summary Strip */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                    gap: '10px',
+                    padding: '14px 16px',
+                    background: '#f8fafc',
+                    borderRadius: '12px',
+                    border: '1px solid #e2e8f0',
+                    marginBottom: '18px',
+                  }}
+                >
                   <div>
-                    <div style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Current Status</div>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>{selectedOrderTrack.status || '—'}</div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                      Current Status
+                    </div>
+                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
+                      {selectedOrderTrack.status || '—'}
+                    </div>
                   </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>COD Amount</div>
-                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#15803d' }}>NPR {selectedOrderTrack.codAmount || 0}</div>
+                  <div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                      COD Amount
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                      <span style={{ fontSize: '15px', fontWeight: 800, color: '#15803d' }}>
+                        NPR {selectedOrderTrack.codAmount || 0}
+                      </span>
+                      {selectedOrderTrack.normalizedStatus === 'unassigned-pickup' && !editingCod && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingCod(true)}
+                          title="Update COD (allowed while unassigned-pickup)"
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#0284c7', padding: '2px' }}
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                      Service Charge
+                    </div>
+                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#334155', marginTop: '2px' }}>
+                      NPR {selectedOrderTrack.serviceCharge || 0}
+                    </div>
                   </div>
                 </div>
 
-                {/* Tracking History Timeline */}
+                {/* Inline COD Editor */}
+                {editingCod && (
+                  <form
+                    onSubmit={handleUpdateCod}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 12px',
+                      background: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      borderRadius: '10px',
+                      marginBottom: '16px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af' }}>New COD (NPR):</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newCodValue}
+                      onChange={(e) => setNewCodValue(e.target.value)}
+                      className="upaya-input"
+                      style={{ width: '130px', padding: '6px 10px' }}
+                    />
+                    <button type="submit" disabled={updatingCod} className="upaya-btn upaya-btn-blue upaya-btn-sm">
+                      {updatingCod ? 'Updating...' : 'Save COD'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCod(false)}
+                      className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
+                {/* Vertical Tracking Timeline */}
                 <div style={{ marginBottom: '20px' }}>
-                  <h4 style={{ margin: '0 0 10px', fontSize: '13.5px', fontWeight: 700, color: '#1e293b' }}>
-                    Timeline &amp; Activity Log:
+                  <h4 style={{ margin: '0 0 12px', fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                    Tracking History Timeline
                   </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {(selectedOrderTrack.trackingHistory || []).map((h, idx) => (
-                      <div key={idx} style={{ padding: '8px 12px', background: '#f8fafc', borderRadius: '6px', borderLeft: '3px solid #dc2626', fontSize: '12.5px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#1e293b' }}>
-                          <span>{h.status}</span>
-                          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>{h.createdAt}</span>
+                  <div className="upaya-timeline">
+                    {(selectedOrderTrack.trackingHistory || []).map((h, idx, arr) => (
+                      <div key={idx} className="upaya-timeline-item">
+                        <div className="upaya-timeline-track">
+                          <span className="upaya-timeline-dot" />
+                          {idx !== arr.length - 1 && <span className="upaya-timeline-line" />}
                         </div>
-                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-                          Hub: {h.hubName || '—'} | By: {h.activityBy || 'System'}
+                        <div style={{ flex: 1, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 14px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>{h.status}</span>
+                            <span style={{ fontSize: '11.5px', color: '#64748b' }}>{h.createdAt}</span>
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '3px' }}>
+                            Hub: <strong>{h.hubName || '—'}</strong> · By: {h.activityBy || 'System'}
+                          </div>
+                          {h.actionRemarks && (
+                            <div style={{ fontSize: '12px', color: '#334155', marginTop: '4px' }}>
+                              {h.actionRemarks}
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                {/* Inline Comment Box */}
-                <div>
-                  <h4 style={{ margin: '0 0 8px', fontSize: '13.5px', fontWeight: 700, color: '#1e293b' }}>
-                    Send Message to Upaya Operations:
+                {/* Proof of Delivery Photos / Signature (if present) */}
+                {(selectedOrderTrack.proof?.proofOfDelivery?.signature ||
+                  (selectedOrderTrack.proof?.proofOfDelivery?.images || []).length > 0) && (
+                  <div style={{ marginBottom: '20px', padding: '14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px' }}>
+                    <h4 style={{ margin: '0 0 10px', fontSize: '13.5px', fontWeight: 800, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Camera size={15} />
+                      <span>Proof of Delivery (POD)</span>
+                    </h4>
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      {selectedOrderTrack.proof?.proofOfDelivery?.signature && (
+                        <a href={selectedOrderTrack.proof.proofOfDelivery.signature} target="_blank" rel="noopener noreferrer">
+                          <img
+                            src={selectedOrderTrack.proof.proofOfDelivery.signature}
+                            alt="POD Signature"
+                            style={{ height: '90px', borderRadius: '8px', border: '1px solid #86efac', background: '#fff' }}
+                          />
+                        </a>
+                      )}
+                      {(selectedOrderTrack.proof?.proofOfDelivery?.images || []).map((img, i) => (
+                        <a key={i} href={img} target="_blank" rel="noopener noreferrer">
+                          <img
+                            src={img}
+                            alt={`POD ${i + 1}`}
+                            style={{ width: '90px', height: '90px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #86efac' }}
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Operations Comment Composer */}
+                <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+                  <h4 style={{ margin: '0 0 8px', fontSize: '13.5px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <MessageSquare size={15} color="#0284c7" />
+                    <span>Message Upaya Operations</span>
                   </h4>
                   <form onSubmit={handleAddComment} style={{ display: 'flex', gap: '8px' }}>
                     <input
@@ -1702,23 +2209,16 @@ export function UpayaSettingsPage() {
                       placeholder="e.g., Receiver requested delivery after 4 PM..."
                       value={newCommentText}
                       onChange={(e) => setNewCommentText(e.target.value)}
-                      style={{ flex: 1, padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }}
+                      className="upaya-input"
+                      style={{ flex: 1 }}
                     />
                     <button
                       type="submit"
                       disabled={commentSubmitting || !newCommentText.trim()}
-                      style={{
-                        padding: '8px 16px',
-                        background: '#0f172a',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: '6px',
-                        fontSize: '12.5px',
-                        fontWeight: 600,
-                        cursor: commentSubmitting || !newCommentText.trim() ? 'not-allowed' : 'pointer',
-                      }}
+                      className="upaya-btn upaya-btn-dark"
                     >
-                      {commentSubmitting ? 'Sending...' : 'Send'}
+                      <Send size={14} />
+                      <span>{commentSubmitting ? 'Sending...' : 'Send'}</span>
                     </button>
                   </form>
                 </div>
