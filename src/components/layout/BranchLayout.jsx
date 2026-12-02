@@ -141,8 +141,8 @@ export function BranchLayout() {
     { key: 'cod-settlement', menuKey: 'cod_settlement', label: 'COD Settlement', Icon: Banknote, path: '/branch/cod-settlement' },
     { key: 'commission-wallet', menuKey: 'commission_wallet', label: 'Commission Wallet', Icon: Wallet, path: '/branch/commission-wallet' },
     { key: 'riders', menuKey: 'riders', label: 'Branch Riders', Icon: Bike, path: '/branch/riders' },
-    { key: 'gps-live', menuKey: 'riders', label: 'Live GPS Tracking', Icon: Navigation, path: '/branch/gps/live' },
-    { key: 'gps-reports', menuKey: 'riders', label: 'GPS Route Reports', Icon: Navigation, path: '/branch/gps/reports' },
+    { key: 'gps-live', menuKey: 'gps_live', label: 'Live GPS Tracking', Icon: Navigation, path: '/branch/gps/live' },
+    { key: 'gps-reports', menuKey: 'gps_reports', label: 'GPS Route Reports', Icon: Navigation, path: '/branch/gps/reports' },
     { key: 'customers', menuKey: 'vendors', label: 'Vendors', Icon: Users, path: '/branch/vendors' },
     { key: 'profile', menuKey: 'profile', label: 'Branch Profile', Icon: Building2, path: '/branch/profile' },
     { key: 'user-management', menuKey: 'user_management', label: 'User Management', Icon: UserCheck, path: '/branch/users' },
@@ -293,38 +293,42 @@ export function BranchLayout() {
             <ThemeToggleBtn variant="pill" style={{ marginRight: '2px' }} />
 
             {/* + Create Order Button */}
-            <button
-              type="button"
-              className="vendor-btn-create-order"
-              onClick={() => navigate('/branch/orders/create')}
-              style={{
-                backgroundColor: 'var(--theme-color, #dc2626)',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '8px',
-                padding: '7px 16px',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                boxShadow: '0 2px 4px rgba(220, 38, 38, 0.25)',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              + Create Order
-            </button>
+            {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'create_order')) && (
+              <button
+                type="button"
+                className="vendor-btn-create-order"
+                onClick={() => navigate('/branch/orders/create')}
+                style={{
+                  backgroundColor: 'var(--theme-color, #dc2626)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '7px 16px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  boxShadow: '0 2px 4px rgba(220, 38, 38, 0.25)',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                + Create Order
+              </button>
+            )}
 
-            <button
-              type="button"
-              className="admin-topbar-bell"
-              title="Notice Board & Advisories"
-              onClick={() => navigate('/branch/notices')}
-            >
-              🔔
-              <span className="admin-topbar-badge">1</span>
-            </button>
+            {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'notices')) && (
+              <button
+                type="button"
+                className="admin-topbar-bell"
+                title="Notice Board & Advisories"
+                onClick={() => navigate('/branch/notices')}
+              >
+                🔔
+                <span className="admin-topbar-badge">1</span>
+              </button>
+            )}
 
             {/* Back to Admin Button if viewing branch as admin */}
             {session?.viewingBranchAsAdmin && (
@@ -450,179 +454,189 @@ export function BranchLayout() {
                   </div>
 
                   {/* 1. Edit Bank Details */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserDropdownOpen(false);
-                      handleOpenBankDetails();
-                    }}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '9px 18px',
-                      background: 'transparent',
-                      border: 'none',
-                      textAlign: 'left',
-                      fontSize: '13px',
-                      fontWeight: 500,
-                      color: '#334155',
-                      cursor: 'pointer',
-                      transition: 'all 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = '#f8fafc';
-                      e.currentTarget.style.color = '#dc2626';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
-                      e.currentTarget.style.color = '#334155';
-                    }}
-                  >
-                    <Edit3 size={15} color="#475569" style={{ flexShrink: 0 }} />
-                    <span>Edit Bank Details</span>
-                  </button>
+                  {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'edit_bank_details')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserDropdownOpen(false);
+                        handleOpenBankDetails();
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 18px',
+                        background: 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        cursor: 'pointer',
+                        transition: 'all 0.1s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = '#f8fafc';
+                        e.currentTarget.style.color = '#dc2626';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'transparent';
+                        e.currentTarget.style.color = '#334155';
+                      }}
+                    >
+                      <Edit3 size={15} color="#475569" style={{ flexShrink: 0 }} />
+                      <span>Edit Bank Details</span>
+                    </button>
+                  )}
 
                   {/* 2. My Documents */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserDropdownOpen(false);
-                      handleOpenDocuments();
-                    }}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '9px 18px',
-                      background: 'transparent',
-                      border: 'none',
-                      textAlign: 'left',
-                      fontSize: '13px',
-                      fontWeight: 500,
-                      color: '#334155',
-                      cursor: 'pointer',
-                      transition: 'all 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = '#f8fafc';
-                      e.currentTarget.style.color = '#dc2626';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
-                      e.currentTarget.style.color = '#334155';
-                    }}
-                  >
-                    <Folder size={15} color="#475569" style={{ flexShrink: 0 }} />
-                    <span>My Documents</span>
-                  </button>
+                  {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'my_documents')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserDropdownOpen(false);
+                        handleOpenDocuments();
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 18px',
+                        background: 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        cursor: 'pointer',
+                        transition: 'all 0.1s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = '#f8fafc';
+                        e.currentTarget.style.color = '#dc2626';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'transparent';
+                        e.currentTarget.style.color = '#334155';
+                      }}
+                    >
+                      <Folder size={15} color="#475569" style={{ flexShrink: 0 }} />
+                      <span>My Documents</span>
+                    </button>
+                  )}
 
                   {/* 3. Change Password */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserDropdownOpen(false);
-                      handleOpenChangePassword();
-                    }}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '9px 18px',
-                      background: 'transparent',
-                      border: 'none',
-                      textAlign: 'left',
-                      fontSize: '13px',
-                      fontWeight: 500,
-                      color: '#334155',
-                      cursor: 'pointer',
-                      transition: 'all 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = '#f8fafc';
-                      e.currentTarget.style.color = '#dc2626';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
-                      e.currentTarget.style.color = '#334155';
-                    }}
-                  >
-                    <Key size={15} color="#475569" style={{ flexShrink: 0 }} />
-                    <span>Change Password</span>
-                  </button>
+                  {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'change_password')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserDropdownOpen(false);
+                        handleOpenChangePassword();
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 18px',
+                        background: 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        cursor: 'pointer',
+                        transition: 'all 0.1s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = '#f8fafc';
+                        e.currentTarget.style.color = '#dc2626';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'transparent';
+                        e.currentTarget.style.color = '#334155';
+                      }}
+                    >
+                      <Key size={15} color="#475569" style={{ flexShrink: 0 }} />
+                      <span>Change Password</span>
+                    </button>
+                  )}
 
                   {/* 4. Terms & Conditions */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserDropdownOpen(false);
-                      handleOpenTerms();
-                    }}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '9px 18px',
-                      background: 'transparent',
-                      border: 'none',
-                      textAlign: 'left',
-                      fontSize: '13px',
-                      fontWeight: 500,
-                      color: '#334155',
-                      cursor: 'pointer',
-                      transition: 'all 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = '#f8fafc';
-                      e.currentTarget.style.color = '#dc2626';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
-                      e.currentTarget.style.color = '#334155';
-                    }}
-                  >
-                    <FileText size={15} color="#475569" style={{ flexShrink: 0 }} />
-                    <span>Terms &amp; Conditions</span>
-                  </button>
+                  {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'terms_conditions')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserDropdownOpen(false);
+                        handleOpenTerms();
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 18px',
+                        background: 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        cursor: 'pointer',
+                        transition: 'all 0.1s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = '#f8fafc';
+                        e.currentTarget.style.color = '#dc2626';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'transparent';
+                        e.currentTarget.style.color = '#334155';
+                      }}
+                    >
+                      <FileText size={15} color="#475569" style={{ flexShrink: 0 }} />
+                      <span>Terms &amp; Conditions</span>
+                    </button>
+                  )}
 
                   {/* 5. Make Payment */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserDropdownOpen(false);
-                      handleOpenMakePayment();
-                    }}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '9px 18px',
-                      background: 'transparent',
-                      border: 'none',
-                      textAlign: 'left',
-                      fontSize: '13px',
-                      fontWeight: 500,
-                      color: '#334155',
-                      cursor: 'pointer',
-                      transition: 'all 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = '#f8fafc';
-                      e.currentTarget.style.color = '#dc2626';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
-                      e.currentTarget.style.color = '#334155';
-                    }}
-                  >
-                    <CreditCard size={15} color="#475569" style={{ flexShrink: 0 }} />
-                    <span>Make Payment</span>
-                  </button>
+                  {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'make_payment')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserDropdownOpen(false);
+                        handleOpenMakePayment();
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 18px',
+                        background: 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        cursor: 'pointer',
+                        transition: 'all 0.1s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = '#f8fafc';
+                        e.currentTarget.style.color = '#dc2626';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'transparent';
+                        e.currentTarget.style.color = '#334155';
+                      }}
+                    >
+                      <CreditCard size={15} color="#475569" style={{ flexShrink: 0 }} />
+                      <span>Make Payment</span>
+                    </button>
+                  )}
 
                   <div style={{ borderTop: '1px solid #f1f5f9', margin: '5px 0' }} />
 

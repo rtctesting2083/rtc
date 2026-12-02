@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useCompany } from '../../../context/CompanyContext';
 import {
   Menu,
@@ -39,6 +39,11 @@ import {
   ChevronDown,
   ChevronRight,
   ShieldAlert,
+  Navigation,
+  Edit3,
+  Folder,
+  Key,
+  CreditCard,
 } from 'lucide-react';
 
 // Icon map for dynamically rendering matching Lucide icon
@@ -70,6 +75,11 @@ const ICON_MAP = {
   Building2,
   Bell,
   Menu,
+  Navigation,
+  Edit3,
+  Folder,
+  Key,
+  CreditCard,
 };
 
 export function PortalMenuSettingsPage() {
@@ -87,6 +97,12 @@ export function PortalMenuSettingsPage() {
   const [collapsedParents, setCollapsedParents] = useState({});
   const [toastMessage, setToastMessage] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (typeof refreshPortalMenus === 'function') {
+      refreshPortalMenus();
+    }
+  }, []);
 
   // Show temporary toast
   const showToast = (msg, isError = false) => {
