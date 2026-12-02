@@ -4749,26 +4749,17 @@ export async function onRequest(context) {
 
       const ensurePortalMenuTable = async () => {
         try {
-          await db.exec(`
-            CREATE TABLE IF NOT EXISTS portal_menu_settings (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              company_id INTEGER NOT NULL DEFAULT 1,
-              portal TEXT NOT NULL,
-              menu_key TEXT NOT NULL,
-              parent_key TEXT,
-              title TEXT NOT NULL,
-              path TEXT,
-              icon TEXT,
-              badge TEXT,
-              is_enabled INTEGER NOT NULL DEFAULT 1,
-              display_order INTEGER NOT NULL DEFAULT 0,
-              created_at TEXT NOT NULL DEFAULT (datetime('now')),
-              updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-              UNIQUE(company_id, portal, menu_key)
-            );
-            CREATE INDEX IF NOT EXISTS idx_portal_menu_settings_lookup ON portal_menu_settings(company_id, portal);
-          `);
+          await db.prepare(
+            "CREATE TABLE IF NOT EXISTS portal_menu_settings (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, portal TEXT NOT NULL, menu_key TEXT NOT NULL, parent_key TEXT, title TEXT NOT NULL, path TEXT, icon TEXT, badge TEXT, is_enabled INTEGER NOT NULL DEFAULT 1, display_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(company_id, portal, menu_key))"
+          ).run();
+          await db.prepare(
+            'CREATE INDEX IF NOT EXISTS idx_portal_menu_settings_lookup ON portal_menu_settings(company_id, portal)'
+          ).run();
+        } catch (e) {
+          console.warn('ensurePortalMenuTable DDL warning:', e);
+        }
 
+        try {
           const countRow = await db.prepare('SELECT COUNT(*) as cnt FROM portal_menu_settings WHERE company_id = ?').bind(companyId).first();
           if (!countRow || countRow.cnt === 0) {
             const seedItems = [
