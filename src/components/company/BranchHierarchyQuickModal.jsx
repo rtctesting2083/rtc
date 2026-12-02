@@ -302,6 +302,7 @@ export function BranchHierarchyQuickModal({ branch, onDone }) {
           <>
             <SearchableBranchFilter
               value={parentBranchId}
+              valueKey="id"
               onChange={(val) => setParentBranchId(val === 'all' ? '' : val)}
               branches={eligibleParentOptions}
               showAllOption={false}

@@ -1492,16 +1492,18 @@ export function CompanyProvider({ children }) {
       ward_number: updates.ward_number !== undefined ? (updates.ward_number ? Number(updates.ward_number) : null) : undefined,
     };
 
-    // 1. Optimistic local state update
-    updateData((prev) => ({
-      ...prev,
-      branches: (prev.branches || []).map((b) => (b.id === Number(id) ? { ...b, ...sanitizedUpdates } : b)),
-      allBranches: (prev.allBranches || []).map((b) => (b.id === Number(id) ? { ...b, ...sanitizedUpdates } : b)),
-    }));
-
-    // 2. Persist to Cloudflare D1 table 'branches'
+    // 1. Persist to Cloudflare D1 table 'branches' first so failed saves never leave stale UI state
     try {
       const res = await d1Api.updateBranch(id, sanitizedUpdates);
+      const updatedFields = {
+        ...sanitizedUpdates,
+        ...(res?.branch_code ? { branch_code: res.branch_code } : {}),
+      };
+      updateData((prev) => ({
+        ...prev,
+        branches: (prev.branches || []).map((b) => (Number(b.id) === Number(id) ? { ...b, ...updatedFields } : b)),
+        allBranches: (prev.allBranches || []).map((b) => (Number(b.id) === Number(id) ? { ...b, ...updatedFields } : b)),
+      }));
       return res;
     } catch (err) {
       console.warn('Failed to update branch in D1:', err);

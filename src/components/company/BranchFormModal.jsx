@@ -68,7 +68,8 @@ export function BranchFormModal({ initialBranch = null, onDone = null }) {
 
   // Cascading Location State
   const initialAddr = initialBranch?.address || {};
-  const [province, setProvince] = useState(initialAddr.province || initialBranch?.province || '');
+  const rawInitialProv = String(initialAddr.province || initialBranch?.province || '').replace(/\s+Province$/i, '').trim();
+  const [province, setProvince] = useState(rawInitialProv);
   const [district, setDistrict] = useState(initialAddr.district || initialBranch?.district || '');
   const [municipality, setMunicipality] = useState(initialAddr.municipality || initialBranch?.municipality || '');
   const [wardNumber, setWardNumber] = useState(
@@ -497,6 +498,7 @@ export function BranchFormModal({ initialBranch = null, onDone = null }) {
             ) : (
               <SearchableBranchFilter
                 value={parentBranchId}
+                valueKey="id"
                 onChange={(val) => setParentBranchId(val === 'all' ? '' : val)}
                 branches={eligibleParentBranches}
                 showAllOption={false}
@@ -566,6 +568,9 @@ export function BranchFormModal({ initialBranch = null, onDone = null }) {
                 }}
               >
                 <option value="">{province ? 'Select District...' : 'Choose Province first'}</option>
+                {district && !availableDistricts.includes(district) && (
+                  <option value={district}>{district}</option>
+                )}
                 {availableDistricts.map((d) => (
                   <option key={d} value={d}>
                     {d}
@@ -594,6 +599,9 @@ export function BranchFormModal({ initialBranch = null, onDone = null }) {
                 }}
               >
                 <option value="">{district ? 'Select Municipality / Nagarpalika...' : 'Choose District first'}</option>
+                {municipality && !availableMunicipalities.includes(municipality) && (
+                  <option value={municipality}>{municipality}</option>
+                )}
                 {availableMunicipalities.map((m) => (
                   <option key={m} value={m}>
                     {m}

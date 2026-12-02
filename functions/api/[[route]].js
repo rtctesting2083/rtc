@@ -6996,6 +6996,8 @@ export async function onRequest(context) {
             return isNaN(n) ? null : n;
           };
 
+          const safeTrim = (v) => (v === undefined || v === null ? '' : String(v).trim());
+
           const branchId = Number(path.split('/')[1] || body.id);
           const cid = Number(body.company_id || companyId);
           const current = (await db.prepare('SELECT * FROM branches WHERE id = ?').bind(branchId).first()) || {};
@@ -7004,14 +7006,19 @@ export async function onRequest(context) {
             return jsonResponse({ success: false, error: `Branch not found with ID ${branchId}` }, 404);
           }
 
-          const name = body.name !== undefined ? body.name.trim() : current.name;
-          const name_np = body.name_np !== undefined ? (body.name_np.trim() || null) : current.name_np;
-          const phone = body.phone !== undefined ? body.phone.trim() : current.phone;
-          const password = body.password !== undefined && body.password ? body.password : current.password;
-          const email = body.email !== undefined ? body.email.trim() : (current.email || '');
-          const contact_person = body.contact_person !== undefined ? body.contact_person.trim() : (current.contact_person || '');
+          const effectiveCompanyId = current.company_id || cid;
+
+          const name = body.name !== undefined ? safeTrim(body.name) : safeTrim(current.name);
+          const name_np = body.name_np !== undefined ? (safeTrim(body.name_np) || null) : (current.name_np || null);
+          const phone = body.phone !== undefined ? safeTrim(body.phone) : safeTrim(current.phone);
+          const password = body.password !== undefined && safeTrim(body.password) ? String(body.password) : (current.password || 'Branch@123');
+          const email = body.email !== undefined ? safeTrim(body.email) : (current.email || '');
+          const contact_person = body.contact_person !== undefined ? safeTrim(body.contact_person) : (current.contact_person || '');
           const tier = body.tier !== undefined ? normalizeBranchTier(body.tier) : normalizeBranchTier(current.tier);
           const model_type = body.model_type !== undefined ? (body.model_type === 'FRANCHISE' ? 'FRANCHISE' : 'OWNED') : (current.model_type || 'OWNED');
+          const branch_type = body.branch_type !== undefined
+            ? safeTrim(body.branch_type) || (tier === 'CENTRAL_OFFICE' ? 'head_office' : 'local_branch')
+            : (tier === 'CENTRAL_OFFICE' ? 'head_office' : (current.branch_type || 'local_branch'));
           let parent_branch_id = body.parent_branch_id !== undefined ? toNullableInt(body.parent_branch_id) : toNullableInt(current.parent_branch_id);
 
           if (!name) {
@@ -7098,20 +7105,80 @@ export async function onRequest(context) {
             ward_number = null;
           }
 
-          const address = body.address || (current.address_json ? JSON.parse(current.address_json) : {});
-          const province = tier === 'CENTRAL_OFFICE' ? '' : (address.province || body.province || current.province || '');
-          const district = ['CENTRAL_OFFICE', 'PROVINCE_HUB'].includes(tier) ? '' : (address.district || body.district || current.district || '');
-          const municipality = ['CENTRAL_OFFICE', 'PROVINCE_HUB', 'DISTRICT_HUB'].includes(tier) ? '' : (address.municipality || body.municipality || current.municipality || '');
+          let currentAddr = {};
+          if (current.address_json) {
+            try { currentAddr = JSON.parse(current.address_json) || {}; } catch {}
+          }
+          const address = (body.address && typeof body.address === 'object') ? body.address : currentAddr;
+          const province = tier === 'CENTRAL_OFFICE' ? '' : (address.province ?? body.province ?? current.province ?? '');
+          const district = ['CENTRAL_OFFICE', 'PROVINCE_HUB'].includes(tier) ? '' : (address.district ?? body.district ?? current.district ?? '');
+          const municipality = ['CENTRAL_OFFICE', 'PROVINCE_HUB', 'DISTRICT_HUB'].includes(tier) ? '' : (address.municipality ?? body.municipality ?? current.municipality ?? '');
           const ward = tier === 'WARD_BRANCH' ? String(ward_number || address.ward || body.ward || current.ward || '') : '';
-          const tole = address.tole || body.tole || current.tole || '';
+          const tole = address.tole !== undefined ? safeTrim(address.tole) : (body.tole !== undefined ? safeTrim(body.tole) : (current.tole || ''));
           const address_json = JSON.stringify({ ...address, province, district, municipality, ward, tole });
           const staff_roles_json = body.staffRoles ? JSON.stringify(body.staffRoles) : (current.staff_roles_json || '[]');
           const staff_users_json = body.staffUsers ? JSON.stringify(body.staffUsers) : (current.staff_users_json || '[]');
 
+          // Bank Details (Optional — preserve existing if omitted from partial PATCH/PUT)
+          let currentBank = {};
+          if (current.bank_details_json) {
+            try { currentBank = JSON.parse(current.bank_details_json) || {}; } catch {}
+          }
+          const incomingBank = (body.bank_details && typeof body.bank_details === 'object') ? body.bank_details : null;
+          const bank_name = body.bank_name !== undefined
+            ? (safeTrim(body.bank_name) || null)
+            : incomingBank?.bank_name !== undefined
+            ? (safeTrim(incomingBank.bank_name) || null)
+            : (current.bank_name || currentBank.bank_name || null);
+          const bank_branch = body.bank_branch !== undefined
+            ? (safeTrim(body.bank_branch) || null)
+            : incomingBank?.branch_name !== undefined
+            ? (safeTrim(incomingBank.branch_name) || null)
+            : (current.bank_branch || currentBank.branch_name || null);
+          const account_number = body.account_number !== undefined
+            ? (safeTrim(body.account_number) || null)
+            : incomingBank?.account_number !== undefined
+            ? (safeTrim(incomingBank.account_number) || null)
+            : (current.account_number || currentBank.account_number || null);
+          const account_holder_name = body.account_holder_name !== undefined
+            ? (safeTrim(body.account_holder_name) || null)
+            : incomingBank?.account_holder_name !== undefined
+            ? (safeTrim(incomingBank.account_holder_name) || null)
+            : (current.account_holder_name || currentBank.account_holder_name || null);
+          const bank_details_json = JSON.stringify({
+            bank_name: bank_name || '',
+            branch_name: bank_branch || '',
+            account_number: account_number || '',
+            account_holder_name: account_holder_name || '',
+          });
+
+          // Documents (Optional — preserve existing if omitted from partial PATCH/PUT)
+          let currentDocs = {};
+          if (current.documents_json) {
+            try { currentDocs = JSON.parse(current.documents_json) || {}; } catch {}
+          }
+          const documents = (body.documents && typeof body.documents === 'object') ? body.documents : currentDocs;
+          const extractDocFile = (docVal, fallbackBody, fallbackCurr) => {
+            if (docVal !== undefined) {
+              if (typeof docVal === 'string') return docVal || null;
+              if (docVal && typeof docVal === 'object') return docVal.file || null;
+              return null;
+            }
+            if (fallbackBody !== undefined) return fallbackBody || null;
+            return fallbackCurr || null;
+          };
+          const doc_citizenship = extractDocFile(body.documents?.citizenship, body.doc_citizenship, current.doc_citizenship);
+          const doc_vat_pan = extractDocFile(body.documents?.vat_pan, body.doc_vat_pan, current.doc_vat_pan);
+          const doc_registration = extractDocFile(body.documents?.registration, body.doc_registration, current.doc_registration);
+          const doc_kyc = extractDocFile(body.documents?.kyc, body.doc_kyc, current.doc_kyc);
+          const doc_agreement = extractDocFile(body.documents?.agreement, body.doc_agreement, current.doc_agreement);
+          const documents_json = JSON.stringify(documents);
+
           const verified = body.verified !== undefined ? (body.verified ? 1 : 0) : (current.verified ?? 1);
           const verification_status = body.verification_status !== undefined ? body.verification_status : (current.verification_status || (verified ? 'verified' : 'pending'));
           const status = body.status !== undefined ? body.status : (verified ? 'active' : (current.status || 'pending_verification'));
-          let branch_code = body.branch_code !== undefined ? body.branch_code.trim().toUpperCase() : (current.branch_code || `RTC-BR-${String(branchId).padStart(3, '0')}`);
+          const incomingCode = body.branch_code !== undefined ? safeTrim(body.branch_code).toUpperCase() : '';
+          let branch_code = incomingCode || current.branch_code || `RTC-BR-${String(branchId).padStart(3, '0')}`;
 
           await db
             .prepare(`
@@ -7121,6 +7188,7 @@ export async function onRequest(context) {
                 name_np = ?,
                 tier = ?,
                 model_type = ?,
+                branch_type = ?,
                 parent_branch_id = ?,
                 phone = ?,
                 password = ?,
@@ -7138,6 +7206,17 @@ export async function onRequest(context) {
                 address_json = ?,
                 staff_roles_json = ?,
                 staff_users_json = ?,
+                bank_name = ?,
+                bank_branch = ?,
+                account_number = ?,
+                account_holder_name = ?,
+                bank_details_json = ?,
+                doc_citizenship = ?,
+                doc_vat_pan = ?,
+                doc_registration = ?,
+                doc_kyc = ?,
+                doc_agreement = ?,
+                documents_json = ?,
                 status = ?,
                 verified = ?,
                 verification_status = ?,
@@ -7150,6 +7229,7 @@ export async function onRequest(context) {
               name_np,
               tier,
               model_type,
+              branch_type,
               parent_branch_id,
               phone,
               password,
@@ -7167,11 +7247,22 @@ export async function onRequest(context) {
               address_json,
               staff_roles_json,
               staff_users_json,
+              bank_name,
+              bank_branch,
+              account_number,
+              account_holder_name,
+              bank_details_json,
+              doc_citizenship,
+              doc_vat_pan,
+              doc_registration,
+              doc_kyc,
+              doc_agreement,
+              documents_json,
               status,
               verified,
               verification_status,
               branchId,
-              cid
+              effectiveCompanyId
             )
             .run();
 
