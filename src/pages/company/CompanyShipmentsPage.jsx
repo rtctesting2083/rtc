@@ -326,26 +326,16 @@ export function CompanyShipmentsPage({ view }) {
       const res = await d1Api.checkOrderSequence(company?.id || 1);
       setSeqStatus(res);
       if (res?.is_sequential) {
-        alert(`✓ Sequential Order IDs Verified!\n\nAll ${res.total_unique_counts || res.total_shipments} orders in D1 are strictly sequential (IDs #1 to #${res.max_counter}) with no missing numbers in between.`);
+        alert(`✓ Sequential Order IDs Verified!\n\nAll ${res.total_unique_counts || res.total_shipments} orders in D1 are sequential (#1 to #${res.max_counter}).\nNext new order will be #${(res.max_counter || 0) + 1}.`);
       } else if (res?.gaps_count > 0) {
-        const confirmFix = window.confirm(
-          `⚠️ Order ID Sequence Gaps Detected in D1 Database!\n\n` +
-          `• Total Orders: ${res.total_unique_counts || res.total_shipments}\n` +
-          `• Missing Numbers: #${res.missing_counters.join(', #')}\n` +
-          `• Max Counter in DB: #${res.max_counter}\n\n` +
-          `Would you like to re-sequence all Order IDs in D1 now so they are strictly consecutive without any gaps?`
+        alert(
+          `ℹ️ Order ID Sequence Audit\n\n` +
+          `• Active Orders: ${res.total_unique_counts || res.total_shipments}\n` +
+          `• Deleted / Skipped Numbers: #${res.missing_counters.join(', #')}\n` +
+          `• Highest Counter in DB: #${res.max_counter}\n` +
+          `• Next New Order ID: #${(res.max_counter || 0) + 1}\n\n` +
+          `Note: Existing Order IDs are permanently locked and never renumbered so printed labels, customer records, wallet transactions, and 3PL/Upaya links always stay matched.`
         );
-        if (confirmFix) {
-          const fixRes = await d1Api.resequenceOrderIds(company?.id || 1);
-          if (fixRes?.success) {
-            alert(`✓ Success!\n\n${fixRes.message || 'All Order IDs have been re-sequenced consecutively in D1.'}`);
-            if (refreshData) refreshData();
-            loadDirectData();
-            checkSequence();
-          } else {
-            alert(`Could not resequence: ${fixRes?.error || 'Unknown error'}`);
-          }
-        }
       } else {
         alert('Order IDs checked. Current sequence is active.');
       }

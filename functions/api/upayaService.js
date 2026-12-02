@@ -1472,15 +1472,23 @@ export async function enrichOrdersWithUpayaTracking(db, rows = [], { isSingleLoo
       }
     }
 
-    // Match rows to links and identify stale non-final links to refresh live
+    // Match rows to links strictly (prioritize exact third_party_order_id, then internal_shipment_id, then ref match)
     const matchedPairs = rows.map((row) => {
       const trk = String(row.tracking_number || '').trim();
       const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
-      const link =
-        (row.third_party_order_id && byTrkCode.get(String(row.third_party_order_id).trim())) ||
-        (trk && (byRef.get(trk) || byRef.get(trkUnderscore) || byShipId.get(trk))) ||
-        (row.id && byShipId.get(String(row.id))) ||
-        null;
+      const byWaybill = row.third_party_order_id ? byTrkCode.get(String(row.third_party_order_id).trim()) : null;
+      const byId = row.id ? byShipId.get(String(row.id)) : null;
+      const byReference = trk ? (byRef.get(trk) || byRef.get(trkUnderscore) || byShipId.get(trk)) : null;
+
+      // Guard: if a link matched only by reference string, ensure it doesn't belong to a different shipment with a different waybill
+      let link = byWaybill || byId || null;
+      if (!link && byReference) {
+        const refShipId = String(byReference.internal_shipment_id || '').trim();
+        const isDifferentNumericId = /^\d+$/.test(refShipId) && row.id && refShipId !== String(row.id) && !row.third_party_order_id;
+        if (!isDifferentNumericId) {
+          link = byReference;
+        }
+      }
       return { row, link };
     });
 

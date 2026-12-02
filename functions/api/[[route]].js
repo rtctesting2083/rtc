@@ -40,21 +40,32 @@ export async function onRequest(context) {
       const d = String(now.getDate()).padStart(2, '0');
       const todayDateStr = `${y}${m}${d}`;
 
-      // Query all RTC- tracking numbers across all dates to find the highest global sequential counter
-      const [shipmentsRes, vendorOrdersRes] = await Promise.all([
+      // Query all RTC- tracking numbers across active orders, backups, and 3PL links to find the highest ever sequential counter
+      const [shipmentsRes, vendorOrdersRes, backupsRes, upayaLinksRes] = await Promise.all([
         dbInstance.prepare(
           "SELECT tracking_number FROM shipments WHERE company_id = ? AND tracking_number LIKE 'RTC-%' ORDER BY id DESC"
         ).bind(companyId).all().catch(() => ({ results: [] })),
         dbInstance.prepare(
           "SELECT tracking_number FROM vendor_order WHERE company_id = ? AND tracking_number LIKE 'RTC-%' ORDER BY id DESC"
-        ).bind(companyId).all().catch(() => ({ results: [] }))
+        ).bind(companyId).all().catch(() => ({ results: [] })),
+        dbInstance.prepare(
+          "SELECT tracking_number FROM shipments_backups WHERE company_id = ? AND tracking_number LIKE 'RTC-%' ORDER BY backup_id DESC"
+        ).bind(companyId).all().catch(() => ({ results: [] })),
+        dbInstance.prepare(
+          "SELECT order_reference_id AS tracking_number FROM upaya_shipment_links WHERE order_reference_id LIKE 'RTC%' ORDER BY id DESC"
+        ).all().catch(() => ({ results: [] })),
       ]);
 
       let maxCount = 0;
-      const combined = [...(shipmentsRes?.results || []), ...(vendorOrdersRes?.results || [])];
+      const combined = [
+        ...(shipmentsRes?.results || []),
+        ...(vendorOrdersRes?.results || []),
+        ...(backupsRes?.results || []),
+        ...(upayaLinksRes?.results || []),
+      ];
       for (const row of combined) {
         const num = (row.tracking_number || '').trim();
-        const match = num.match(/^RTC-\d{8}-(\d+)$/i);
+        const match = num.match(/^RTC[-_]\d{8}[-_](\d+)$/i);
         if (match) {
           const countPart = parseInt(match[1], 10);
           if (!isNaN(countPart) && countPart > maxCount) {
@@ -1436,123 +1447,17 @@ export async function onRequest(context) {
     }
 
     // 1e. Order Tracking Number Resequencer: POST /api/resequence-order-ids
+    // Permanently disabled for safety: existing Order IDs are immutable once issued so printed
+    // labels, vendor records, wallet ledger entries, and 3PL/Upaya links can never shift or mismatch.
     if (path === 'resequence-order-ids' || path === 'resequence-order-ids/') {
       if (method !== 'POST') {
         return jsonResponse({ error: 'Method not allowed' }, 405);
       }
-      const body = await request.json().catch(() => ({}));
-      const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
-
-      // Query all shipments sorted chronologically
-      const shipmentsRes = await db.prepare(
-        "SELECT id, tracking_number, created_at FROM shipments WHERE company_id = ? ORDER BY id ASC"
-      ).bind(cid).all().catch(() => ({ results: [] }));
-      const allShipments = shipmentsRes?.results || [];
-
-      // Query all vendor_orders
-      const vendorOrdersRes = await db.prepare(
-        "SELECT id, tracking_number, created_at FROM vendor_order WHERE company_id = ? ORDER BY id ASC"
-      ).bind(cid).all().catch(() => ({ results: [] }));
-      const allVendorOrders = vendorOrdersRes?.results || [];
-
-      const oldToNewMap = new Map();
-      let seq = 1;
-
-      for (const s of allShipments) {
-        const oldTrk = (s.tracking_number || '').trim();
-        if (!oldTrk) continue;
-
-        let datePart = '';
-        const match = oldTrk.match(/^RTC-(\d{8})-\d+$/i);
-        if (match) {
-          datePart = match[1];
-        } else {
-          const d = s.created_at ? new Date(s.created_at) : new Date();
-          const y = d.getFullYear();
-          const m = String(d.getMonth() + 1).padStart(2, '0');
-          const day = String(d.getDate()).padStart(2, '0');
-          datePart = `${y}${m}${day}`;
-        }
-
-        const newTrk = `RTC-${datePart}-${seq}`;
-        oldToNewMap.set(oldTrk, newTrk);
-        seq++;
-      }
-
-      for (const vo of allVendorOrders) {
-        const oldTrk = (vo.tracking_number || '').trim();
-        if (!oldTrk) continue;
-        if (!oldToNewMap.has(oldTrk)) {
-          let datePart = '';
-          const match = oldTrk.match(/^RTC-(\d{8})-\d+$/i);
-          if (match) {
-            datePart = match[1];
-          } else {
-            const d = vo.created_at ? new Date(vo.created_at) : new Date();
-            const y = d.getFullYear();
-            const m = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            datePart = `${y}${m}${day}`;
-          }
-          const newTrk = `RTC-${datePart}-${seq}`;
-          oldToNewMap.set(oldTrk, newTrk);
-          seq++;
-        }
-      }
-
-      // Safe Two-Phase Update to avoid UNIQUE collisions
-      // Phase 1: Update to temporary tracking number
-      const entriesToUpdate = [];
-      for (const [oldTrk, newTrk] of oldToNewMap.entries()) {
-        if (oldTrk !== newTrk) {
-          const tempTrk = `TMP-${Date.now()}-${Math.floor(Math.random() * 1000000)}-${oldTrk}`;
-          await db.prepare("UPDATE shipments SET tracking_number = ? WHERE tracking_number = ?").bind(tempTrk, oldTrk).run();
-          await db.prepare("UPDATE vendor_order SET tracking_number = ? WHERE tracking_number = ?").bind(tempTrk, oldTrk).run();
-          await db.prepare("UPDATE order_comments SET tracking_number = ? WHERE tracking_number = ?").bind(tempTrk, oldTrk).run();
-          entriesToUpdate.push({ oldTrk, newTrk, tempTrk });
-        }
-      }
-
-      // Phase 2: Update from temporary tracking number to final new tracking number
-      let updatedCount = 0;
-      for (const item of entriesToUpdate) {
-        await db.prepare("UPDATE shipments SET tracking_number = ? WHERE tracking_number = ?").bind(item.newTrk, item.tempTrk).run();
-        await db.prepare("UPDATE vendor_order SET tracking_number = ? WHERE tracking_number = ?").bind(item.newTrk, item.tempTrk).run();
-        await db.prepare("UPDATE order_comments SET tracking_number = ? WHERE tracking_number = ?").bind(item.newTrk, item.tempTrk).run();
-        updatedCount++;
-      }
-
-      // Phase 3: Update pickup_requests JSON lists
-      try {
-        const pickupReqs = await db.prepare("SELECT id, tracking_numbers_json FROM pickup_requests").all().catch(() => ({ results: [] }));
-        for (const pr of (pickupReqs?.results || [])) {
-          if (!pr.tracking_numbers_json) continue;
-          try {
-            const arr = JSON.parse(pr.tracking_numbers_json);
-            if (Array.isArray(arr) && arr.length > 0) {
-              let changed = false;
-              const mappedArr = arr.map((t) => {
-                const mapped = oldToNewMap.get(t);
-                if (mapped && mapped !== t) {
-                  changed = true;
-                  return mapped;
-                }
-                return t;
-              });
-              if (changed) {
-                await db.prepare("UPDATE pickup_requests SET tracking_numbers_json = ? WHERE id = ?").bind(JSON.stringify(mappedArr), pr.id).run();
-              }
-            }
-          } catch (ePr) {}
-        }
-      } catch (ePickup) {}
-
       return jsonResponse({
-        success: true,
-        message: `Order IDs successfully re-sequenced in D1. ${updatedCount} orders updated. Total orders: ${seq - 1}.`,
-        total_orders: seq - 1,
-        resequenced_count: updatedCount
-      });
+        success: false,
+        immutable: true,
+        error: 'Renumbering existing Order IDs is disabled to protect printed labels, customer records, wallet transactions, and 3PL/Upaya tracking links. New orders automatically continue sequentially from the highest counter.',
+      }, 400);
     }
 
     // 1f. Vendor-wise Shipment Report API: /api/vendor-wise-report or /api/reports/vendor-wise
