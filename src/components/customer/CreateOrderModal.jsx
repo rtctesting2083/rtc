@@ -114,7 +114,7 @@ export function CreateOrderModal({
     return list;
   }, [customers, portalType, effectiveBranchId]);
 
-  const [bookingType, setBookingType] = useState('vendor'); // 'vendor' | 'walk_in'
+  const [bookingType, setBookingType] = useState(() => (portalType === 'branch' ? 'walk_in' : 'vendor')); // 'vendor' | 'walk_in'
   const [selectedVendorId, setSelectedVendorId] = useState(() => {
     if (propCurrentCustomer?.id) return String(propCurrentCustomer.id);
     if (selectableVendors.length > 0) return String(selectableVendors[0].id);
@@ -991,24 +991,49 @@ export function CreateOrderModal({
                       <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
                         Booking For:
                       </span>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', fontWeight: 600, color: bookingType === 'vendor' ? '#dc2626' : '#475569' }}>
-                        <input
-                          type="radio"
-                          name="createOrderBookingType"
-                          checked={bookingType === 'vendor'}
-                          onChange={() => setBookingType('vendor')}
-                        />
-                        <span>👥 Registered Vendor</span>
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', fontWeight: 600, color: bookingType === 'walk_in' ? '#dc2626' : '#475569' }}>
-                        <input
-                          type="radio"
-                          name="createOrderBookingType"
-                          checked={bookingType === 'walk_in'}
-                          onChange={() => setBookingType('walk_in')}
-                        />
-                        <span>👤 Normal Customer (Walk-in)</span>
-                      </label>
+                      {portalType === 'branch' ? (
+                        <>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', fontWeight: 600, color: bookingType === 'walk_in' ? '#dc2626' : '#475569' }}>
+                            <input
+                              type="radio"
+                              name="createOrderBookingType"
+                              checked={bookingType === 'walk_in'}
+                              onChange={() => setBookingType('walk_in')}
+                            />
+                            <span>👤 Normal Customer (Walk-in)</span>
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', fontWeight: 600, color: bookingType === 'vendor' ? '#dc2626' : '#475569' }}>
+                            <input
+                              type="radio"
+                              name="createOrderBookingType"
+                              checked={bookingType === 'vendor'}
+                              onChange={() => setBookingType('vendor')}
+                            />
+                            <span>👥 Registered Vendor</span>
+                          </label>
+                        </>
+                      ) : (
+                        <>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', fontWeight: 600, color: bookingType === 'vendor' ? '#dc2626' : '#475569' }}>
+                            <input
+                              type="radio"
+                              name="createOrderBookingType"
+                              checked={bookingType === 'vendor'}
+                              onChange={() => setBookingType('vendor')}
+                            />
+                            <span>👥 Registered Vendor</span>
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer', fontWeight: 600, color: bookingType === 'walk_in' ? '#dc2626' : '#475569' }}>
+                            <input
+                              type="radio"
+                              name="createOrderBookingType"
+                              checked={bookingType === 'walk_in'}
+                              onChange={() => setBookingType('walk_in')}
+                            />
+                            <span>👤 Normal Customer (Walk-in)</span>
+                          </label>
+                        </>
+                      )}
                     </div>
 
                     {bookingType === 'vendor' ? (
