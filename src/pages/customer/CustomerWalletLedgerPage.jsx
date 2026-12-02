@@ -2066,7 +2066,7 @@ export function CustomerWalletLedgerPage() {
               </div>
             </div>
 
-            <div style={{ overflowX: 'auto' }}>
+            <div className="vendor-desktop-table-only" style={{ overflowX: 'auto' }}>
               <table
                 style={{
                   width: '100%',
@@ -2359,6 +2359,139 @@ export function CustomerWalletLedgerPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+
+            {/* Mobile Scannable Wallet Ledger Cards (< 768px) */}
+            <div className="vendor-mobile-cards-only" style={{ padding: '12px' }}>
+              <div
+                className="vendor-mcard"
+                style={{ background: '#f8fafc', borderColor: '#cbd5e1', padding: '12px 14px' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a' }}>
+                      {sortOrder === 'sequential' ? 'Opening Balance (B/F)' : 'Closing Balance (C/F)'}
+                    </div>
+                    <div className="vendor-mcard-subline">
+                      {sortOrder === 'sequential' ? `${appliedFilters.startDate} 12:00 AM` : `${appliedFilters.endDate} 11:59 PM`}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '15px', fontWeight: 800, color: '#003b73', whiteSpace: 'nowrap' }}>
+                    Rs. {(sortOrder === 'sequential' ? openingBalance : closingBalance).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </div>
+                </div>
+              </div>
+
+              {ledgerRows.map((row) => {
+                const isPositive = row.amount > 0;
+                const isNegative = row.amount < 0;
+                return (
+                  <div key={`mw-${row.id}`} className="vendor-mcard">
+                    <div className="vendor-mcard-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
+                          #{row.sn} • {row.transaction}
+                        </div>
+                        <div className="vendor-mcard-subline">{row.dateDisplay}</div>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '14.5px',
+                          fontWeight: 800,
+                          color: isPositive ? '#15803d' : isNegative ? '#dc2626' : '#475569',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {isPositive ? `+Rs. ${row.amount.toFixed(2)}` : `-Rs. ${Math.abs(row.amount).toFixed(2)}`}
+                      </div>
+                    </div>
+
+                    {row.referenceNumber && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenReferenceDetails(row)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            background: '#fef2f2',
+                            border: '1px solid #fecaca',
+                            borderRadius: '6px',
+                            padding: '6px 10px',
+                            minHeight: '36px',
+                            color: '#dc2626',
+                            fontFamily: 'monospace',
+                            fontWeight: 700,
+                            fontSize: '12.5px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <span>Ref: {row.referenceNumber}</span>
+                          <ExternalLink size={12} />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="vendor-mcard-meta-grid cols-3">
+                      <div className="vendor-mcard-metric">
+                        <span className="vendor-mcard-metric-label">COD</span>
+                        <span className="vendor-mcard-metric-val">
+                          {row.codAmount !== null && row.codAmount !== undefined ? row.codAmount : '—'}
+                        </span>
+                      </div>
+                      <div className="vendor-mcard-metric">
+                        <span className="vendor-mcard-metric-label">Del. Charge</span>
+                        <span className="vendor-mcard-metric-val">
+                          {row.deliveryCharge !== null && row.deliveryCharge !== undefined ? row.deliveryCharge : '—'}
+                        </span>
+                      </div>
+                      <div className="vendor-mcard-metric">
+                        <span className="vendor-mcard-metric-label">Balance</span>
+                        <span className="vendor-mcard-metric-val" style={{ color: '#003b73' }}>
+                          Rs. {row.currentBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {row.remarks && (
+                      <div className="vendor-mcard-subline">{row.remarks}</div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {ledgerRows.length === 0 && (
+                <div className="vendor-mcard-empty">
+                  <div style={{ fontWeight: 700, fontSize: '14px', color: '#0f172a', marginBottom: '4px' }}>
+                    {loading ? 'Loading wallet ledger...' : 'No Activity During Selected Period'}
+                  </div>
+                  {!loading && (
+                    <div style={{ fontSize: '12.5px' }}>
+                      Opening & Closing balance: Rs. {openingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div
+                className="vendor-mcard"
+                style={{ background: '#f8fafc', borderColor: '#cbd5e1', padding: '12px 14px' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a' }}>
+                      {sortOrder === 'sequential' ? 'Closing Balance (C/F)' : 'Opening Balance (B/F)'}
+                    </div>
+                    <div className="vendor-mcard-subline">
+                      {sortOrder === 'sequential' ? `${appliedFilters.endDate} 11:59 PM` : `${appliedFilters.startDate} 12:00 AM`}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '15px', fontWeight: 800, color: '#003b73', whiteSpace: 'nowrap' }}>
+                    Rs. {(sortOrder === 'sequential' ? closingBalance : openingBalance).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </>

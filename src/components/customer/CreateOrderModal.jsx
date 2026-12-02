@@ -1031,7 +1031,9 @@ export function CreateOrderModal({
                           </div>
                           <div>
                             <input
-                              type="text"
+                              type="tel"
+                              inputMode="tel"
+                              autoComplete="tel"
                               className="create-order-input"
                               placeholder="Sender Phone (98XXXXXXXX) *"
                               value={walkInSenderPhone}
@@ -1230,7 +1232,9 @@ export function CreateOrderModal({
                   </label>
                   <div className="create-order-input-wrap">
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
                       className="create-order-input"
                       placeholder="Enter Phone No."
                       value={receiverPhone}
@@ -1419,7 +1423,9 @@ export function CreateOrderModal({
                   </label>
                   <div className="create-order-input-wrap">
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
                       className="create-order-input"
                       placeholder="Enter Alternative Phone No."
                       value={altPhone}
@@ -1660,6 +1666,7 @@ export function CreateOrderModal({
                   <div className="create-order-input-wrap">
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       min="0.01"
                       max="99"
@@ -1683,6 +1690,7 @@ export function CreateOrderModal({
                   <div className="create-order-input-wrap">
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       min="0"
                       className="create-order-input"
@@ -1773,6 +1781,7 @@ export function CreateOrderModal({
                   <div className="create-order-input-wrap">
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       min="0"
                       className="create-order-input"
@@ -1881,6 +1890,7 @@ export function CreateOrderModal({
                       <div className="create-order-input-wrap">
                         <input
                           type="number"
+                          inputMode="decimal"
                           step="0.01"
                           min="0"
                           className="create-order-input"
@@ -1900,6 +1910,7 @@ export function CreateOrderModal({
                       <div className="create-order-input-wrap">
                         <input
                           type="number"
+                          inputMode="decimal"
                           step="0.1"
                           min="0"
                           className="create-order-input"
@@ -2112,6 +2123,27 @@ export function CreateOrderModal({
               </button>
             </div>
           </div>
+
+          {/* ── Sticky Mobile Live Summary & Primary Submit Bar (<= 767px Vendor Portal) ── */}
+          {!isCompanyAdmin && (
+            <div className="create-order-mobile-sticky-bar">
+              <div className="create-order-sticky-meta">
+                <span className="create-order-sticky-label">
+                  Delivery Fee{weight > 0 ? ` • ${weight} KG` : ''}
+                </span>
+                <span className="create-order-sticky-amount">
+                  NPR {totalPayable.toFixed(2)}
+                </span>
+              </div>
+              <button
+                type="submit"
+                className="create-order-sticky-btn"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? 'Submitting...' : (orderToEdit?.id ? 'Update Order' : 'Submit Order')}
+              </button>
+            </div>
+          )}
         </form>
     </div>
   );

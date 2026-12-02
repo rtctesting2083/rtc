@@ -504,8 +504,9 @@
   .cod-header-actions > button {
     flex: 1 1 auto;
     justify-content: center;
+    min-height: 44px;
     padding: 9px 12px;
-    font-size: 12.5px;
+    font-size: 13px;
   }
   .cod-card {
     padding: 14px 16px;
@@ -519,7 +520,9 @@
   }
   .btn-update-bank-modal {
     width: 100%;
+    min-height: 44px;
     text-align: center;
+    justify-content: center;
   }
   .cod-tabs-toolbar {
     gap: 10px;
@@ -530,13 +533,18 @@
     -webkit-overflow-scrolling: touch;
   }
   .tab-pill {
-    padding: 7px 12px;
-    font-size: 12px;
+    min-height: 42px;
+    padding: 8px 14px;
+    font-size: 12.5px;
   }
   .cod-search-box {
     width: 100%;
     max-width: 100%;
     flex: 1 1 100%;
+  }
+  .cod-search-input {
+    min-height: 44px;
+    font-size: 14px;
   }
   .cod-table {
     min-width: 680px;

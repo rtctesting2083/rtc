@@ -20,6 +20,8 @@ import {
   X,
   Truck,
   Copy,
+  Phone,
+  MapPin,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
@@ -775,12 +777,25 @@ export function CustomerOrdersPage() {
   // Filtered orders based on applied filters
   const displayOrders = useMemo(() => {
     return allOrders.filter((order) => {
-      // 0. Order ID search filter
+      // 0. Order ID / Name / Phone / Address / Reference search filter
       if (appliedFilters.orderId) {
         const qId = appliedFilters.orderId.toLowerCase().trim();
         const trk = String(order.tracking_number || '').toLowerCase();
         const refId = String(order.vendor_reference_id || '').toLowerCase();
-        if (!trk.includes(qId) && !refId.includes(qId)) {
+        const tpId = String(order.third_party_order_id || '').toLowerCase();
+        const rName = String(order.receiver_name || '').toLowerCase();
+        const rPhone = String(order.receiver_phone || '').toLowerCase();
+        const addr = String(order.formatted_address || order.delivery_address || '').toLowerCase();
+        const hub = String(order.destination_hub || '').toLowerCase();
+        if (
+          !trk.includes(qId) &&
+          !refId.includes(qId) &&
+          !tpId.includes(qId) &&
+          !rName.includes(qId) &&
+          !rPhone.includes(qId) &&
+          !addr.includes(qId) &&
+          !hub.includes(qId)
+        ) {
           return false;
         }
       }
@@ -905,10 +920,18 @@ export function CustomerOrdersPage() {
 
       // 6. Status filter
       if (appliedFilters.status !== 'all') {
-        if (
-          order.status_label?.toLowerCase() !== appliedFilters.status.toLowerCase()
-        )
-          return false;
+        const target = appliedFilters.status.toLowerCase();
+        const lbl = String(order.status_label || '').toLowerCase();
+        const rawSt = String(order.status || '').toLowerCase();
+        const directMatch = lbl === target;
+        const groupMatch =
+          (target === 'dispatched (in transit)' && (lbl.includes('transit') || lbl.includes('dispatched') || rawSt === 'in_transit')) ||
+          (target === 'out for delivery' && (lbl.includes('out for delivery') || lbl.includes('with rider') || rawSt === 'out_for_delivery')) ||
+          (target === 'delivered' && (lbl.includes('delivered') || rawSt === 'delivered')) ||
+          (target === 'follow up for return' && (lbl.includes('return') || rawSt === 'returned' || rawSt === 'failed')) ||
+          (target === 'pending' && (lbl === 'pending' || rawSt === 'pending')) ||
+          (target === 'cancelled' && (lbl.includes('cancel') || rawSt === 'cancelled'));
+        if (!directMatch && !groupMatch) return false;
       }
 
       // 5. Search / Batch filter from query parameters or search bar
@@ -2036,8 +2059,41 @@ export function CustomerOrdersPage() {
         )}
       </div>
 
-      {/* ── 3. Order Table Card (Matches Screenshot) ── */}
-      <div className="order-table-card">
+      {/* ── Mobile Quick Status Filter Pills (<= 767px) ── */}
+      <div className="vendor-status-pills-strip" role="tablist" aria-label="Quick order status filter">
+        {[
+          { value: 'all', label: 'All', count: allOrders.length },
+          { value: 'Pending', label: 'Pending' },
+          { value: 'Dispatched (In Transit)', label: 'In Transit' },
+          { value: 'Out for Delivery', label: 'Out for Delivery' },
+          { value: 'Delivered', label: 'Delivered' },
+          { value: 'Follow Up for Return', label: 'Return' },
+          { value: 'Cancelled', label: 'Cancelled' },
+        ].map((pill) => {
+          const isActive = (appliedFilters.status || 'all') === pill.value;
+          return (
+            <button
+              key={pill.value}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={`vendor-status-filter-pill ${isActive ? 'active' : ''}`}
+              onClick={() => {
+                setSelectedStatus(pill.value);
+                setAppliedFilters((prev) => ({ ...prev, status: pill.value }));
+              }}
+            >
+              <span>{pill.label}</span>
+              {typeof pill.count === 'number' && (
+                <span className="vendor-status-pill-count">{pill.count}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ── 3. Order Table Card (Desktop / Tablet >= 768px) ── */}
+      <div className="order-table-card vendor-desktop-table-only">
         <table className="order-table">
           <thead>
             <tr>
@@ -2334,6 +2390,201 @@ export function CustomerOrdersPage() {
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* ── 3b. Mobile Scannable Order Cards (< 768px) ── */}
+      <div className="vendor-mobile-cards-only">
+        {displayOrders.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '10px 14px',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: '10px',
+              fontSize: '13px',
+              fontWeight: 700,
+              color: '#334155',
+            }}
+          >
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', cursor: 'pointer', minHeight: '28px' }}>
+              <input
+                type="checkbox"
+                className="vendor-mcard-checkbox"
+                style={{ marginTop: 0 }}
+                checked={isAllSelected}
+                onChange={handleToggleSelectAll}
+              />
+              <span>Select All ({displayOrders.length})</span>
+            </label>
+            {selectedOrderIds.length > 0 && (
+              <span style={{ color: '#dc2626', fontSize: '12.5px' }}>
+                {selectedOrderIds.length} selected
+              </span>
+            )}
+          </div>
+        )}
+
+        {displayOrders.map((order) => {
+          const isSelected = selectedOrderIds.includes(order.id);
+          const canEdit = ['pending', 'pickup_requested'].includes(
+            String(order.rawShipment?.status || order.status || '').toLowerCase()
+          );
+
+          return (
+            <div key={`mcard-${order.id}`} className={`vendor-mcard ${isSelected ? 'selected' : ''}`}>
+              {/* Card Header: Checkbox + Order ID + Status Pill */}
+              <div className="vendor-mcard-head">
+                <div className="vendor-mcard-id-wrap">
+                  <input
+                    type="checkbox"
+                    className="vendor-mcard-checkbox"
+                    checked={isSelected}
+                    onChange={() => handleToggleRow(order.id)}
+                    aria-label={`Select order ${order.tracking_number}`}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <button
+                      type="button"
+                      className="vendor-mcard-id-btn"
+                      onClick={() => handleOpenDetail(order)}
+                    >
+                      {order.tracking_number}
+                    </button>
+                    {Boolean(order.vendor_reference_id && order.vendor_reference_id.trim()) && (
+                      <div className="vendor-mcard-subline">
+                        Ref: <b style={{ color: '#334155' }}>{order.vendor_reference_id}</b>
+                      </div>
+                    )}
+                    <div className="vendor-mcard-subline">{order.created_display || '—'}</div>
+                  </div>
+                </div>
+
+                <div className="vendor-mcard-status-wrap">
+                  <span className={`order-status-pill ${order.status_type}`}>
+                    {order.status_label}
+                  </span>
+                  <span className="order-status-date">{order.status_date}</span>
+                </div>
+              </div>
+
+              {/* Receiver Info & Address */}
+              <div className="vendor-mcard-section">
+                <div className="vendor-mcard-receiver-row">
+                  <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '14.5px' }}>
+                    {order.receiver_name || '—'}
+                  </span>
+                  {order.receiver_phone && (
+                    <a href={`tel:${order.receiver_phone}`} className="vendor-mcard-phone-link">
+                      <Phone size={13} />
+                      <span>{order.receiver_phone}</span>
+                    </a>
+                  )}
+                </div>
+                <div className="vendor-mcard-address">
+                  <MapPin size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: '4px', color: '#dc2626' }} />
+                  <strong style={{ color: '#0f172a' }}>{order.destination_hub || '—'}</strong>
+                  {(order.formatted_address || order.delivery_address) && (
+                    <span> — {order.formatted_address || order.delivery_address}</span>
+                  )}
+                </div>
+                {order.product_description && order.product_description !== '—' && (
+                  <div className="vendor-mcard-subline" style={{ color: '#334155' }}>
+                    Item: {order.product_description}
+                  </div>
+                )}
+              </div>
+
+              {/* Financial Strip: COD & Service Charge */}
+              <div className="vendor-mcard-meta-grid">
+                <div className="vendor-mcard-metric">
+                  <span className="vendor-mcard-metric-label">COD Amount</span>
+                  <span className="vendor-mcard-metric-val" style={{ color: '#15803d' }}>
+                    NPR {Number(order.cod_amount || 0).toLocaleString()}
+                  </span>
+                </div>
+                <div className="vendor-mcard-metric">
+                  <span className="vendor-mcard-metric-label">Delivery Charge</span>
+                  <span className="vendor-mcard-metric-val">
+                    NPR {Number(order.delivery_fee || 0).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              {/* Last Comment Preview */}
+              {order.last_comment && order.last_comment !== '-' && (
+                <div className="vendor-mcard-comment">
+                  <MessageSquare size={12} style={{ display: 'inline', verticalAlign: '-2px', marginRight: '5px', color: '#64748b' }} />
+                  {order.last_comment}
+                </div>
+              )}
+
+              {/* Thumb-Friendly 44px Actions */}
+              <div className="vendor-mcard-actions">
+                <button
+                  type="button"
+                  className="vendor-mcard-btn primary"
+                  onClick={() => handleOpenDetail(order)}
+                >
+                  <Eye size={15} />
+                  <span>View / Track</span>
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="vendor-mcard-btn amber"
+                    onClick={() => handleOpenEditOrder(order)}
+                  >
+                    <Edit2 size={14} />
+                    <span>Edit</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="vendor-mcard-btn"
+                  onClick={() => handlePrintSingle(order)}
+                  title="Print Shipping Label"
+                >
+                  <Printer size={15} />
+                  <span>Label</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {displayOrders.length === 0 && (
+          <div className="vendor-mcard-empty">
+            {loading ? (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                <Loader2 size={24} className="spin" color="var(--theme-color, #dc2626)" />
+                <span>Loading orders...</span>
+              </div>
+            ) : (
+              <div>
+                <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                  No orders found
+                </div>
+                <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '14px' }}>
+                  Try clearing filters or create a new order.
+                </div>
+                {typeof handleOpenCreateOrder === 'function' && (
+                  <button
+                    type="button"
+                    className="vendor-mcard-btn primary"
+                    onClick={handleOpenCreateOrder}
+                    style={{ width: '100%' }}
+                  >
+                    <Plus size={15} />
+                    <span>Create New Order</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Upaya Handover Modal Popup */}

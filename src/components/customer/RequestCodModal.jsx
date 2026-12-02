@@ -422,6 +422,7 @@ export function RequestCodModal({ currentCustomer, onClose, onSuccess }) {
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={accountNumber}
                 onChange={(e) => setAccountNumber(e.target.value)}
                 disabled={!isEditingBank}
@@ -588,6 +589,7 @@ export function RequestCodModal({ currentCustomer, onClose, onSuccess }) {
             justifyContent: 'flex-end',
             alignItems: 'center',
             gap: '12px',
+            flexWrap: 'wrap',
           }}
         >
           {onClose && (
@@ -598,11 +600,13 @@ export function RequestCodModal({ currentCustomer, onClose, onSuccess }) {
                 background: '#00bcd4',
                 color: '#ffffff',
                 border: 'none',
-                borderRadius: '6px',
-                padding: '8px 24px',
-                fontSize: '13px',
+                borderRadius: '8px',
+                minHeight: '44px',
+                padding: '10px 24px',
+                fontSize: '14px',
                 fontWeight: 600,
                 cursor: 'pointer',
+                flex: '1 1 120px',
                 transition: 'opacity 0.15s ease',
               }}
               onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.9')}
@@ -620,19 +624,22 @@ export function RequestCodModal({ currentCustomer, onClose, onSuccess }) {
               background: loading || loadingSummary || !isConfirmed || !details.trim() || !isBalanceAvailable ? '#93c5fd' : '#0052cc',
               color: '#ffffff',
               border: 'none',
-              borderRadius: '6px',
-              padding: '8px 26px',
-              fontSize: '13px',
+              borderRadius: '8px',
+              minHeight: '44px',
+              padding: '10px 26px',
+              fontSize: '14px',
               fontWeight: 600,
               cursor: loading || loadingSummary || !isConfirmed || !details.trim() || !isBalanceAvailable ? 'not-allowed' : 'pointer',
               transition: 'background 0.15s ease',
               display: 'inline-flex',
               alignItems: 'center',
+              justifyContent: 'center',
+              flex: '1 1 140px',
               gap: '6px',
             }}
           >
             {loading && <Loader2 size={14} className="animate-spin" />}
-            {loading ? 'Submitting...' : 'Submit'}
+            {loading ? 'Submitting...' : 'Submit COD Request'}
           </button>
         </div>
       </form>

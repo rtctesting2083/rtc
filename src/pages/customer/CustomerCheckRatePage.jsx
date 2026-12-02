@@ -304,6 +304,7 @@ export function CustomerCheckRatePage() {
               </label>
               <input
                 type="number"
+                inputMode="decimal"
                 min="0.1"
                 step="0.1"
                 value={weightKg}

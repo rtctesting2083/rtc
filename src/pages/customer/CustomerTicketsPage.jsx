@@ -366,7 +366,8 @@ export function CustomerTicketsPage() {
             </button>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <>
+          <div className="vendor-desktop-table-only" style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
               <thead>
                 <tr style={{ background: 'var(--bg-light, #f8fafc)', borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
@@ -495,6 +496,95 @@ export function CustomerTicketsPage() {
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Support Ticket Cards (< 768px) */}
+          <div className="vendor-mobile-cards-only" style={{ padding: '12px' }}>
+            {filteredTickets.map((t) => (
+              <div key={`mtk-${t.id}`} className="vendor-mcard" onClick={() => handleOpenTicketThread(t)} style={{ cursor: 'pointer' }}>
+                <div className="vendor-mcard-head">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--theme-color, #dc2626)' }}>
+                      {t.ticket_number}
+                    </div>
+                    <div className="vendor-mcard-subline">{fmtDate(t.created_at)}</div>
+                  </div>
+                  <div className="vendor-mcard-status-wrap">
+                    <span
+                      className="order-status-pill"
+                      style={{
+                        background:
+                          t.status === 'open'
+                            ? '#dcfce7'
+                            : t.status === 'in_progress'
+                            ? '#fef3c7'
+                            : '#e0f2fe',
+                        color:
+                          t.status === 'open'
+                            ? '#15803d'
+                            : t.status === 'in_progress'
+                            ? '#b45309'
+                            : '#0369a1',
+                      }}
+                    >
+                      {t.status === 'open' ? 'Open' : t.status === 'in_progress' ? 'In Progress' : 'Resolved'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="vendor-mcard-section">
+                  <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '14px' }}>{t.subject}</div>
+                  {t.tracking_number && (
+                    <div className="vendor-mcard-subline">
+                      Order Ref: <b style={{ color: '#0f172a' }}>{t.tracking_number}</b>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '3px 9px',
+                        borderRadius: '12px',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        background: t.ticket_type === 'Pickup Issue' ? '#fee2e2' : '#f1f5f9',
+                        color: t.ticket_type === 'Pickup Issue' ? '#dc2626' : '#475569',
+                      }}
+                    >
+                      {t.ticket_type === 'Pickup Issue' && <Truck size={12} />}
+                      {t.ticket_type}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        color: t.priority === 'urgent' ? '#b91c1c' : t.priority === 'high' ? '#d97706' : '#64748b',
+                      }}
+                    >
+                      Priority: {t.priority}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="vendor-mcard-actions">
+                  <button
+                    type="button"
+                    className="vendor-mcard-btn primary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenTicketThread(t);
+                    }}
+                  >
+                    <span>View Thread</span>
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          </>
         )}
       </div>
     </div>

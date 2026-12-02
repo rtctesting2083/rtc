@@ -3777,14 +3777,14 @@ body.night-mode .vendor-topbar-search-toggle {
     display: flex;
   }
   .vendor-nav-item {
-    min-height: 40px;
-    font-size: 13.5px;
-    padding: 9px 12px;
+    min-height: 44px;
+    font-size: 14px;
+    padding: 10px 12px;
   }
   .vendor-sub-item {
-    min-height: 38px;
-    font-size: 13px;
-    padding: 8px 10px;
+    min-height: 44px;
+    font-size: 13.5px;
+    padding: 9px 10px;
   }
 }
 
@@ -3813,8 +3813,8 @@ body.night-mode .vendor-topbar-search-toggle {
   }
   .vendor-topbar-search-toggle {
     display: inline-flex;
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     border: none;
     background: transparent;
     color: #0f172a;
@@ -3840,8 +3840,8 @@ body.night-mode .vendor-topbar-search-toggle {
     display: none;
   }
   .vendor-topbar-profile-btn {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     justify-content: center;
     background: transparent;
@@ -3890,6 +3890,7 @@ body.night-mode .vendor-topbar-search-toggle {
     gap: 10px;
   }
   .vendor-quick-action-card {
+    min-height: 48px;
     padding: 12px 12px;
     border-radius: 10px;
     border: 1px solid #e2e8f0;
@@ -4384,10 +4385,365 @@ body.night-mode .vendor-topbar-search-toggle {
     width: 100%;
     justify-content: center;
   }
+
+  /* ── Shared Vendor Portal Mobile Card Views & 44px Tap Targets (<= 767px) ── */
+  .vendor-desktop-table-only {
+    display: none !important;
+  }
+  .vendor-mobile-cards-only {
+    display: flex !important;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Thumb-friendly 44px minimum tap targets on mobile controls */
+  .vendor-order-filter-grid input,
+  .vendor-order-filter-btns > button,
+  .order-list-top-actions > button,
+  .order-detail-tab-btn,
+  .order-detail-close-btn,
+  .order-add-comment-btn,
+  .btn-comment-submit,
+  .vendor-quick-action-btn,
+  .vendor-mcard-btn {
+    min-height: 44px !important;
+  }
+
+  /* Badge & status pill wrapping on narrow screens */
+  .order-status-pill,
+  .badge-settled,
+  .badge-pending,
+  .badge-declined,
+  .badge-verified {
+    white-space: normal !important;
+    word-break: break-word;
+    line-height: 1.3;
+    text-align: center;
+  }
+
+  /* Mobile Horizontal Scrollable Quick Status Filter Pills */
+  .vendor-status-pills-strip {
+    display: flex !important;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 2px 10px;
+    margin-bottom: 10px;
+    scrollbar-width: none;
+  }
+  .vendor-status-pills-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .vendor-status-filter-pill {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+  .vendor-status-filter-pill.active {
+    background: #003b73;
+    border-color: #003b73;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 59, 115, 0.2);
+  }
+  .vendor-status-pill-count {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.08);
+    color: inherit;
+  }
+  .vendor-status-filter-pill.active .vendor-status-pill-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+  }
+
+  /* Native Mobile Data Cards */
+  .vendor-mcard {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+  .vendor-mcard.selected {
+    border-color: #dc2626;
+    background: #fffafa;
+  }
+  .vendor-mcard-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  .vendor-mcard-id-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .vendor-mcard-checkbox {
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+    flex-shrink: 0;
+    accent-color: #dc2626;
+    cursor: pointer;
+  }
+  .vendor-mcard-id-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--theme-color, #dc2626);
+    text-align: left;
+    cursor: pointer;
+    word-break: break-all;
+    line-height: 1.25;
+  }
+  .vendor-mcard-subline {
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 2px;
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .vendor-mcard-status-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+    flex-shrink: 0;
+    max-width: 46%;
+  }
+  .vendor-mcard-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13.5px;
+    color: #1e293b;
+  }
+  .vendor-mcard-receiver-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .vendor-mcard-phone-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #0369a1;
+    font-weight: 700;
+    font-size: 13px;
+    text-decoration: none;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+  }
+  .vendor-mcard-address {
+    font-size: 12.5px;
+    color: #475569;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+  .vendor-mcard-meta-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    background: #f8fafc;
+    border: 1px solid #eef2f6;
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .vendor-mcard-meta-grid.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .vendor-mcard-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .vendor-mcard-metric-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #64748b;
+  }
+  .vendor-mcard-metric-val {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f172a;
+    word-break: break-word;
+  }
+  .vendor-mcard-comment {
+    font-size: 12.5px;
+    color: #334155;
+    background: #f8fafc;
+    border-left: 3px solid #cbd5e1;
+    padding: 7px 10px;
+    border-radius: 0 6px 6px 0;
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .vendor-mcard-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .vendor-mcard-btn {
+    flex: 1 1 0;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .vendor-mcard-btn.primary {
+    background: #003b73;
+    border-color: #003b73;
+    color: #ffffff;
+  }
+  .vendor-mcard-btn.amber {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #b45309;
+  }
+  .vendor-mcard-btn.danger {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+  }
+  .vendor-mcard-empty {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 32px 18px;
+    text-align: center;
+    color: #64748b;
+  }
+
+  /* Mobile Sticky Submit Bar for Create Order Page */
+  .create-order-mobile-sticky-bar {
+    display: flex !important;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    z-index: 940;
+    background: rgba(255, 255, 255, 0.97);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 10px 14px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .customer-create-order-page-wrapper {
+    padding-bottom: 100px !important;
+  }
+  .create-order-sticky-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .create-order-sticky-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .create-order-sticky-amount {
+    font-size: 17px;
+    font-weight: 800;
+    color: #003b73;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .create-order-sticky-btn {
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: none;
+    background: #003b73;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    box-shadow: 0 4px 12px rgba(0, 59, 115, 0.25);
+  }
+  .create-order-sticky-btn:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+}
+
+/* Desktop defaults for mobile-only helpers */
+.vendor-mobile-cards-only,
+.vendor-status-pills-strip,
+.create-order-mobile-sticky-bar {
+  display: none;
 }
 
 /* ── Extra Small Mobile (<= 380px) ── */
 @media (max-width: 380px) {
+  .vendor-mcard-meta-grid.cols-3 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .vendor-mcard-actions {
+    flex-wrap: wrap;
+  }
   .vendor-global-topbar {
     padding: 0 12px;
   }

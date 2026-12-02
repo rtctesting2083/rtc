@@ -486,6 +486,35 @@ export function CustomerCodSettlementPage() {
         </div>
       </div>
 
+      {/* ── Scannable Mobile Net Balance Formula Card (< 768px) ── */}
+      <div className="vendor-mobile-cards-only" style={{ marginBottom: '14px' }}>
+        <div
+          className="vendor-mcard"
+          style={{
+            background: 'linear-gradient(135deg, #fffbeb 0%, #ffffff 100%)',
+            borderColor: '#fde68a',
+          }}
+        >
+          <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Available Payout Formula ({unsettledShipments.length} Unsettled Parcels)
+          </div>
+          <div className="vendor-mcard-meta-grid cols-3" style={{ background: '#ffffff', borderColor: '#fef3c7' }}>
+            <div className="vendor-mcard-metric">
+              <span className="vendor-mcard-metric-label">Gross COD</span>
+              <span className="vendor-mcard-metric-val" style={{ color: '#15803d' }}>{fmtMoney(pendingCodAmount)}</span>
+            </div>
+            <div className="vendor-mcard-metric">
+              <span className="vendor-mcard-metric-label">− Delivery Fee</span>
+              <span className="vendor-mcard-metric-val" style={{ color: '#dc2626' }}>- {fmtMoney(pendingDeliveryFees)}</span>
+            </div>
+            <div className="vendor-mcard-metric">
+              <span className="vendor-mcard-metric-label">= Net Available</span>
+              <span className="vendor-mcard-metric-val" style={{ color: '#003b73' }}>{fmtMoney(pendingNetPayout)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* ── Registered Bank Account Banner ── */}
       <div className="bank-account-banner">
         <div className="bank-banner-left">
@@ -619,7 +648,8 @@ export function CustomerCodSettlementPage() {
 
       {/* ── TAB 1: Settlement Statements / Reports ── */}
       {activeTab === 'statements' && (
-        <div className="cod-table-card">
+        <>
+        <div className="cod-table-card vendor-desktop-table-only">
           <div style={{ overflowX: 'auto' }}>
             <table className="cod-table">
               <thead>
@@ -711,11 +741,79 @@ export function CustomerCodSettlementPage() {
             </table>
           </div>
         </div>
+
+        {/* Mobile Cards for Tab 1: Statements */}
+        <div className="vendor-mobile-cards-only">
+          {filteredSettlements.length > 0 ? (
+            filteredSettlements.map((st) => (
+              <div key={`mst-${st.id || st.settlement_number}`} className="vendor-mcard">
+                <div className="vendor-mcard-head">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontFamily: 'monospace', fontSize: '14.5px', fontWeight: 800, color: '#dc2626', wordBreak: 'break-all' }}>
+                      {st.settlement_number}
+                    </div>
+                    <div className="vendor-mcard-subline">{fmtDate(st.settled_at)}</div>
+                  </div>
+                  <span className="badge-settled">
+                    <CheckCircle2 size={12} /> Settled
+                  </span>
+                </div>
+
+                <div className="vendor-mcard-section">
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>
+                    {st.payment_method || 'Bank Transfer'} • {st.parcels_count || (Array.isArray(st.shipment_ids) ? st.shipment_ids.length : 1)} parcel(s)
+                  </div>
+                  <div className="vendor-mcard-subline" style={{ fontFamily: 'monospace' }}>
+                    Ref: {st.payment_reference || 'TXN-SETTLE'}
+                  </div>
+                </div>
+
+                <div className="vendor-mcard-meta-grid cols-3">
+                  <div className="vendor-mcard-metric">
+                    <span className="vendor-mcard-metric-label">Gross COD</span>
+                    <span className="vendor-mcard-metric-val" style={{ color: '#15803d' }}>{fmtMoney(st.total_cod)}</span>
+                  </div>
+                  <div className="vendor-mcard-metric">
+                    <span className="vendor-mcard-metric-label">Fee Deducted</span>
+                    <span className="vendor-mcard-metric-val" style={{ color: '#dc2626' }}>- {fmtMoney(st.delivery_charges_deducted)}</span>
+                  </div>
+                  <div className="vendor-mcard-metric">
+                    <span className="vendor-mcard-metric-label">Net Paid</span>
+                    <span className="vendor-mcard-metric-val" style={{ color: '#003b73' }}>{fmtMoney(st.net_payable)}</span>
+                  </div>
+                </div>
+
+                <div className="vendor-mcard-actions">
+                  <button
+                    type="button"
+                    className="vendor-mcard-btn primary"
+                    onClick={() => handleOpenReport(st)}
+                  >
+                    <Eye size={15} />
+                    <span>Details Report</span>
+                  </button>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="vendor-mcard-empty">
+              <FileText size={32} className="empty-table-icon" />
+              <div className="empty-table-title">No Settlement Statements Found</div>
+              <div style={{ fontSize: '13px' }}>
+                {mySettlements.length === 0
+                  ? 'Detailed settlement statements will appear here once payouts are processed.'
+                  : 'No statements match your search criteria.'}
+              </div>
+            </div>
+          )}
+        </div>
+        </>
       )}
 
       {/* ── TAB 2: My COD Payout Requests ── */}
       {activeTab === 'requests' && (
-        <div className="cod-table-card">
+        <>
+        <div className="cod-table-card vendor-desktop-table-only">
           <div style={{ overflowX: 'auto' }}>
             <table className="cod-table">
               <thead>
@@ -817,6 +915,91 @@ export function CustomerCodSettlementPage() {
             </table>
           </div>
         </div>
+
+        {/* Mobile Cards for Tab 2: COD Payout Requests */}
+        <div className="vendor-mobile-cards-only">
+          {filteredRequests.length > 0 ? (
+            filteredRequests.map((r) => {
+              const isSettled = r.status === 'settled';
+              const isRejected = r.status === 'rejected';
+              return (
+                <div key={`mreq-${r.id || r.request_number}`} className="vendor-mcard">
+                  <div className="vendor-mcard-head">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontFamily: 'monospace', fontSize: '14.5px', fontWeight: 800, color: '#dc2626', wordBreak: 'break-all' }}>
+                        {r.request_number}
+                      </div>
+                      <div className="vendor-mcard-subline">
+                        {fmtDate(r.created_at)} • {r.parcels_count || (r.shipment_ids || []).length} parcel(s)
+                      </div>
+                    </div>
+                    <div className="vendor-mcard-status-wrap">
+                      {isSettled ? (
+                        <span className="badge-settled">
+                          <CheckCircle2 size={12} /> Settled
+                        </span>
+                      ) : isRejected ? (
+                        <span className="badge-declined">
+                          <XCircle size={12} /> Declined
+                        </span>
+                      ) : (
+                        <span className="badge-pending">
+                          <Clock size={12} /> Pending
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="vendor-mcard-meta-grid cols-3">
+                    <div className="vendor-mcard-metric">
+                      <span className="vendor-mcard-metric-label">Gross COD</span>
+                      <span className="vendor-mcard-metric-val" style={{ color: '#15803d' }}>{fmtMoney(r.gross_cod)}</span>
+                    </div>
+                    <div className="vendor-mcard-metric">
+                      <span className="vendor-mcard-metric-label">Delivery Fee</span>
+                      <span className="vendor-mcard-metric-val" style={{ color: '#dc2626' }}>- {fmtMoney(r.delivery_charges_deducted)}</span>
+                    </div>
+                    <div className="vendor-mcard-metric">
+                      <span className="vendor-mcard-metric-label">Net Payout</span>
+                      <span className="vendor-mcard-metric-val" style={{ color: '#003b73' }}>{fmtMoney(r.requested_amount)}</span>
+                    </div>
+                  </div>
+
+                  {r.vendor_notes && (
+                    <div className="vendor-mcard-comment">
+                      <b>Note:</b> {r.vendor_notes}
+                    </div>
+                  )}
+
+                  <div className="vendor-mcard-subline" style={{ paddingTop: '4px', borderTop: '1px solid #f1f5f9' }}>
+                    {isSettled ? (
+                      <span style={{ color: '#059669', fontWeight: 600 }}>
+                        Paid via {r.payment_method || 'Bank Transfer'} • Ref: {r.payment_reference || '—'}
+                      </span>
+                    ) : isRejected ? (
+                      <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                        Reason: {r.admin_notes || 'Declined'}
+                      </span>
+                    ) : (
+                      <span>Awaiting admin disbursement</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="vendor-mcard-empty">
+              <Send size={32} className="empty-table-icon" />
+              <div className="empty-table-title">No COD Requests Found</div>
+              <div style={{ fontSize: '13px', marginBottom: '12px' }}>
+                {myCodRequests.length === 0
+                  ? 'Tap "+ Request COD Payout" above to request bank disbursement.'
+                  : 'No COD requests match your search criteria.'}
+              </div>
+            </div>
+          )}
+        </div>
+        </>
       )}
 
       {/* ── TAB 3: Delivered Parcels Awaiting Settlement ── */}
@@ -876,7 +1059,7 @@ export function CustomerCodSettlementPage() {
             )}
           </div>
 
-          <div className="cod-table-card">
+          <div className="cod-table-card vendor-desktop-table-only">
             <div style={{ overflowX: 'auto' }}>
               <table className="cod-table">
                 <thead>
@@ -984,6 +1167,111 @@ export function CustomerCodSettlementPage() {
                 )}
               </table>
             </div>
+          </div>
+
+          {/* Mobile Cards for Tab 3: Delivered Parcels Awaiting Settlement */}
+          <div className="vendor-mobile-cards-only">
+            {filteredUnsettled.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '10px 14px',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '10px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: '#334155',
+                }}
+              >
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    className="vendor-mcard-checkbox"
+                    style={{ marginTop: 0 }}
+                    checked={unsettledShipments.length > 0 && selectedShipmentIds.length === unsettledShipments.length}
+                    onChange={handleSelectAllUnsettled}
+                  />
+                  <span>Select All ({filteredUnsettled.length})</span>
+                </label>
+                <span style={{ color: '#003b73' }}>Net: {fmtMoney(selectedShipmentIds.length > 0 ? selectedNet : pendingNetPayout)}</span>
+              </div>
+            )}
+
+            {filteredUnsettled.length > 0 ? (
+              filteredUnsettled.map((s) => {
+                const cod = Number(s.cod_amount) || 0;
+                const fee = Number(s.delivery_fee) || 0;
+                const net = Math.max(0, cod - fee);
+                const isRequested = s.cod_settlement_status === 'requested';
+                const isChecked = selectedShipmentIds.includes(s.id);
+
+                return (
+                  <div key={`mun-${s.id}`} className={`vendor-mcard ${isChecked ? 'selected' : ''}`}>
+                    <div className="vendor-mcard-head">
+                      <div className="vendor-mcard-id-wrap">
+                        <input
+                          type="checkbox"
+                          className="vendor-mcard-checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleSelectShipment(s.id)}
+                          aria-label={`Select parcel ${s.tracking_number}`}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontFamily: 'monospace', fontSize: '14.5px', fontWeight: 800, color: '#dc2626', wordBreak: 'break-all' }}>
+                            {s.tracking_number}
+                          </div>
+                          <div className="vendor-mcard-subline">
+                            Delivered: {fmtDate(s.delivered_at || s.created_at)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="vendor-mcard-status-wrap">
+                        {isRequested ? (
+                          <span className="badge-pending">Requested</span>
+                        ) : (
+                          <span className="badge-pending" style={{ background: '#ecfdf5', color: '#047857' }}>
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="vendor-mcard-section">
+                      <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                        {s.receiver_name} {s.receiver_phone ? `• ${s.receiver_phone}` : ''}
+                      </div>
+                      <div className="vendor-mcard-address">{s.delivery_address || '—'}</div>
+                    </div>
+
+                    <div className="vendor-mcard-meta-grid cols-3">
+                      <div className="vendor-mcard-metric">
+                        <span className="vendor-mcard-metric-label">COD</span>
+                        <span className="vendor-mcard-metric-val" style={{ color: '#15803d' }}>{fmtMoney(cod)}</span>
+                      </div>
+                      <div className="vendor-mcard-metric">
+                        <span className="vendor-mcard-metric-label">− Fee</span>
+                        <span className="vendor-mcard-metric-val" style={{ color: '#dc2626' }}>- {fmtMoney(fee)}</span>
+                      </div>
+                      <div className="vendor-mcard-metric">
+                        <span className="vendor-mcard-metric-label">Est. Net</span>
+                        <span className="vendor-mcard-metric-val" style={{ color: '#003b73' }}>{fmtMoney(net)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="vendor-mcard-empty">
+                <CheckCircle2 size={32} className="empty-table-icon" style={{ color: '#10b981', opacity: 0.85 }} />
+                <div className="empty-table-title">All Delivered Parcels Settled</div>
+                <div style={{ fontSize: '13px' }}>
+                  No pending deliveries waiting for payout.
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

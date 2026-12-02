@@ -184,6 +184,7 @@ export function VendorMakePaymentModal({ currentCustomer, onClose }) {
             </label>
             <input
               type="number"
+              inputMode="decimal"
               min="10"
               step="1"
               value={amount}

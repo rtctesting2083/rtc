@@ -78,8 +78,8 @@ export function CustomerInvoicesPage() {
         </div>
       </div>
 
-      {/* ── Invoices Table ── */}
-      <div style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+      {/* ── Invoices Table (Desktop / Tablet >= 768px) ── */}
+      <div className="vendor-desktop-table-only" style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
         <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '13px' }}>
           <thead>
             <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: '12px' }}>
@@ -193,6 +193,78 @@ export function CustomerInvoicesPage() {
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* ── Mobile Scannable Tax Invoice Cards (< 768px) ── */}
+      <div className="vendor-mobile-cards-only">
+        {myInvoices.map((inv) => {
+          const isCancelled = inv.is_cancelled === 1;
+          return (
+            <div key={`minv-${inv.id}`} className="vendor-mcard" style={{ background: isCancelled ? '#fff5f5' : '#ffffff' }}>
+              <div className="vendor-mcard-head">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontFamily: 'monospace', fontSize: '14.5px', fontWeight: 800, color: '#dc2626', wordBreak: 'break-all' }}>
+                    {inv.invoice_number}
+                  </div>
+                  <div className="vendor-mcard-subline" style={{ color: '#059669', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <ShieldCheck size={12} /> IRD CBMS Synced
+                  </div>
+                </div>
+                <div className="vendor-mcard-status-wrap">
+                  {isCancelled ? (
+                    <span className="badge-declined">Cancelled</span>
+                  ) : (
+                    <span className="badge-settled">Paid</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="vendor-mcard-section">
+                <div style={{ fontSize: '13px', color: '#334155' }}>
+                  <b>{inv.invoice_date_bs || '2083-07-20'} BS</b> ({inv.invoice_date_ad || (inv.created_at || '').slice(0, 10)} AD)
+                </div>
+                <div className="vendor-mcard-subline" style={{ fontFamily: 'monospace' }}>
+                  PAN: <b>{inv.buyer_pan || currentCustomer?.pan_number || 'Consumer'}</b>
+                </div>
+              </div>
+
+              <div className="vendor-mcard-meta-grid cols-3">
+                <div className="vendor-mcard-metric">
+                  <span className="vendor-mcard-metric-label">Taxable</span>
+                  <span className="vendor-mcard-metric-val">{fmtMoney(inv.taxable_amount || inv.subtotal)}</span>
+                </div>
+                <div className="vendor-mcard-metric">
+                  <span className="vendor-mcard-metric-label">13% VAT</span>
+                  <span className="vendor-mcard-metric-val" style={{ color: '#dc2626' }}>{fmtMoney(inv.vat_amount || inv.tax_amount)}</span>
+                </div>
+                <div className="vendor-mcard-metric">
+                  <span className="vendor-mcard-metric-label">Total Paid</span>
+                  <span className="vendor-mcard-metric-val" style={{ color: '#003b73' }}>{fmtMoney(inv.total_amount)}</span>
+                </div>
+              </div>
+
+              <div className="vendor-mcard-actions">
+                <button
+                  type="button"
+                  className="vendor-mcard-btn primary"
+                  onClick={() => handleViewInvoice(inv)}
+                >
+                  <Printer size={15} />
+                  <span>Print Tax Invoice</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {myInvoices.length === 0 && (
+          <div className="vendor-mcard-empty">
+            <div className="empty-table-title">No Tax Invoices Yet</div>
+            <div style={{ fontSize: '13px' }}>
+              Invoices for your completed parcel deliveries will appear here.
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
