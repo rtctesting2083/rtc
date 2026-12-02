@@ -4191,21 +4191,27 @@ body.night-mode .vendor-topbar-search-toggle {
     max-width: 92%;
   }
 
-  /* ── Create Order Mobile Card-Per-Field Layout (Matching Screenshot 2) ── */
+  /* ── Create Order Mobile Card-Per-Field Layout (Matching Reference Screenshots 1–9) ── */
   .customer-create-order-page-wrapper {
-    padding: 12px 12px 28px;
+    padding: 12px 12px 24px;
+    background: #f8fafc;
+  }
+  .create-order-grid-wrapper {
+    gap: 16px;
   }
   .create-order-card {
     padding: 14px;
     border-radius: 12px;
+    border: 1px solid #e8ecf2;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
   }
-  .create-order-side-card {
-    padding: 16px;
-    border-radius: 12px;
+  .create-order-card.parcel-details-card {
+    margin-top: 16px !important;
   }
   .create-order-card-title {
     font-size: 18px;
-    margin-bottom: 14px;
+    font-weight: 700;
+    margin: 2px 2px 14px;
   }
   .create-order-form-body {
     gap: 14px;
@@ -4214,37 +4220,158 @@ body.night-mode .vendor-topbar-search-toggle {
     grid-template-columns: 1fr;
     gap: 0;
     background: #ffffff;
-    border: 1px solid #e2e8f0;
+    border: 1px solid #e8ecf2;
     border-radius: 10px;
     overflow: visible;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
   }
   .create-order-label {
     background: #f8fafc;
-    padding: 11px 14px;
-    border-bottom: 1px solid #f1f5f9;
+    padding: 12px 15px !important;
+    border-bottom: 1px solid #eef2f6;
     border-radius: 10px 10px 0 0;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 500;
     color: #475569;
+    line-height: 1.3;
     margin: 0;
   }
   .create-order-input-wrap {
-    padding: 12px 14px;
+    padding: 13px 15px;
     background: #ffffff;
     border-radius: 0 0 10px 10px;
+  }
+  .address-mode-toggle-btns {
+    width: 100%;
+  }
+  .address-mode-toggle-btns > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 7px 10px !important;
+    font-size: 12px !important;
+    white-space: nowrap;
   }
   .create-order-input,
   .create-order-select,
   .branch-combobox-trigger,
   .branch-lookup-input {
-    height: 44px;
+    height: 46px;
+    padding: 8px 14px;
     border-radius: 8px;
-    border-color: #e2e8f0;
+    border: 1px solid #dde3ec;
     font-size: 15px !important;
   }
-  .create-order-textarea,
+  .create-order-textarea {
+    min-height: 104px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid #dde3ec;
+    font-size: 15px !important;
+  }
   .branch-combobox-input {
     font-size: 15px !important;
+  }
+  .branch-combobox-selected-text,
+  .branch-placeholder {
+    font-size: 14.5px;
+  }
+  .branch-combobox-menu {
+    z-index: 220;
+    border-radius: 10px;
+  }
+  .branch-combobox-list {
+    max-height: 260px;
+  }
+  .branch-combobox-option {
+    padding: 11px 14px;
+  }
+  .create-order-help-text {
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 8px;
+    line-height: 1.45;
+  }
+  /* Promo Code Input + Detached Rounded Check Button (Screenshots 3, 6, 7) */
+  .promo-input-group {
+    gap: 10px;
+  }
+  .promo-input {
+    border-radius: 8px !important;
+    border-right: 1px solid #dde3ec !important;
+  }
+  .btn-apply-promo-blue {
+    width: 46px;
+    height: 46px;
+    border-radius: 8px !important;
+    background: #0284c7;
+    border-color: #0284c7;
+  }
+  /* Branch Lookup & Order Summary #1 Cards (Screenshots 8 & 9) */
+  .create-order-side-col {
+    gap: 16px;
+  }
+  .create-order-side-card {
+    padding: 18px 16px;
+    border-radius: 12px;
+    border: 1px solid #e8ecf2;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  }
+  .branch-lookup-head {
+    margin-bottom: 8px;
+    gap: 10px;
+  }
+  .branch-lookup-title {
+    font-size: 16px;
+  }
+  .area-search-pill {
+    background: #475569;
+    color: #ffffff;
+    font-size: 11.5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    box-shadow: none;
+  }
+  .branch-lookup-sub {
+    font-size: 12.5px;
+    margin-bottom: 12px;
+  }
+  .order-summary-title {
+    font-size: 17px;
+    margin-bottom: 14px;
+  }
+  .summary-data-table {
+    gap: 0;
+  }
+  .summary-data-row {
+    padding: 11px 0;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 14px;
+  }
+  .summary-data-row:last-child {
+    border-bottom: none;
+  }
+  .summary-divider-line {
+    height: 2px;
+    background: #f97316;
+    margin: 10px 0 16px;
+  }
+  .summary-total-row {
+    margin-bottom: 20px;
+  }
+  .summary-total-label {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
+  .summary-total-val {
+    font-size: 21px;
+    font-weight: 800;
+  }
+  .btn-submit-order-navy {
+    height: 48px;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 700;
   }
   .order-created-success-panel {
     padding: 20px 14px;

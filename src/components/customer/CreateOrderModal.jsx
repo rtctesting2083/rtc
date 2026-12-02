@@ -942,8 +942,8 @@ export function CreateOrderModal({
           {/* ════════ LEFT COLUMN: Main Form & Parcel Details ════════ */}
           <div className="create-order-main-col">
             {/* ── CARD 1: Create New Order ── */}
-            <div className="create-order-card">
-              <h2 className="create-order-card-title">Create New Order</h2>
+            <div className="create-order-card primary-order-card">
+              <h2 className="create-order-card-title primary-order-title">Create New Order</h2>
 
               <div className="create-order-form-body">
                 {/* 0. Sender & Booking For (Admin & Branch Portals) */}
@@ -1096,22 +1096,23 @@ export function CreateOrderModal({
 
                 {/* 3. Address / Landmark with Nepal Address Filter */}
                 <div className="create-order-row" style={{ alignItems: 'flex-start' }}>
-                  <label className="create-order-label" style={{ paddingTop: '8px' }}>
+                  <label className="create-order-label">
                     Address/Landmark <span className="req">*</span>
                   </label>
                   <div className="create-order-input-wrap">
                     {/* Toggle button between Nepal Address Filter and Direct Input */}
                     <div
+                      className="address-mode-toggle-row"
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        marginBottom: '8px',
+                        marginBottom: '10px',
                         gap: '8px',
                         flexWrap: 'wrap',
                       }}
                     >
-                      <div style={{ display: 'flex', gap: '6px' }}>
+                      <div className="address-mode-toggle-btns" style={{ display: 'flex', gap: '6px' }}>
                         <button
                           type="button"
                           onClick={() => {
@@ -1342,6 +1343,7 @@ export function CreateOrderModal({
                                 right: 0,
                                 top: '34px',
                                 width: '250px',
+                                maxWidth: 'calc(100vw - 56px)',
                                 background: '#ffffff',
                                 border: '1px solid #cbd5e1',
                                 borderRadius: '10px',
@@ -1725,7 +1727,7 @@ export function CreateOrderModal({
             </div>
 
             {/* ── CARD 2: Parcel Details ── */}
-            <div className="create-order-card" style={{ marginTop: '20px' }}>
+            <div className="create-order-card parcel-details-card" style={{ marginTop: '20px' }}>
               <h2 className="create-order-card-title parcel-title">
                 <span className="parcel-icon">📦</span> Parcel Details
               </h2>
@@ -1806,6 +1808,9 @@ export function CreateOrderModal({
                       borderTop: '1px solid #e2e8f0',
                       paddingTop: '20px',
                       marginTop: '20px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '14px',
                     }}
                   >
                     <div
