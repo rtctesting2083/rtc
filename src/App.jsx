@@ -74,6 +74,7 @@ import { BranchCodSettlementPage } from './pages/branch/BranchCodSettlementPage'
 import { BranchRidersPage } from './pages/branch/BranchRidersPage';
 import { BranchVendorsPage } from './pages/branch/BranchVendorsPage';
 import { BranchProfilePage } from './pages/branch/BranchProfilePage';
+import { BranchDocumentsPage } from './pages/branch/BranchDocumentsPage';
 import { BranchUserManagementPage } from './pages/branch/BranchUserManagementPage';
 import { BranchNoticesPage } from './pages/branch/BranchNoticesPage';
 
@@ -248,6 +249,10 @@ export function App() {
                   <Route path="gps/live" element={<CompanyGpsLiveMapPage />} />
                   <Route path="gps/reports" element={<CompanyGpsReportsPage />} />
                   <Route path="profile" element={<BranchProfilePage />} />
+                  <Route path="documents" element={<BranchDocumentsPage />} />
+                  <Route path="my-documents" element={<Navigate to="../documents" replace />} />
+                  <Route path="terms" element={<CustomerTermsPage />} />
+                  <Route path="terms-and-conditions" element={<Navigate to="../terms" replace />} />
                   <Route path="commission-wallet" element={<BranchCommissionWalletPage />} />
                   <Route path="wallet" element={<BranchCommissionWalletPage />} />
                   <Route path="users" element={<BranchUserManagementPage />} />
