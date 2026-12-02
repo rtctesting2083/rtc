@@ -102,22 +102,44 @@ export function CreateOrderModal({
   }, [productCategories]);
 
   // Sender / Booking For State (Supports Vendor Portal, Admin Portal & Branch Portal)
+  const effectiveBranchId = branchId || (portalType === 'branch' ? session?.branchId : null);
+
+  // On Branch Portal, only display vendors belonging to / created by this branch
+  const selectableVendors = useMemo(() => {
+    const list = customers || [];
+    if (portalType === 'branch') {
+      if (!effectiveBranchId) return [];
+      return list.filter((c) => Number(c.branch_id) === Number(effectiveBranchId));
+    }
+    return list;
+  }, [customers, portalType, effectiveBranchId]);
+
   const [bookingType, setBookingType] = useState('vendor'); // 'vendor' | 'walk_in'
   const [selectedVendorId, setSelectedVendorId] = useState(() => {
     if (propCurrentCustomer?.id) return String(propCurrentCustomer.id);
-    if (customers?.length > 0) return String(customers[0].id);
-    return '1';
+    if (selectableVendors.length > 0) return String(selectableVendors[0].id);
+    return '';
   });
   const [walkInSenderName, setWalkInSenderName] = useState('');
   const [walkInSenderPhone, setWalkInSenderPhone] = useState('');
 
+  // Keep selectedVendorId strictly aligned with selectableVendors (especially for Branch Portal)
+  useEffect(() => {
+    if (propCurrentCustomer?.id) return;
+    if (bookingType !== 'vendor') return;
+    const exists = selectableVendors.some((v) => String(v.id) === String(selectedVendorId));
+    if (!exists) {
+      setSelectedVendorId(selectableVendors.length > 0 ? String(selectableVendors[0].id) : '');
+    }
+  }, [selectableVendors, selectedVendorId, bookingType, propCurrentCustomer?.id]);
+
   const effectiveCustomer = useMemo(() => {
     if (propCurrentCustomer) return propCurrentCustomer;
     if (bookingType === 'vendor') {
-      return (customers || []).find((c) => String(c.id) === String(selectedVendorId)) || customers[0] || null;
+      return selectableVendors.find((c) => String(c.id) === String(selectedVendorId)) || null;
     }
     return null;
-  }, [propCurrentCustomer, bookingType, selectedVendorId, customers]);
+  }, [propCurrentCustomer, bookingType, selectedVendorId, selectableVendors]);
 
   // Form State
   const [senderBranchId, setSenderBranchId] = useState(() => {
@@ -645,6 +667,14 @@ export function CreateOrderModal({
     if (isSubmitting) return;
     setFormError('');
 
+    if ((portalType === 'branch' || portalType === 'company') && bookingType === 'vendor' && !effectiveCustomer) {
+      setFormError(
+        portalType === 'branch'
+          ? 'Please select a registered vendor created by your branch, or switch to Normal Customer (Walk-in).'
+          : 'Please select a Registered Vendor, or switch to Normal Customer (Walk-in).'
+      );
+      return;
+    }
     if (!senderBranchId) {
       setFormError('Please select a Sender Branch.');
       return;
@@ -993,7 +1023,7 @@ export function CreateOrderModal({
                             onChange={(e) => {
                               const vId = e.target.value;
                               setSelectedVendorId(vId);
-                              const vObj = (customers || []).find((c) => String(c.id) === String(vId));
+                              const vObj = selectableVendors.find((c) => String(c.id) === String(vId));
                               if (vObj?.branch_id && portalType === 'company') {
                                 setSenderBranchId(String(vObj.branch_id));
                               }
@@ -1001,15 +1031,25 @@ export function CreateOrderModal({
                             style={{ cursor: 'pointer' }}
                             required
                           >
-                            <option value="">-- Select Registered Vendor * --</option>
-                            {(customers || []).map((v) => (
+                            <option value="">
+                              {portalType === 'branch' && selectableVendors.length === 0
+                                ? '-- No vendors registered by this branch --'
+                                : '-- Select Registered Vendor * --'}
+                            </option>
+                            {selectableVendors.map((v) => (
                               <option key={v.id} value={v.id}>
                                 {v.name} ({v.phone || 'No phone'}) {v.company_name ? `· ${v.company_name}` : ''}
                               </option>
                             ))}
                           </select>
                           <div className="create-order-help-text">
-                            Select the vendor to associate this shipment with their wallet, rates & address book.
+                            {portalType === 'branch' && selectableVendors.length === 0 ? (
+                              <span style={{ color: '#b45309', fontWeight: 600 }}>
+                                No vendors created by this branch yet. Register a vendor in the Vendors menu or switch to Normal Customer (Walk-in).
+                              </span>
+                            ) : (
+                              'Select the vendor to associate this shipment with their wallet, rates & address book.'
+                            )}
                           </div>
                         </div>
                       </div>
