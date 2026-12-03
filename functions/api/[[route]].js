@@ -9031,6 +9031,53 @@ export async function onRequest(context) {
             }
           }
 
+          // Three-Bucket Branch Wallet Hooks (Booking Commission + Optional Operational Wallet Debit)
+          if (branch_id && Number(delivery_fee) > 0) {
+            try {
+              const bwService = await import('./services/BranchWalletLedgerService.js');
+              const deductBranchWallet = Boolean(
+                body.deduct_branch_wallet === true ||
+                  body.payment_mode === 'BRANCH_WALLET' ||
+                  body.pay_from_branch_wallet === true
+              );
+              await bwService.recordBranchShipmentBookingLedger(db, {
+                companyId: cid,
+                shipmentId: res.meta?.last_row_id,
+                trackingNumber: tracking_num,
+                originBranchId: branch_id,
+                deliveryFee: Number(delivery_fee),
+                deductOperationalWallet: deductBranchWallet,
+                actor: body.created_by || 'SHIPMENT_BOOKING',
+              });
+              if (status === 'picked_up') {
+                await bwService.recordBranchShipmentPickupCommission(db, {
+                  companyId: cid,
+                  shipmentId: res.meta?.last_row_id,
+                  trackingNumber: tracking_num,
+                  pickupBranchId: branch_id,
+                  deliveryFee: Number(delivery_fee),
+                  actor: 'SHIPMENT_CREATE_PICKED_UP',
+                });
+              }
+              if (status === 'delivered' && (destination_branch_id || branch_id)) {
+                await bwService.recordBranchShipmentDeliveryCommission(db, {
+                  companyId: cid,
+                  shipmentId: res.meta?.last_row_id,
+                  trackingNumber: tracking_num,
+                  deliveryBranchId: destination_branch_id || branch_id,
+                  deliveryFee: Number(delivery_fee),
+                  actor: 'SHIPMENT_CREATE_DELIVERED',
+                });
+              }
+            } catch (errBw) {
+              // If explicit operational wallet deduction failed due to insufficient balance, surface it cleanly
+              if (body.deduct_branch_wallet === true || body.payment_mode === 'BRANCH_WALLET') {
+                return jsonResponse({ success: false, error: errBw?.message || 'Insufficient branch operational wallet balance' }, 400);
+              }
+              console.warn('Branch three-bucket booking ledger notice:', errBw?.message || errBw);
+            }
+          }
+
           return jsonResponse({
             success: true,
             id: res.meta.last_row_id,
@@ -9225,6 +9272,47 @@ export async function onRequest(context) {
                 console.warn('Commission trigger notice in direct delivery:', errComm);
               }
             }
+          }
+
+          // Three-Bucket Branch Wallet Lifecycle Commission & Refund Hooks (Idempotent)
+          try {
+            const feeForBranch = parseFloat(
+              delivery_fee !== undefined ? delivery_fee : (current.delivery_fee || current.delivery_charge || current.total_charge || 0)
+            );
+            const originBId = Number(branch_id || current.branch_id || 0);
+            const destBId = Number(destination_branch_id || current.destination_branch_id || originBId || 0);
+            if (newStatus === 'picked_up' && originBId && feeForBranch > 0) {
+              const bwService = await import('./services/BranchWalletLedgerService.js');
+              await bwService.recordBranchShipmentPickupCommission(db, {
+                companyId: current.company_id || 1,
+                shipmentId: sId,
+                trackingNumber: current.tracking_number,
+                pickupBranchId: originBId,
+                deliveryFee: feeForBranch,
+                actor: 'SHIPMENT_PICKED_UP',
+              });
+            } else if (newStatus === 'delivered' && destBId && feeForBranch > 0) {
+              const bwService = await import('./services/BranchWalletLedgerService.js');
+              await bwService.recordBranchShipmentDeliveryCommission(db, {
+                companyId: current.company_id || 1,
+                shipmentId: sId,
+                trackingNumber: current.tracking_number,
+                deliveryBranchId: destBId,
+                deliveryFee: feeForBranch,
+                actor: 'SHIPMENT_DELIVERED',
+              });
+            } else if (newStatus === 'cancelled' && originBId) {
+              const bwService = await import('./services/BranchWalletLedgerService.js');
+              await bwService.refundBranchShipmentDeliveryCharge(db, {
+                companyId: current.company_id || 1,
+                shipmentId: sId,
+                trackingNumber: current.tracking_number,
+                originBranchId: originBId,
+                actor: 'SHIPMENT_CANCELLED',
+              });
+            }
+          } catch (errBwUpd) {
+            console.warn('Branch three-bucket status hook notice:', errBwUpd?.message || errBwUpd);
           }
 
           return jsonResponse({
@@ -14274,6 +14362,211 @@ export async function onRequest(context) {
           rider: rider || {},
           transactions: recentTx || [],
         });
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
+      // THREE-BUCKET BRANCH WALLET & IMMUTABLE LEDGER API ROUTES (Cloudflare D1)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (
+        path === 'branch/wallet' ||
+        path === 'branch/wallet/transactions' ||
+        path === 'branch/wallet/transfer-to-wallet' ||
+        path === 'branch/wallet/payout-request' ||
+        path === 'admin/branches/wallets' ||
+        /^admin\/branches\/\d+\/wallet\/adjust$/.test(path) ||
+        /^admin\/branches\/payout-requests\/\d+\/process$/.test(path)
+      ) {
+        const bw = await import('./services/BranchWalletLedgerService.js');
+
+        // 1. GET /api/branch/wallet?branch_id=...&company_id=...
+        if (path === 'branch/wallet' && method === 'GET') {
+          try {
+            const branchId = Number(url.searchParams.get('branch_id'));
+            const companyId = Number(url.searchParams.get('company_id') || 1);
+            if (!branchId) return jsonResponse({ success: false, error: 'branch_id is required' }, 400);
+            const dashboard = await bw.getBranchWalletDashboard(db, branchId, companyId);
+            return jsonResponse(dashboard);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to fetch branch wallet' }, 400);
+          }
+        }
+
+        // 2. GET /api/branch/wallet/transactions?branch_id=...&bucket=...&category=...
+        if (path === 'branch/wallet/transactions' && method === 'GET') {
+          try {
+            const branchId = Number(url.searchParams.get('branch_id'));
+            if (!branchId) return jsonResponse({ success: false, error: 'branch_id is required' }, 400);
+            const transactions = await bw.getBranchWalletTransactions(db, branchId, {
+              bucket: url.searchParams.get('bucket') || '',
+              category: url.searchParams.get('category') || '',
+              entryType: url.searchParams.get('entry_type') || '',
+              dateFrom: url.searchParams.get('date_from') || '',
+              dateTo: url.searchParams.get('date_to') || '',
+              search: url.searchParams.get('search') || '',
+              limit: Number(url.searchParams.get('limit') || 100),
+              offset: Number(url.searchParams.get('offset') || 0),
+            });
+            return jsonResponse({ success: true, transactions });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to load transactions' }, 400);
+          }
+        }
+
+        // 3. POST /api/branch/wallet/transfer-to-wallet
+        if (path === 'branch/wallet/transfer-to-wallet' && method === 'POST') {
+          try {
+            const body = await request.json();
+            const res = await bw.transferEarningToOperationalWallet(db, {
+              branchId: Number(body.branch_id),
+              companyId: Number(body.company_id || 1),
+              amount: Number(body.amount),
+              remarks: body.remarks || '',
+              createdBy: body.created_by || 'BRANCH_PORTAL',
+            });
+            return jsonResponse({
+              ...res,
+              message: `Transferred NPR ${Number(res.amount).toFixed(2)} from Earning Balance to Operational Wallet Balance.`,
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Transfer failed' }, 400);
+          }
+        }
+
+        // 4. POST /api/branch/wallet/payout-request
+        if (path === 'branch/wallet/payout-request' && method === 'POST') {
+          try {
+            const body = await request.json();
+            const res = await bw.createBranchPayoutRequest(db, {
+              branchId: Number(body.branch_id),
+              companyId: Number(body.company_id || 1),
+              requestedAmount: Number(body.requested_amount || body.amount),
+              branchNotes: body.branch_notes || body.notes || '',
+            });
+            return jsonResponse({
+              ...res,
+              message: `Payout request for NPR ${Number(res.request?.requested_amount || 0).toFixed(2)} submitted to Head Office.`,
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Payout request failed' }, 400);
+          }
+        }
+
+        // 5. GET /api/admin/branches/wallets
+        if (path === 'admin/branches/wallets' && method === 'GET') {
+          try {
+            const companyId = Number(url.searchParams.get('company_id') || 1);
+            const search = url.searchParams.get('search') || '';
+            const lowSecurityOnly = url.searchParams.get('low_security_only') === '1' || url.searchParams.get('low_security_only') === 'true';
+            const res = await bw.listAdminBranchWallets(db, companyId, { search, lowSecurityOnly });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to fetch branch wallets' }, 400);
+          }
+        }
+
+        // 6. POST /api/admin/branches/:id/wallet/adjust
+        const adjustMatch = path.match(/^admin\/branches\/(\d+)\/wallet\/adjust$/);
+        if (adjustMatch && method === 'POST') {
+          try {
+            const branchId = Number(adjustMatch[1]);
+            const body = await request.json();
+            const companyId = Number(body.company_id || 1);
+            const action = String(body.action || body.category || '').toUpperCase().trim();
+            const actor = body.created_by || body.actor || 'ADMIN';
+
+            if (action === 'UPDATE_THRESHOLDS') {
+              await bw.ensureBranchWalletSchema(db);
+              await bw.getOrCreateBranchWallet(db, branchId, companyId);
+              const secMin = Math.max(0, Number(body.security_min_required ?? 0));
+              const credLim = Math.max(0, Number(body.credit_limit ?? 0));
+              await db
+                .prepare(
+                  `UPDATE branch_wallets SET security_min_required = ?, credit_limit = ?, updated_at = datetime('now') WHERE branch_id = ?`
+                )
+                .bind(secMin, credLim, branchId)
+                .run();
+              const updatedWallet = await db.prepare('SELECT * FROM branch_wallets WHERE branch_id = ?').bind(branchId).first();
+              return jsonResponse({ success: true, message: 'Branch wallet thresholds updated.', wallet: updatedWallet });
+            }
+
+            if (action === 'SECURITY_CLAIM_DEDUCTION') {
+              const res = await bw.applySecurityClaimDeduction(db, {
+                branchId,
+                companyId,
+                amount: Number(body.amount),
+                allowEarningOffset: Boolean(body.allow_earning_offset),
+                referenceId: body.reference_id || null,
+                remarks: body.remarks || '',
+                createdBy: actor,
+              });
+              return jsonResponse({
+                ...res,
+                message: `Recorded security claim deduction of NPR ${Number(body.amount).toFixed(2)}.`,
+              });
+            }
+
+            // Map action/category to default bucket & entry_type
+            const actionMap = {
+              SECURITY_DEPOSIT_TOPUP: { bucket: 'SECURITY_DEPOSIT', type: 'CREDIT', refType: 'MANUAL_ADJUSTMENT' },
+              SECURITY_RELEASE_REFUND: { bucket: 'SECURITY_DEPOSIT', type: 'DEBIT', refType: 'MANUAL_ADJUSTMENT' },
+              WALLET_TOPUP: { bucket: 'OPERATIONAL_WALLET', type: 'CREDIT', refType: 'MANUAL_ADJUSTMENT' },
+              SHIPMENT_DELIVERY_CHARGE_DEBIT: { bucket: 'OPERATIONAL_WALLET', type: 'DEBIT', refType: 'SHIPMENT' },
+              SHIPMENT_DELIVERY_CHARGE_REFUND: { bucket: 'OPERATIONAL_WALLET', type: 'CREDIT', refType: 'SHIPMENT' },
+              PICKUP_COMMISSION: { bucket: 'EARNING_BALANCE', type: 'CREDIT', refType: 'SHIPMENT' },
+              BOOKING_COMMISSION: { bucket: 'EARNING_BALANCE', type: 'CREDIT', refType: 'SHIPMENT' },
+              DELIVERY_COMMISSION: { bucket: 'EARNING_BALANCE', type: 'CREDIT', refType: 'SHIPMENT' },
+              EARNING_PAYOUT_PAID: { bucket: 'EARNING_BALANCE', type: 'DEBIT', refType: 'PAYOUT_REQUEST' },
+            };
+
+            const cfg = actionMap[action];
+            if (!cfg) {
+              return jsonResponse({ success: false, error: `Unsupported wallet adjustment action: ${action}` }, 400);
+            }
+
+            const res = await bw.applyBranchWalletEntry(db, {
+              branchId,
+              companyId,
+              walletBucket: body.wallet_bucket || cfg.bucket,
+              entryType: body.entry_type || cfg.type,
+              category: action,
+              amount: Number(body.amount),
+              referenceType: body.reference_type || cfg.refType,
+              referenceId: body.reference_id || `ADM-${Date.now()}`,
+              remarks: body.remarks || `${action.replace(/_/g, ' ')} by Admin`,
+              createdBy: actor,
+              allowNegative: Boolean(body.allow_negative),
+            });
+
+            return jsonResponse({
+              ...res,
+              message: `${action.replace(/_/g, ' ')} of NPR ${Number(body.amount).toFixed(2)} recorded (${res.transaction?.transaction_code}).`,
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Wallet adjustment failed' }, 400);
+          }
+        }
+
+        // 7. POST /api/admin/branches/payout-requests/:id/process
+        const payoutProcMatch = path.match(/^admin\/branches\/payout-requests\/(\d+)\/process$/);
+        if (payoutProcMatch && method === 'POST') {
+          try {
+            const reqId = Number(payoutProcMatch[1]);
+            const body = await request.json();
+            const res = await bw.processBranchPayoutRequest(db, {
+              requestId: reqId,
+              status: body.status,
+              paymentReference: body.payment_reference || '',
+              adminRemarks: body.admin_remarks || '',
+              actor: body.actor || 'ADMIN',
+            });
+            return jsonResponse({
+              ...res,
+              message: `Payout request #${reqId} marked as ${res.request?.status}.`,
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to process payout request' }, 400);
+          }
+        }
       }
 
       // ───────────────────────────────────────────────────────────────────────────

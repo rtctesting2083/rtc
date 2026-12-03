@@ -25,10 +25,12 @@ import {
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { d1Api } from '../../utils/d1Api';
+import { AdminBranchWalletsTab } from '../../components/company/AdminBranchWalletsTab';
 
 export function CommissionWalletsPage() {
   const { company } = useCompany();
   const companyId = company?.id || 1;
+  const [walletView, setWalletView] = useState('THREE_BUCKET'); // THREE_BUCKET | LEGACY_COMMISSION
 
   const [isLoading, setIsLoading] = useState(true);
   const [wallets, setWallets] = useState([]);
@@ -211,7 +213,7 @@ export function CommissionWalletsPage() {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 700, letterSpacing: '-0.02em' }}>
-                  Commission Earning Wallets
+                  Branch Wallets &amp; Commission Ledger
                 </h1>
                 <span
                   style={{
@@ -223,11 +225,11 @@ export function CommissionWalletsPage() {
                     color: '#ffffff',
                   }}
                 >
-                  Live Multi-Tier Ledger
+                  3-Bucket Atomic D1 Ledger
                 </span>
               </div>
               <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#94a3b8' }}>
-                Real-time commission earnings, available balances, statements, and payouts across Province Hubs, District Hubs, Municipality Branches, Ward Branches, and Riders.
+                Manage segregated Security Deposits, Operational Delivery Charge Wallets, Commission Earnings (Pickup / Booking / Delivery), COD/Fraud Claims, and Payouts.
               </p>
             </div>
           </div>
@@ -273,6 +275,61 @@ export function CommissionWalletsPage() {
         </div>
       </div>
 
+      {/* ── Top-Level Mode Switcher ── */}
+      <div
+        style={{
+          display: 'flex',
+          gap: '10px',
+          flexWrap: 'wrap',
+          marginBottom: '20px',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setWalletView('THREE_BUCKET')}
+          style={{
+            minHeight: '42px',
+            padding: '8px 18px',
+            borderRadius: '10px',
+            border: walletView === 'THREE_BUCKET' ? '1px solid #0f172a' : '1px solid #cbd5e1',
+            background: walletView === 'THREE_BUCKET' ? '#0f172a' : '#ffffff',
+            color: walletView === 'THREE_BUCKET' ? '#ffffff' : '#334155',
+            fontSize: '13.5px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <Wallet size={16} /> Branch 3-Bucket Wallets (Security, Operational &amp; Earnings)
+        </button>
+        <button
+          type="button"
+          onClick={() => setWalletView('LEGACY_COMMISSION')}
+          style={{
+            minHeight: '42px',
+            padding: '8px 18px',
+            borderRadius: '10px',
+            border: walletView === 'LEGACY_COMMISSION' ? '1px solid #0f172a' : '1px solid #cbd5e1',
+            background: walletView === 'LEGACY_COMMISSION' ? '#0f172a' : '#ffffff',
+            color: walletView === 'LEGACY_COMMISSION' ? '#ffffff' : '#334155',
+            fontSize: '13.5px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <Coins size={16} /> Multi-Tier Commission &amp; Rider Wallets
+        </button>
+      </div>
+
+      {walletView === 'THREE_BUCKET' ? (
+        <AdminBranchWalletsTab companyId={companyId} />
+      ) : (
+      <>
       {/* ── Feedback Banner ── */}
       {feedback && (
         <div
@@ -883,6 +940,8 @@ export function CommissionWalletsPage() {
             </form>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

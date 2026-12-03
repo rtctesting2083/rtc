@@ -3082,6 +3082,102 @@ export const d1Api = {
     }
   },
 
+  // ════════ THREE-BUCKET BRANCH WALLET & LEDGER APIs (D1) ════════
+  getBranchThreeBucketWallet: async (branchId, companyId = 1) => {
+    try {
+      const res = await fetch(`/api/branch/wallet?branch_id=${branchId}&company_id=${companyId}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching three-bucket branch wallet:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getBranchWalletTransactions: async (branchId, filters = {}) => {
+    try {
+      const sp = new URLSearchParams({ branch_id: String(branchId) });
+      Object.entries(filters || {}).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== '' && v !== 'ALL') {
+          sp.append(k, String(v));
+        }
+      });
+      const res = await fetch(`/api/branch/wallet/transactions?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching branch wallet transactions:', e);
+      return { success: false, transactions: [], error: e.message };
+    }
+  },
+
+  transferBranchEarningToWallet: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/branch/wallet/transfer-to-wallet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error transferring branch earnings to operational wallet:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  requestBranchEarningPayout: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/branch/wallet/payout-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error requesting branch earning payout:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminBranchWallets: async (companyId = 1, { search = '', lowSecurityOnly = false } = {}) => {
+    try {
+      const sp = new URLSearchParams({ company_id: String(companyId) });
+      if (search && search.trim()) sp.append('search', search.trim());
+      if (lowSecurityOnly) sp.append('low_security_only', '1');
+      const res = await fetch(`/api/admin/branches/wallets?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin branch wallets:', e);
+      return { success: false, wallets: [], summary: {}, payout_requests: [], error: e.message };
+    }
+  },
+
+  adjustAdminBranchWallet: async (branchId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/admin/branches/${branchId}/wallet/adjust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error adjusting branch wallet:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  processBranchPayoutRequest: async (requestId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/admin/branches/payout-requests/${requestId}/process`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error processing branch payout request:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
   getRiderCommissionWallet: async (riderId, companyId = 1) => {
     try {
       const res = await fetch(`/api/rider/commission/wallet?rider_id=${riderId}&company_id=${companyId}`);
