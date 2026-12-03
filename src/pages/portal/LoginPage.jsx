@@ -338,6 +338,44 @@ export function LoginPage({ defaultTab = 'login' }) {
     } catch (e) {}
   };
 
+  // Cross-browser date parser (handles ISO, SQLite UTC, and "01-Dec-2026, 16:35:10" formats)
+  const parseEventDate = (raw) => {
+    if (!raw) return null;
+    if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+    const str = String(raw).trim();
+    if (!str) return null;
+
+    // Format: "01-Dec-2026, 16:35:10" or "01-Dec-2026 16:35:10"
+    const dmy = str.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (dmy) {
+      const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+      const mIdx = months[dmy[2].toLowerCase()];
+      if (mIdx !== undefined) {
+        return new Date(Number(dmy[3]), mIdx, Number(dmy[1]), Number(dmy[4]), Number(dmy[5]), Number(dmy[6] || 0));
+      }
+    }
+
+    // SQLite UTC string: "YYYY-MM-DD HH:MM:SS"
+    if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}(:\d{2})?$/.test(str)) {
+      const utcDate = new Date(str.replace(' ', 'T') + 'Z');
+      if (!isNaN(utcDate.getTime())) return utcDate;
+    }
+
+    const parsed = new Date(str);
+    return isNaN(parsed.getTime()) ? null : parsed;
+  };
+
+  const formatStepDateTime = (ts) => {
+    const d = parseEventDate(ts);
+    if (!d) return null;
+    return d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   const getMilestoneSteps = (order) => {
     const status = (order?.status || 'pending').toLowerCase();
     let currentStep = 1;
@@ -347,45 +385,104 @@ export function LoginPage({ defaultTab = 'login' }) {
     else if (status === 'delivered') currentStep = 5;
     else if (status === 'cancelled' || status === 'returned') currentStep = -1;
 
-    const events = order?.tracking_events || [];
-    const formatStepDateTime = (ts) => {
-      if (!ts) return null;
-      const d = new Date(ts);
-      if (isNaN(d.getTime())) return null;
-      return d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
+    // Normalize & sort all tracking events chronologically (oldest -> newest)
+    const sortedEvents = (order?.tracking_events || [])
+      .map((ev, idx) => {
+        const d = parseEventDate(ev?.at || ev?.timestamp || ev?.time);
+        return {
+          ...ev,
+          _ms: d ? d.getTime() : null,
+          _date: d,
+          _idx: idx,
+          _status: String(ev?.status || '').toLowerCase().trim(),
+          _title: String(ev?.title || ev?.notes || '').toLowerCase().trim(),
+        };
+      })
+      .sort((a, b) => {
+        if (a._ms !== null && b._ms !== null && a._ms !== b._ms) return a._ms - b._ms;
+        return a._idx - b._idx;
       });
-    };
-    const findEventTime = (statusKey) => {
-      const ev = events.find((e) => (e?.status || '').toLowerCase().includes(statusKey));
-      return formatStepDateTime(ev?.at || ev?.timestamp || ev?.time);
-    };
-    const findDeliveredEventTime = () => {
-      const matched = [...events].reverse().find((e) => {
-        const st = String(e?.status || '').toLowerCase().trim();
-        if (!st) return false;
-        if (st.includes('out_for_delivery') || st.includes('out for delivery') || st.includes('undeliver') || st.includes('not_deliver') || st.includes('return')) {
-          return false;
-        }
-        return st === 'delivered' || st.includes('delivered');
+
+    // Step 1: Booked (earliest booking/pending event or order.created_at)
+    const bookedEv = sortedEvents.find((e) => e._status === 'pending' || e._status.includes('book') || e._title.includes('created'));
+    const bookedDate = bookedEv?._date || parseEventDate(order?.created_at);
+    const bookedMs = bookedDate ? bookedDate.getTime() : null;
+
+    // Step 5: Delivered (latest true delivered event or delivered_at)
+    const deliveredEv = [...sortedEvents].reverse().find((e) => {
+      const st = e._status;
+      if (!st) return false;
+      if (st.includes('out_for_delivery') || st.includes('out for delivery') || st.includes('undeliver') || st.includes('not_deliver') || st.includes('return')) {
+        return false;
+      }
+      return st === 'delivered' || st.includes('delivered');
+    });
+    const deliveredDate =
+      currentStep === 5
+        ? deliveredEv?._date ||
+          parseEventDate(order?.delivered_at) ||
+          parseEventDate(order?.status_updated_at) ||
+          parseEventDate(order?.updated_at)
+        : null;
+    const deliveredMs = deliveredDate ? deliveredDate.getTime() : null;
+
+    // Step 4: Out for Delivery (earliest out_for_delivery / rider dispatch event <= deliveredMs)
+    const outEv = sortedEvents.find((e) => {
+      const matches = e._status.includes('out_for_delivery') || e._status.includes('out') || e._title.includes('dispatched with rider') || e._title.includes('out for delivery');
+      if (!matches) return false;
+      if (deliveredMs !== null && e._ms !== null && e._ms > deliveredMs) return false;
+      return true;
+    });
+    const outDate = currentStep >= 4 ? (outEv?._date || null) : null;
+    const outMs = outDate ? outDate.getTime() : null;
+
+    // Step 3: In Transit (earliest in_transit / transit event between booked and out/delivered)
+    const upperForTransit = outMs ?? deliveredMs;
+    const transitEv = sortedEvents.find((e) => {
+      const isOut = e._status.includes('out_for_delivery') || e._title.includes('dispatched with rider');
+      if (isOut) return false;
+      const matches = e._status.includes('transit') || e._title.includes('transit') || e._status === 'dispatched';
+      if (!matches) return false;
+      if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+      if (upperForTransit !== null && e._ms !== null && e._ms > upperForTransit) return false;
+      return true;
+    });
+    const transitDate = currentStep >= 3 ? (transitEv?._date || null) : null;
+    const transitMs = transitDate ? transitDate.getTime() : null;
+
+    // Step 2: Origin Hub (earliest pickup/origin hub event strictly between Booked and In Transit)
+    const upperForOrigin = transitMs ?? outMs ?? deliveredMs;
+    const originEv =
+      sortedEvents.find((e) => {
+        // Never mistake destination "Received At Hub" after transit for Origin Hub
+        if (upperForOrigin !== null && e._ms !== null && e._ms > upperForOrigin) return false;
+        if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+        if (e === bookedEv || e === transitEv || e === outEv || e === deliveredEv) return false;
+        const isDestHub = e._title.includes('received at hub') && transitMs !== null && e._ms !== null && e._ms >= transitMs;
+        if (isDestHub) return false;
+        return (
+          e._status === 'picked_up' ||
+          e._status === 'assigned' ||
+          e._status.includes('pickup') ||
+          e._title.includes('assigned pickup') ||
+          e._title.includes('picked up') ||
+          e._title.includes('pickup') ||
+          e._title.includes('origin')
+        );
+      }) ||
+      sortedEvents.find((e) => {
+        if (upperForOrigin !== null && e._ms !== null && e._ms > upperForOrigin) return false;
+        if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+        return e !== bookedEv && e !== transitEv && e !== outEv && e !== deliveredEv && e._ms !== null;
       });
-      return (
-        formatStepDateTime(matched?.at || matched?.timestamp || matched?.time) ||
-        formatStepDateTime(order?.delivered_at) ||
-        formatStepDateTime(order?.status_updated_at) ||
-        formatStepDateTime(order?.updated_at)
-      );
-    };
+    const originDate = currentStep >= 2 ? (originEv?._date || null) : null;
 
     return [
       {
         id: 1,
         title: lang === 'en' ? 'Booked' : 'अर्डर दर्ता',
         subtitle: lang === 'en' ? 'Registered' : 'दर्ता भयो',
-        time: findEventTime('book') || (order?.created_at ? new Date(order.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null),
+        time: formatStepDateTime(bookedDate),
         completed: currentStep >= 1,
         active: currentStep === 1,
       },
@@ -393,7 +490,7 @@ export function LoginPage({ defaultTab = 'login' }) {
         id: 2,
         title: lang === 'en' ? 'Origin Hub' : 'प्रस्थान शाखा',
         subtitle: order?.origin_branch_name || (lang === 'en' ? 'Sorted' : 'शाखामा प्राप्त'),
-        time: findEventTime('pick') || findEventTime('hub'),
+        time: formatStepDateTime(originDate),
         completed: currentStep >= 2,
         active: currentStep === 2,
       },
@@ -401,7 +498,7 @@ export function LoginPage({ defaultTab = 'login' }) {
         id: 3,
         title: lang === 'en' ? 'In Transit' : 'बाटोमा',
         subtitle: lang === 'en' ? 'Linehaul' : 'शाखा तर्फ',
-        time: findEventTime('transit'),
+        time: formatStepDateTime(transitDate),
         completed: currentStep >= 3,
         active: currentStep === 3,
       },
@@ -409,7 +506,7 @@ export function LoginPage({ defaultTab = 'login' }) {
         id: 4,
         title: lang === 'en' ? 'Out for Delivery' : 'डेलिभरीमा',
         subtitle: order?.rider_name ? `${lang === 'en' ? 'Rider:' : 'राइडर:'} ${order.rider_name}` : (lang === 'en' ? 'With Courier' : 'डेलिभरीमा'),
-        time: findEventTime('out') || findEventTime('rider'),
+        time: formatStepDateTime(outDate),
         completed: currentStep >= 4,
         active: currentStep === 4,
       },
@@ -417,7 +514,7 @@ export function LoginPage({ defaultTab = 'login' }) {
         id: 5,
         title: lang === 'en' ? 'Delivered' : 'डेलिभरी सम्पन्न',
         subtitle: lang === 'en' ? 'Delivered' : 'सम्पन्न',
-        time: currentStep === 5 ? findDeliveredEventTime() : null,
+        time: formatStepDateTime(deliveredDate),
         completed: currentStep >= 5,
         active: false,
         deliveredComplete: currentStep === 5,
@@ -900,22 +997,24 @@ export function LoginPage({ defaultTab = 'login' }) {
                   <span>{lang === 'en' ? 'Real-Time Activity Scan Log' : 'प्रत्यक्ष गतिविधि विवरण'}</span>
                 </div>
                 <div className="rtc-track-timeline-list">
-                  {(trackedOrder.tracking_events || []).map((ev, i) => (
+                  {[...(trackedOrder.tracking_events || [])]
+                    .sort((a, b) => {
+                      const da = parseEventDate(a?.at || a?.timestamp || a?.time);
+                      const db = parseEventDate(b?.at || b?.timestamp || b?.time);
+                      if (da && db) return da.getTime() - db.getTime();
+                      return 0;
+                    })
+                    .map((ev, i) => (
                     <div key={i} className="rtc-track-event-item">
                       <div className="rtc-track-event-bullet" />
                       <div className="rtc-track-event-content">
                         <div className="rtc-track-event-row">
                           <span className="rtc-track-event-title">
-                            {ev.notes || ev.status}
+                            {ev.title ? `${ev.title}${ev.notes && ev.notes !== ev.title ? ` — ${ev.notes}` : ''}` : (ev.notes || ev.status)}
                           </span>
-                          {ev.at && (
+                          {(ev.at || ev.timestamp || ev.time) && (
                             <span className="rtc-track-event-time">
-                              {new Date(ev.at).toLocaleString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {formatStepDateTime(ev.at || ev.timestamp || ev.time) || ev.at}
                             </span>
                           )}
                         </div>
