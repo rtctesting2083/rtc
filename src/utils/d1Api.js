@@ -3214,6 +3214,101 @@ export const d1Api = {
     }
   },
 
+  // ════════ DUAL-BALANCE VENDOR SYSTEM APIs (Wallet Balance + COD Balance, D1) ════════
+  getVendorDualBalances: async (vendorId, companyId = 1) => {
+    try {
+      const res = await fetch(`/api/vendor/balances?vendor_id=${vendorId}&company_id=${companyId}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching vendor dual balances:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getVendorDualBalanceLedger: async (vendorId, filters = {}) => {
+    try {
+      const sp = new URLSearchParams({ vendor_id: String(vendorId) });
+      Object.entries(filters || {}).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== '' && v !== 'ALL') {
+          sp.append(k, String(v));
+        }
+      });
+      const res = await fetch(`/api/vendor/balances/ledger?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching vendor balance ledger:', e);
+      return { success: false, entries: [], error: e.message };
+    }
+  },
+
+  transferVendorCodToWallet: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/vendor/balances/transfer-cod-to-wallet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error transferring vendor COD to wallet:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  requestVendorCodSettlement: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/vendor/cod/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error requesting vendor COD settlement:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminVendorDualBalances: async (companyId = 1, { search = '' } = {}) => {
+    try {
+      const sp = new URLSearchParams({ company_id: String(companyId) });
+      if (search && search.trim()) sp.append('search', search.trim());
+      const res = await fetch(`/api/admin/vendors/balances?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin vendor dual balances:', e);
+      return { success: false, vendors: [], summary: {}, cod_requests: [], error: e.message };
+    }
+  },
+
+  adminVendorWalletTopup: async (vendorId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/admin/vendors/${vendorId}/wallet-topup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error topping up vendor wallet:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  adminProcessVendorCodRequest: async (requestId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/admin/cod-requests/${requestId}/process`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error processing vendor COD request:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
   getRiderCommissionWallet: async (riderId, companyId = 1) => {
     try {
       const res = await fetch(`/api/rider/commission/wallet?rider_id=${riderId}&company_id=${companyId}`);

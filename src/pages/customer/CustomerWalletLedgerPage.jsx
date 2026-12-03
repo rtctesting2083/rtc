@@ -33,6 +33,7 @@ import {
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
+import { VendorDualBalanceView } from '../../components/customer/VendorDualBalanceView';
 import { d1Api } from '../../utils/d1Api';
 import { readFileSmart, isVendorVerified } from '../../utils/helpers';
 
@@ -652,8 +653,8 @@ export function CustomerWalletLedgerPage() {
   const custId = currentCustomer?.id ? Number(currentCustomer.id) : 11;
   const isVerified = isVendorVerified(currentCustomer);
 
-  // View Toggle: 'statement' | 'requests'
-  const [activeView, setActiveView] = useState('statement');
+  // View Toggle: 'dual_balance' | 'statement' | 'requests'
+  const [activeView, setActiveView] = useState('dual_balance');
 
   // Sequential Sort Order: 'sequential' (chronological oldest to newest) | 'newest'
   const [sortOrder, setSortOrder] = useState('sequential');
@@ -1464,7 +1465,29 @@ export function CustomerWalletLedgerPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {/* View Switcher: Ledger Statement vs Balance Load Requests */}
+          {/* View Switcher: Dual-Balance Wallet & COD | Legacy Statement | Load Requests */}
+          <button
+            type="button"
+            onClick={() => setActiveView('dual_balance')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 14px',
+              borderRadius: '6px',
+              border: activeView === 'dual_balance' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+              background: activeView === 'dual_balance' ? '#fef2f2' : '#ffffff',
+              color: activeView === 'dual_balance' ? '#dc2626' : '#475569',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <Wallet size={14} />
+            <span>Wallet &amp; COD Balance</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveView('statement')}
@@ -1579,6 +1602,18 @@ export function CustomerWalletLedgerPage() {
           </button>
         </div>
       </div>
+
+      {/* ────────────────────────────────────────────────────────── */}
+      {/* VIEW 0: DUAL-BALANCE WALLET & COD SYSTEM (Cloudflare D1)  */}
+      {/* ────────────────────────────────────────────────────────── */}
+      {activeView === 'dual_balance' && (
+        <VendorDualBalanceView
+          vendorId={custId}
+          companyId={companyId}
+          vendorFallback={currentCustomer}
+          onOpenLoadBalance={isVerified ? () => setIsRequestModalOpen(true) : null}
+        />
+      )}
 
       {/* ────────────────────────────────────────────────────────── */}
       {/* VIEW 1: STATEMENT VIEW                                    */}

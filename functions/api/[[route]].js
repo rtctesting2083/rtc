@@ -8934,6 +8934,48 @@ export async function onRequest(context) {
             }
           }
 
+          // Dual-Balance Vendor Wallet pre-insert balance check when delivery charge is paid from Vendor Wallet Balance
+          const deductVendorWallet = Boolean(
+            customer_id &&
+              Number(delivery_fee) > 0 &&
+              (body.deduct_vendor_wallet === true ||
+                body.pay_from_vendor_wallet === true ||
+                body.payment_mode === 'VENDOR_WALLET')
+          );
+
+          if (deductVendorWallet) {
+            try {
+              const vdbPre = await import('./services/VendorDualBalanceService.js');
+              const checkRes = await vdbPre.checkVendorWalletForShipment(db, {
+                vendorId: customer_id,
+                companyId: cid,
+                deliveryFee: Number(delivery_fee),
+              });
+              if (!checkRes.ok) {
+                return jsonResponse(
+                  {
+                    success: false,
+                    insufficient_vendor_wallet: true,
+                    wallet_balance: checkRes.wallet_balance,
+                    credit_limit: checkRes.credit_limit,
+                    required_amount: checkRes.required,
+                    error: checkRes.error,
+                  },
+                  400
+                );
+              }
+            } catch (vdbPreErr) {
+              return jsonResponse(
+                {
+                  success: false,
+                  insufficient_vendor_wallet: true,
+                  error: vdbPreErr?.message || 'Unable to verify vendor wallet balance.',
+                },
+                400
+              );
+            }
+          }
+
           const now = new Date().toISOString();
           let events = body.tracking_events;
           if (!Array.isArray(events) || events.length === 0) {
@@ -9132,6 +9174,48 @@ export async function onRequest(context) {
                 );
               }
               console.warn('Branch three-bucket booking ledger notice:', errBw?.message || errBw);
+            }
+          }
+
+          // Dual-Balance Vendor System Hooks (Atomic Wallet Delivery Debit + Delivered COD Credit)
+          if (customer_id) {
+            try {
+              const vdb = await import('./services/VendorDualBalanceService.js');
+              if (deductVendorWallet) {
+                await vdb.debitVendorWalletForShipment(db, {
+                  vendorId: customer_id,
+                  companyId: cid,
+                  shipmentId: res.meta?.last_row_id,
+                  trackingNumber: tracking_num,
+                  deliveryFee: Number(delivery_fee),
+                  actor: body.created_by || 'SHIPMENT_BOOKING',
+                });
+              }
+              if (status === 'delivered' && Number(cod_amount) > 0) {
+                await vdb.creditVendorCodOnDelivery(db, {
+                  vendorId: customer_id,
+                  companyId: cid,
+                  shipmentId: res.meta?.last_row_id,
+                  trackingNumber: tracking_num,
+                  codAmount: Number(cod_amount),
+                  actor: 'SHIPMENT_CREATE_DELIVERED',
+                });
+              }
+            } catch (errVdb) {
+              if (deductVendorWallet) {
+                if (res.meta?.last_row_id) {
+                  await db.prepare('DELETE FROM shipments WHERE id = ?').bind(res.meta.last_row_id).run().catch(() => {});
+                }
+                return jsonResponse(
+                  {
+                    success: false,
+                    insufficient_vendor_wallet: true,
+                    error: errVdb?.message || 'Insufficient vendor wallet balance',
+                  },
+                  400
+                );
+              }
+              console.warn('Vendor dual-balance booking hook notice:', errVdb?.message || errVdb);
             }
           }
 
@@ -9370,6 +9454,37 @@ export async function onRequest(context) {
             }
           } catch (errBwUpd) {
             console.warn('Branch three-bucket status hook notice:', errBwUpd?.message || errBwUpd);
+          }
+
+          // Dual-Balance Vendor System Lifecycle Hooks (Idempotent COD Credit on DELIVERED & Wallet Refund on CANCELLED)
+          try {
+            const vendorIdForHook = Number(customer_id || current.customer_id || 0);
+            if (vendorIdForHook) {
+              const vdbUpd = await import('./services/VendorDualBalanceService.js');
+              if (newStatus === 'delivered') {
+                const codVal = parseFloat(cod_amount !== undefined ? cod_amount : (current.cod_amount || 0));
+                if (codVal > 0) {
+                  await vdbUpd.creditVendorCodOnDelivery(db, {
+                    vendorId: vendorIdForHook,
+                    companyId: current.company_id || 1,
+                    shipmentId: sId,
+                    trackingNumber: current.tracking_number,
+                    codAmount: codVal,
+                    actor: 'SHIPMENT_DELIVERED',
+                  });
+                }
+              } else if (newStatus === 'cancelled') {
+                await vdbUpd.refundVendorWalletForCancelledShipment(db, {
+                  vendorId: vendorIdForHook,
+                  companyId: current.company_id || 1,
+                  shipmentId: sId,
+                  trackingNumber: current.tracking_number,
+                  actor: 'SHIPMENT_CANCELLED',
+                });
+              }
+            }
+          } catch (errVdbUpd) {
+            console.warn('Vendor dual-balance status hook notice:', errVdbUpd?.message || errVdbUpd);
           }
 
           return jsonResponse({
@@ -14664,6 +14779,169 @@ export async function onRequest(context) {
             return jsonResponse(res);
           } catch (e) {
             return jsonResponse({ success: false, error: e?.message || 'Failed to process Load Balance request' }, 400);
+          }
+        }
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
+      // DUAL-BALANCE VENDOR SYSTEM API ROUTES (Wallet Balance + COD Balance, D1)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (
+        path === 'vendor/balances' ||
+        path === 'vendor/balances/ledger' ||
+        path === 'vendor/balances/transfer-cod-to-wallet' ||
+        path === 'vendor/cod/request' ||
+        path === 'admin/vendors/balances' ||
+        /^admin\/vendors\/\d+\/wallet-topup$/.test(path) ||
+        /^admin\/cod-requests\/\d+\/process$/.test(path)
+      ) {
+        const vdb = await import('./services/VendorDualBalanceService.js');
+
+        // 1. GET /api/vendor/balances?vendor_id=...&company_id=...
+        if (path === 'vendor/balances' && method === 'GET') {
+          try {
+            const vendorId = Number(url.searchParams.get('vendor_id'));
+            const companyId = Number(url.searchParams.get('company_id') || 1);
+            if (!vendorId) return jsonResponse({ success: false, error: 'vendor_id is required' }, 400);
+            const dash = await vdb.getVendorDualBalanceDashboard(db, vendorId, companyId);
+            return jsonResponse(dash);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to load vendor balances' }, 400);
+          }
+        }
+
+        // 2. GET /api/vendor/balances/ledger?vendor_id=...&balance_type=...&reason_code=...
+        if (path === 'vendor/balances/ledger' && method === 'GET') {
+          try {
+            const vendorId = Number(url.searchParams.get('vendor_id'));
+            if (!vendorId) return jsonResponse({ success: false, error: 'vendor_id is required' }, 400);
+            const res = await vdb.getVendorBalanceLedger(db, vendorId, {
+              balanceType: url.searchParams.get('balance_type') || 'ALL',
+              reasonCode: url.searchParams.get('reason_code') || 'ALL',
+              dateFrom: url.searchParams.get('date_from') || '',
+              dateTo: url.searchParams.get('date_to') || '',
+              search: url.searchParams.get('search') || '',
+              limit: Number(url.searchParams.get('limit') || 150),
+              offset: Number(url.searchParams.get('offset') || 0),
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, entries: [], error: e?.message || 'Failed to load ledger' }, 400);
+          }
+        }
+
+        // 3. POST /api/vendor/balances/transfer-cod-to-wallet
+        if (path === 'vendor/balances/transfer-cod-to-wallet' && method === 'POST') {
+          try {
+            const body = await request.json();
+            const res = await vdb.transferVendorCodToWallet(db, {
+              vendorId: Number(body.vendor_id),
+              companyId: Number(body.company_id || 1),
+              amount: Number(body.amount),
+              remarks: body.remarks || '',
+              createdBy: body.created_by || 'VENDOR',
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'COD to Wallet transfer failed' }, 400);
+          }
+        }
+
+        // 4. POST /api/vendor/cod/request
+        if (path === 'vendor/cod/request' && method === 'POST') {
+          try {
+            const body = await request.json();
+            const res = await vdb.createVendorCodSettlementRequest(db, {
+              vendorId: Number(body.vendor_id),
+              companyId: Number(body.company_id || 1),
+              requestedAmount: Number(body.requested_cod_amount || body.requested_amount || body.amount),
+              payoutMethod: body.payout_method || 'BANK_TRANSFER',
+              payoutDetails: body.payout_details || body.payout_details_json || null,
+              vendorNotes: body.vendor_notes || body.notes || '',
+              createdBy: body.created_by || 'VENDOR',
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'COD payout request failed' }, 400);
+          }
+        }
+
+        // 5. GET /api/admin/vendors/balances?company_id=...&search=...
+        if (path === 'admin/vendors/balances' && method === 'GET') {
+          try {
+            const companyId = Number(url.searchParams.get('company_id') || 1);
+            const search = url.searchParams.get('search') || '';
+            const res = await vdb.listAdminVendorDualBalances(db, companyId, { search });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, vendors: [], summary: {}, cod_requests: [], error: e?.message || 'Failed to load vendor balances' }, 400);
+          }
+        }
+
+        // 6. POST /api/admin/vendors/:id/wallet-topup (Wallet top-up, audited adjustments, or credit limit update)
+        const vTopupMatch = path.match(/^admin\/vendors\/(\d+)\/wallet-topup$/);
+        if (vTopupMatch && method === 'POST') {
+          try {
+            const vendorId = Number(vTopupMatch[1]);
+            const body = await request.json();
+            const companyId = Number(body.company_id || 1);
+            const action = String(body.action || body.reason_code || 'WALLET_TOPUP').toUpperCase().trim();
+            const actor = body.created_by || body.actor || 'ADMIN';
+
+            if (action === 'UPDATE_CREDIT_LIMIT') {
+              await vdb.ensureVendorDualBalanceSchema(db);
+              await vdb.getOrCreateVendorBalance(db, vendorId, companyId);
+              const credLim = Math.max(0, Number(body.credit_limit ?? 0));
+              await db
+                .prepare("UPDATE vendor_balances SET credit_limit = ?, updated_at = datetime('now') WHERE vendor_id = ?")
+                .bind(credLim, vendorId)
+                .run();
+              const updated = await db.prepare('SELECT * FROM vendor_balances WHERE vendor_id = ?').bind(vendorId).first();
+              return jsonResponse({ success: true, balances: updated, message: `Vendor credit limit updated to NPR ${credLim.toFixed(2)}.` });
+            }
+
+            const balanceType = String(body.balance_type || 'WALLET_BALANCE').toUpperCase().trim();
+            const direction = String(body.direction || 'CREDIT').toUpperCase().trim();
+            const reasonCode = action === 'ADMIN_ADJUSTMENT' ? 'ADMIN_ADJUSTMENT' : (action === 'COD_COLLECTED' ? 'COD_COLLECTED' : 'WALLET_TOPUP');
+
+            const res = await vdb.applyVendorBalanceEntry(db, {
+              vendorId,
+              companyId,
+              balanceType,
+              direction,
+              reasonCode,
+              amount: Number(body.amount),
+              referenceId: body.reference_id || body.payment_reference || `ADM-${Date.now()}`,
+              remarks: body.remarks || `${reasonCode.replace(/_/g, ' ')} by Admin`,
+              createdBy: actor,
+              allowNegative: Boolean(body.allow_negative),
+            });
+
+            return jsonResponse({
+              ...res,
+              message: `${reasonCode.replace(/_/g, ' ')} (${direction}) of NPR ${Number(body.amount).toFixed(2)} recorded (${res.entry?.entry_code}).`,
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Vendor wallet adjustment failed' }, 400);
+          }
+        }
+
+        // 7. PATCH / POST /api/admin/cod-requests/:id/process
+        const codProcMatch = path.match(/^admin\/cod-requests\/(\d+)\/process$/);
+        if (codProcMatch && (method === 'PATCH' || method === 'POST')) {
+          try {
+            const reqId = Number(codProcMatch[1]);
+            const body = await request.json();
+            const res = await vdb.processVendorCodSettlementRequest(db, {
+              requestId: reqId,
+              status: body.status,
+              paymentReference: body.payment_reference || '',
+              adminRemarks: body.admin_remarks || '',
+              actor: body.actor || 'ADMIN',
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to process COD request' }, 400);
           }
         }
       }

@@ -35,6 +35,7 @@ import {
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
+import { AdminVendorDualBalancesTab } from '../../components/company/AdminVendorDualBalancesTab';
 import { d1Api } from '../../utils/d1Api';
 import { readFileSmart } from '../../utils/helpers';
 
@@ -90,8 +91,8 @@ export function AdminWalletManagementPage() {
     );
   };
 
-  // Active Tab: 'requests' | 'direct_load' | 'transactions' | 'wallets'
-  const [activeTab, setActiveTab] = useState('requests');
+  // Active Tab: 'dual_balances' | 'requests' | 'direct_load' | 'transactions' | 'wallets'
+  const [activeTab, setActiveTab] = useState('dual_balances');
 
   // Live D1 Data
   const [wallets, setWallets] = useState([]);
@@ -819,8 +820,32 @@ export function AdminWalletManagementPage() {
           borderBottom: '2px solid #e2e8f0',
           gap: '8px',
           marginBottom: '20px',
+          overflowX: 'auto',
+          WebkitOverflowScrolling: 'touch',
         }}
       >
+        <button
+          type="button"
+          onClick={() => setActiveTab('dual_balances')}
+          style={{
+            padding: '10px 18px',
+            border: 'none',
+            borderBottom: activeTab === 'dual_balances' ? '3px solid #dc2626' : '3px solid transparent',
+            background: 'transparent',
+            fontSize: '13.5px',
+            fontWeight: activeTab === 'dual_balances' ? 700 : 600,
+            color: activeTab === 'dual_balances' ? '#dc2626' : '#64748b',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Wallet size={15} />
+          <span>Dual-Balance Vendors (Wallet &amp; COD)</span>
+        </button>
+
         <button
           type="button"
           onClick={() => setActiveTab('requests')}
@@ -940,6 +965,13 @@ export function AdminWalletManagementPage() {
           <span>Payment Details Settings</span>
         </button>
       </div>
+
+      {/* ────────────────────────────────────────────────────────── */}
+      {/* TAB 0: DUAL-BALANCE VENDOR CONTROL (WALLET & COD)        */}
+      {/* ────────────────────────────────────────────────────────── */}
+      {activeTab === 'dual_balances' && (
+        <AdminVendorDualBalancesTab companyId={companyId} />
+      )}
 
       {/* ────────────────────────────────────────────────────────── */}
       {/* TAB 1: VENDOR BALANCE LOAD REQUESTS                      */}
