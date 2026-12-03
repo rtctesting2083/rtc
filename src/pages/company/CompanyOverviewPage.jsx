@@ -211,22 +211,63 @@ export function CompanyOverviewPage() {
     return `${pct >= 0 ? '+' : ''}${pct}%`;
   }, [filteredShipments.length, prevPeriodCount]);
 
-  // Status Metrics
+  // Status Metrics & 6-Stage Shipment Breakdown
   const totalCount = filteredShipments.length;
-  const deliveredList = filteredShipments.filter((s) => s.status === 'delivered');
+
+  const isArrivedAtDestination = (s) => {
+    const st = String(s.status || '').toLowerCase().trim();
+    const live = String(s.live_tracking_status || '').toLowerCase().trim();
+    if (['delivered', 'out_for_delivery', 'failed', 'returned', 'cancelled'].includes(st)) return false;
+    if (['reached_destination', 'arrived_at_destination', 'at_destination_branch'].includes(st)) return true;
+    const atDestBranch =
+      Boolean(s.received_by_destination) ||
+      (s.destination_branch_id && Number(s.received_branch_id) === Number(s.destination_branch_id)) ||
+      (s.destination_branch_id && Number(s.current_branch_id) === Number(s.destination_branch_id) && Boolean(s.received_at));
+    if ((st === 'received_at_branch' || st === 'at_branch') && (atDestBranch || live.includes('destination'))) return true;
+    if (st === 'picked_up' && live.includes('received at hub')) return true;
+    if (atDestBranch && st !== 'pending' && st !== 'pickup_requested' && st !== 'assigned' && st !== 'in_transit') return true;
+    return false;
+  };
+
+  const deliveredList = filteredShipments.filter((s) => String(s.status || '').toLowerCase() === 'delivered');
   const deliveredCount = deliveredList.length;
 
+  const outForDeliveryList = filteredShipments.filter((s) => {
+    const st = String(s.status || '').toLowerCase();
+    const live = String(s.live_tracking_status || '').toLowerCase();
+    return st !== 'delivered' && (st === 'out_for_delivery' || live.includes('out for delivery') || live.includes('dispatched with rider'));
+  });
+  const outForDeliveryCount = outForDeliveryList.length;
+
+  const arrivedDestinationList = filteredShipments.filter((s) => !outForDeliveryList.includes(s) && isArrivedAtDestination(s));
+  const arrivedDestinationCount = arrivedDestinationList.length;
+
+  const inTransitOnlyList = filteredShipments.filter((s) => {
+    const st = String(s.status || '').toLowerCase();
+    const live = String(s.live_tracking_status || '').toLowerCase();
+    if (['delivered', 'out_for_delivery', 'failed', 'returned', 'cancelled'].includes(st)) return false;
+    if (outForDeliveryList.includes(s) || arrivedDestinationList.includes(s)) return false;
+    return st === 'in_transit' || st === 'dispatched' || live.includes('transit');
+  });
+  const inTransitOnlyCount = inTransitOnlyList.length;
+
+  const atOriginHubList = filteredShipments.filter((s) => {
+    const st = String(s.status || '').toLowerCase();
+    if (['delivered', 'out_for_delivery', 'failed', 'returned', 'cancelled'].includes(st)) return false;
+    if (outForDeliveryList.includes(s) || arrivedDestinationList.includes(s) || inTransitOnlyList.includes(s)) return false;
+    return ['picked_up', 'received_at_branch', 'at_branch', 'assigned', 'pickup_requested', 'received_at_origin', 'at_origin_hub'].includes(st);
+  });
+  const atOriginHubCount = atOriginHubList.length;
+
   const inTransitList = filteredShipments.filter((s) =>
-    ['picked_up', 'received_at_branch', 'in_transit', 'out_for_delivery'].includes(s.status)
+    ['picked_up', 'received_at_branch', 'at_branch', 'reached_destination', 'in_transit', 'out_for_delivery'].includes(String(s.status || '').toLowerCase())
   );
   const inTransitCount = inTransitList.length;
 
-  const outForDeliveryCount = filteredShipments.filter((s) => s.status === 'out_for_delivery').length;
-
-  const pendingList = filteredShipments.filter((s) => s.status === 'pending' || s.status === 'assigned');
+  const pendingList = filteredShipments.filter((s) => ['pending', 'pickup_requested', 'assigned'].includes(String(s.status || '').toLowerCase()));
   const pendingCount = pendingList.length;
 
-  const failedList = filteredShipments.filter((s) => ['failed', 'returned', 'cancelled'].includes(s.status));
+  const failedList = filteredShipments.filter((s) => ['failed', 'returned', 'cancelled'].includes(String(s.status || '').toLowerCase()));
   const failedCount = failedList.length;
 
   // Delivery Success Rate
@@ -257,51 +298,83 @@ export function CompanyOverviewPage() {
   // Donut Breakdown Segments
   const donutSegments = useMemo(() => [
     { label: 'Delivered', value: deliveredCount, color: '#10b981' },
-    { label: 'In Transit', value: filteredShipments.filter((s) => s.status === 'in_transit').length, color: '#3b82f6' },
     { label: 'Out for Delivery', value: outForDeliveryCount, color: '#8b5cf6' },
-    { label: 'Hub Inbound', value: filteredShipments.filter((s) => s.status === 'received_at_branch' || s.status === 'picked_up').length, color: '#06b6d4' },
-    { label: 'Pending / Booked', value: pendingCount, color: '#f59e0b' },
+    { label: 'Arrived at Destination', value: arrivedDestinationCount, color: '#6366f1' },
+    { label: 'In Transit', value: inTransitOnlyCount, color: '#3b82f6' },
+    { label: 'At Origin Hub', value: atOriginHubCount, color: '#06b6d4' },
+    { label: 'Pending / Booked', value: filteredShipments.filter((s) => String(s.status || '').toLowerCase() === 'pending').length, color: '#f59e0b' },
     { label: 'Failed / Returned', value: failedCount, color: '#ef4444' },
-  ], [deliveredCount, filteredShipments, outForDeliveryCount, pendingCount, failedCount]);
+  ], [deliveredCount, outForDeliveryCount, arrivedDestinationCount, inTransitOnlyCount, atOriginHubCount, filteredShipments, failedCount]);
 
-  // Delivery Funnel Stages
+  // 6-Category Shipment Status Breakdown Pipeline
   const funnelStages = useMemo(() => [
     {
       num: '01',
-      title: 'Booked / Pending',
-      count: filteredShipments.filter((s) => s.status === 'pending' || s.status === 'assigned').length,
-      color: '#f59e0b',
-      pct: totalCount > 0 ? Math.round((filteredShipments.filter((s) => s.status === 'pending' || s.status === 'assigned').length / totalCount) * 100) : 0,
+      title: 'Total Booked',
+      subtitle: `${filteredShipments.filter((s) => String(s.status || '').toLowerCase() === 'pending').length} pending pickup`,
+      count: totalCount,
+      color: '#dc2626',
+      bgTint: '#fef2f2',
+      icon: Package,
+      pct: totalCount > 0 ? 100 : 0,
+      route: '/company/shipments',
     },
     {
       num: '02',
-      title: 'In Hub / Inbound',
-      count: filteredShipments.filter((s) => s.status === 'picked_up' || s.status === 'received_at_branch').length,
+      title: 'At Origin Hub',
+      subtitle: 'Picked up / sorting',
+      count: atOriginHubCount,
       color: '#06b6d4',
-      pct: totalCount > 0 ? Math.round((filteredShipments.filter((s) => s.status === 'picked_up' || s.status === 'received_at_branch').length / totalCount) * 100) : 0,
+      bgTint: '#ecfeff',
+      icon: Building2,
+      pct: totalCount > 0 ? Math.round((atOriginHubCount / totalCount) * 100) : 0,
+      route: '/company/shipments?status=picked_up',
     },
     {
       num: '03',
-      title: 'Dispatched / Linehaul',
-      count: filteredShipments.filter((s) => s.status === 'in_transit').length,
+      title: 'In Transit',
+      subtitle: 'Dispatched linehaul',
+      count: inTransitOnlyCount,
       color: '#3b82f6',
-      pct: totalCount > 0 ? Math.round((filteredShipments.filter((s) => s.status === 'in_transit').length / totalCount) * 100) : 0,
+      bgTint: '#eff6ff',
+      icon: Truck,
+      pct: totalCount > 0 ? Math.round((inTransitOnlyCount / totalCount) * 100) : 0,
+      route: '/company/shipments?status=in_transit',
     },
     {
       num: '04',
-      title: 'Out for Delivery',
-      count: outForDeliveryCount,
-      color: '#8b5cf6',
-      pct: totalCount > 0 ? Math.round((outForDeliveryCount / totalCount) * 100) : 0,
+      title: 'Arrived at Destination Branch',
+      subtitle: 'Ready for rider dispatch',
+      count: arrivedDestinationCount,
+      color: '#6366f1',
+      bgTint: '#eef2ff',
+      icon: MapPin,
+      pct: totalCount > 0 ? Math.round((arrivedDestinationCount / totalCount) * 100) : 0,
+      route: '/company/shipments?status=received_at_branch',
     },
     {
       num: '05',
-      title: 'Delivered / Completed',
+      title: 'Out for Delivery',
+      subtitle: 'With delivery rider',
+      count: outForDeliveryCount,
+      color: '#8b5cf6',
+      bgTint: '#f5f3ff',
+      icon: Bike,
+      pct: totalCount > 0 ? Math.round((outForDeliveryCount / totalCount) * 100) : 0,
+      route: '/company/shipments?status=out_for_delivery',
+    },
+    {
+      num: '06',
+      title: 'Delivered',
+      subtitle: 'Successfully completed',
       count: deliveredCount,
       color: '#10b981',
+      bgTint: '#ecfdf5',
+      icon: CheckCircle2,
       pct: totalCount > 0 ? Math.round((deliveredCount / totalCount) * 100) : 0,
+      route: '/company/shipments?status=delivered',
     },
-  ], [filteredShipments, totalCount, outForDeliveryCount, deliveredCount]);
+  ], [filteredShipments, totalCount, atOriginHubCount, inTransitOnlyCount, arrivedDestinationCount, outForDeliveryCount, deliveredCount]);
 
   // Volume Timeline Trend Graph Data (Calculated dynamically)
   const chartData = useMemo(() => {
@@ -669,41 +742,62 @@ export function CompanyOverviewPage() {
         </div>
       </div>
 
-      {/* ── 4. Real-time Delivery Pipeline Funnel ── */}
+      {/* ── 4. Total Shipments Categorized by Lifecycle Stage (6 Stages) ── */}
       <div className="exec-pipeline-card">
         <div className="exec-card-header">
           <div className="exec-card-title-group">
             <h3 className="exec-card-title">
-              <Layers size={17} color="var(--admin-red, #dc2626)" /> Real-Time Delivery Milestones Pipeline
+              <Layers size={17} color="var(--admin-red, #dc2626)" /> Shipment Status Overview (Total Shipments by Stage)
             </h3>
             <p className="exec-card-subtitle">
-              Active parcel lifecycle progress across the entire nationwide network
+              Live count of shipments across Total Booked, Origin Hub, In Transit, Destination Branch, Out for Delivery, and Delivered
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>
+              Total Booked: <b style={{ color: '#0f172a' }}>{totalCount}</b>
+            </span>
             <span style={{ fontSize: '12px', color: '#64748b' }}>
               Completion: <b style={{ color: '#10b981' }}>{successRatePct}%</b>
             </span>
           </div>
         </div>
 
-        <div className="pipeline-steps-container">
-          {funnelStages.map((st, idx) => (
-            <div key={st.num} className="pipeline-step-box">
-              <div className="pipeline-step-top">
-                <span className="pipeline-step-num">Step {st.num}</span>
-                <span className="pipeline-step-badge">{st.pct}%</span>
+        <div className="pipeline-steps-container pipeline-six-cols">
+          {funnelStages.map((st) => {
+            const StepIcon = st.icon;
+            return (
+              <div
+                key={st.num}
+                className="pipeline-step-box"
+                onClick={() => navigate(st.route)}
+                title={`View ${st.title} shipments`}
+              >
+                <div className="pipeline-step-top">
+                  <span
+                    className="pipeline-step-icon-badge"
+                    style={{ background: st.bgTint, color: st.color }}
+                  >
+                    <StepIcon size={15} strokeWidth={2.2} />
+                  </span>
+                  <span className="pipeline-step-badge" style={{ color: st.color, background: st.bgTint }}>
+                    {st.pct}%
+                  </span>
+                </div>
+                <div className="pipeline-step-val" style={{ color: st.color }}>
+                  {st.count}
+                </div>
+                <div className="pipeline-step-title">{st.title}</div>
+                <div className="pipeline-step-sub">{st.subtitle}</div>
+                <div className="pipeline-step-progress-bar">
+                  <div
+                    className="pipeline-step-progress-fill"
+                    style={{ width: `${st.count > 0 ? Math.min(100, Math.max(8, st.pct)) : 0}%`, background: st.color }}
+                  />
+                </div>
               </div>
-              <div className="pipeline-step-val">{st.count}</div>
-              <div className="pipeline-step-title">{st.title}</div>
-              <div className="pipeline-step-progress-bar">
-                <div
-                  className="pipeline-step-progress-fill"
-                  style={{ width: `${Math.min(100, Math.max(8, st.pct))}%`, background: st.color }}
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
