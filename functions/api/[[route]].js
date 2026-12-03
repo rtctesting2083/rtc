@@ -8526,7 +8526,9 @@ export async function onRequest(context) {
             rider_phone_masked: riderPhone ? mask(riderPhone) : null,
             tracking_events: trackingEvents,
             created_at: s.created_at,
-            status_updated_at: s.status_updated_at || s.created_at,
+            delivered_at: s.delivered_at || null,
+            updated_at: s.updated_at || null,
+            status_updated_at: s.status_updated_at || s.delivered_at || s.updated_at || s.created_at,
           },
         });
       }

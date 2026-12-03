@@ -264,7 +264,9 @@ export function LoginPage({ defaultTab = 'login' }) {
           rider_phone_masked: localMatch.rider_phone ? mask(localMatch.rider_phone) : null,
           tracking_events: events,
           created_at: localMatch.created_at,
-          status_updated_at: localMatch.status_updated_at || localMatch.created_at,
+          delivered_at: localMatch.delivered_at || null,
+          updated_at: localMatch.updated_at || null,
+          status_updated_at: localMatch.status_updated_at || localMatch.delivered_at || localMatch.created_at,
         });
         setTrackingLoading(false);
         return;
@@ -346,9 +348,36 @@ export function LoginPage({ defaultTab = 'login' }) {
     else if (status === 'cancelled' || status === 'returned') currentStep = -1;
 
     const events = order?.tracking_events || [];
+    const formatStepDateTime = (ts) => {
+      if (!ts) return null;
+      const d = new Date(ts);
+      if (isNaN(d.getTime())) return null;
+      return d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    };
     const findEventTime = (statusKey) => {
       const ev = events.find((e) => (e?.status || '').toLowerCase().includes(statusKey));
-      return ev?.at ? new Date(ev.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+      return formatStepDateTime(ev?.at || ev?.timestamp || ev?.time);
+    };
+    const findDeliveredEventTime = () => {
+      const matched = [...events].reverse().find((e) => {
+        const st = String(e?.status || '').toLowerCase().trim();
+        if (!st) return false;
+        if (st.includes('out_for_delivery') || st.includes('out for delivery') || st.includes('undeliver') || st.includes('not_deliver') || st.includes('return')) {
+          return false;
+        }
+        return st === 'delivered' || st.includes('delivered');
+      });
+      return (
+        formatStepDateTime(matched?.at || matched?.timestamp || matched?.time) ||
+        formatStepDateTime(order?.delivered_at) ||
+        formatStepDateTime(order?.status_updated_at) ||
+        formatStepDateTime(order?.updated_at)
+      );
     };
 
     return [
@@ -380,7 +409,7 @@ export function LoginPage({ defaultTab = 'login' }) {
         id: 4,
         title: lang === 'en' ? 'Out for Delivery' : 'डेलिभरीमा',
         subtitle: order?.rider_name ? `${lang === 'en' ? 'Rider:' : 'राइडर:'} ${order.rider_name}` : (lang === 'en' ? 'With Courier' : 'डेलिभरीमा'),
-        time: findEventTime('out') || findEventTime('delivery'),
+        time: findEventTime('out') || findEventTime('rider'),
         completed: currentStep >= 4,
         active: currentStep === 4,
       },
@@ -388,9 +417,10 @@ export function LoginPage({ defaultTab = 'login' }) {
         id: 5,
         title: lang === 'en' ? 'Delivered' : 'डेलिभरी सम्पन्न',
         subtitle: lang === 'en' ? 'Delivered' : 'सम्पन्न',
-        time: findEventTime('deliver') || (currentStep === 5 && order?.status_updated_at ? new Date(order.status_updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null),
+        time: currentStep === 5 ? findDeliveredEventTime() : null,
         completed: currentStep >= 5,
-        active: currentStep === 5,
+        active: false,
+        deliveredComplete: currentStep === 5,
       },
     ];
   };
@@ -734,7 +764,7 @@ export function LoginPage({ defaultTab = 'login' }) {
                   {getMilestoneSteps(trackedOrder).map((step, idx) => (
                     <div
                       key={step.id}
-                      className={`rtc-track-step-node ${step.completed ? 'completed' : ''} ${step.active ? 'active' : ''}`}
+                      className={`rtc-track-step-node ${step.completed ? 'completed' : ''} ${step.active ? 'active' : ''} ${step.deliveredComplete ? 'delivered-complete' : ''}`}
                     >
                       <div className="rtc-track-step-dot">
                         {step.completed ? (

@@ -1495,6 +1495,12 @@
   box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.22);
 }
 
+.rtc-track-step-node.delivered-complete .rtc-track-step-dot {
+  background: #16a34a;
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.24);
+}
+
 .rtc-track-step-line {
   position: absolute;
   top: 10px;
@@ -1525,10 +1531,20 @@
   font-weight: 800;
 }
 
+.rtc-track-step-node.delivered-complete .rtc-track-step-name {
+  color: #15803d;
+  font-weight: 800;
+}
+
 .rtc-track-step-time {
   font-size: 9.5px;
   color: #64748b;
   margin-top: 2px;
+}
+
+.rtc-track-step-node.delivered-complete .rtc-track-step-time {
+  color: #15803d;
+  font-weight: 600;
 }
 
 /* Details 2x2 Grid */
