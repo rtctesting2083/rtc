@@ -659,8 +659,9 @@ export function CompanyProvider({ children }) {
 
     // Write to Cloudflare remote D1 database
     if (companyId && newShipmentObj) {
-      d1Api.addShipment({
+      return d1Api.addShipment({
         company_id: Number(companyId),
+        ...shipmentPayload,
         ...newShipmentObj,
       }).then((res) => {
         if (res && res.id) {
@@ -670,14 +671,25 @@ export function CompanyProvider({ children }) {
               s.id === tempId ? { ...s, id: res.id, tracking_number: res.tracking_number || s.tracking_number } : s
             ),
           }));
+          // Automated SMS dispatch (SMSsarara)
+          smsService.notifyOrderCreated({ ...newShipmentObj, id: res.id, tracking_number: res.tracking_number || newShipmentObj.tracking_number }, Number(companyId || 1));
+          return { success: true, ...res };
         }
+        if (res && (res.success === false || res.error)) {
+          // Roll back optimistic shipment when backend rejects (e.g., insufficient branch wallet balance)
+          updateData((prev) => ({
+            ...prev,
+            shipments: (prev.shipments || []).filter((s) => s.id !== tempId),
+          }));
+          return { success: false, ...res };
+        }
+        return { success: true, id: tempId, tracking_number: newShipmentObj.tracking_number };
       }).catch((err) => {
         console.warn('Failed to save shipment to D1:', err);
+        return { success: false, error: err?.message || 'Failed to save shipment to D1' };
       });
-
-      // Automated SMS dispatch (SMSsarara)
-      smsService.notifyOrderCreated(newShipmentObj, Number(companyId || 1));
     }
+    return Promise.resolve({ success: true, id: tempId, tracking_number: newShipmentObj?.tracking_number });
   };
 
   const updateShipment = (id, updates) => {

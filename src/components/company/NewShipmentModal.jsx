@@ -6,12 +6,14 @@ import { OrderCreatedSuccessDialog } from '../common/OrderCreatedSuccessDialog';
 import { printShipmentLabel } from '../../utils/print';
 import { AddressFields } from '../common/AddressFields';
 import { parseNepalAddress, formatNepalAddress } from '../../utils/nepalAddressData';
-import { Check } from 'lucide-react';
+import { Check, Wallet } from 'lucide-react';
 import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
+import { d1Api } from '../../utils/d1Api';
 
 export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null, onDone = null }) {
   const effectiveBranchId = presetBranchId || defaultBranchId;
   const {
+    company,
     customers,
     branches,
     shipments = [],
@@ -126,7 +128,41 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
   const [hasCod, setHasCod] = useState(false);
   const [codAmount, setCodAmount] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdOrderSuccess, setCreatedOrderSuccess] = useState(null);
+  const [branchWallet, setBranchWallet] = useState(null);
+  const [branchWalletLoading, setBranchWalletLoading] = useState(false);
+
+  const loadBranchWallet = React.useCallback(async () => {
+    if (!isBranchBooking || !effectiveBranchId) return;
+    setBranchWalletLoading(true);
+    try {
+      const res = await d1Api.getBranchThreeBucketWallet(effectiveBranchId, company?.id || 1);
+      if (res?.success && res.wallet) {
+        setBranchWallet(res.wallet);
+      } else {
+        setBranchWallet({ operational_wallet_balance: 0, credit_limit: 0 });
+      }
+    } catch {
+      setBranchWallet({ operational_wallet_balance: 0, credit_limit: 0 });
+    } finally {
+      setBranchWalletLoading(false);
+    }
+  }, [isBranchBooking, effectiveBranchId, company?.id]);
+
+  React.useEffect(() => {
+    loadBranchWallet();
+  }, [loadBranchWallet]);
+
+  const estimatedFee = calcFee(0, priority, chargeSettings());
+  const branchOpBal = Math.round(Number(branchWallet?.operational_wallet_balance || 0) * 100) / 100;
+  const branchCredLim = Math.max(0, Math.round(Number(branchWallet?.credit_limit || 0) * 100) / 100);
+  const branchAvailWallet = Math.round((branchOpBal + branchCredLim) * 100) / 100;
+  const isBranchWalkIn = isBranchBooking && bookingType === 'individual';
+  const isInsufficientBranchWallet =
+    isBranchWalkIn &&
+    !branchWalletLoading &&
+    (branchAvailWallet <= 0 || (estimatedFee > 0 && branchAvailWallet < estimatedFee));
 
   const destBranch = destBranchId ? findBranch(destBranchId) : null;
   const origBranch = branchId ? findBranch(branchId) : currentBranch;
@@ -170,9 +206,25 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError('');
+
+    if (isBranchWalkIn) {
+      if (branchWalletLoading) {
+        setError('Checking branch Wallet Balance. Please wait a moment and try again.');
+        return;
+      }
+      if (isInsufficientBranchWallet) {
+        setError(
+          `Insufficient Wallet Balance for Normal Customer (Walk-in) booking. Available: NPR ${branchOpBal.toFixed(2)}` +
+            (branchCredLim > 0 ? ` (+ NPR ${branchCredLim.toFixed(2)} credit limit)` : '') +
+            `, Required: NPR ${Number(estimatedFee || 0).toFixed(2)}. Please top up your Wallet Balance or transfer from Earning Balance.`
+        );
+        return;
+      }
+    }
 
     // 1. Origin Branch validation (Mandatory)
     if (!presetBranchId && !branchId) {
@@ -262,15 +314,28 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
         : (bookingType === 'vendor'
             ? `Booked for registered vendor from ${originName}. (${selectedOrderType || deliveryMode})`
             : `Booked for walk-in customer at ${originName}. [${packageType === 'fragile' ? 'FRAGILE' : 'NON-FRAGILE'}] (${selectedOrderType || deliveryMode})`),
+      portal_type: isBranchBooking ? 'branch' : 'company',
+      deduct_branch_wallet: isBranchWalkIn,
     };
 
-    addShipment(shipmentPayload);
+    setIsSubmitting(true);
+    try {
+      const saveRes = await addShipment(shipmentPayload);
+      if (saveRes && saveRes.success === false) {
+        setError(saveRes.error || 'Insufficient Wallet Balance for walk-in booking.');
+        if (isBranchWalkIn) loadBranchWallet();
+        return;
+      }
+      if (isBranchWalkIn) loadBranchWallet();
 
-    setCreatedOrderSuccess({
-      ...shipmentPayload,
-      senderBranchName: originName,
-      destBranchName: destName,
-    });
+      setCreatedOrderSuccess({
+        ...shipmentPayload,
+        senderBranchName: originName,
+        destBranchName: destName,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handlePrintLabel = () => {
@@ -332,6 +397,31 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
             <strong>Walk-in Retail Shipment:</strong> Direct parcel booking for individual customers.
             <div className="muted" style={{ fontSize: '11px', marginTop: '1px' }}>
               Booking at origin branch: <strong>{currentBranch ? currentBranch.name : 'Branch Counter'}</strong>
+            </div>
+            <div
+              style={{
+                marginTop: '6px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                flexWrap: 'wrap',
+                padding: '4px 9px',
+                borderRadius: '6px',
+                background: isInsufficientBranchWallet ? '#fef2f2' : '#eff6ff',
+                border: `1px solid ${isInsufficientBranchWallet ? '#fca5a5' : '#bfdbfe'}`,
+                color: isInsufficientBranchWallet ? '#991b1b' : '#1e3a8a',
+                fontSize: '11.5px',
+                fontWeight: 700,
+              }}
+            >
+              <Wallet size={13} />
+              <span>
+                Wallet Balance: {branchWalletLoading ? 'Checking...' : `NPR ${branchOpBal.toFixed(2)}`}
+                {estimatedFee > 0 ? ` • Delivery Charge: NPR ${estimatedFee.toFixed(2)}` : ''}
+              </span>
+              {isInsufficientBranchWallet && (
+                <span style={{ color: '#dc2626' }}>— Insufficient Balance (Booking Blocked)</span>
+              )}
             </div>
           </div>
         </div>
@@ -930,8 +1020,21 @@ export function NewShipmentModal({ presetBranchId = null, defaultBranchId = null
       {error && <p className="form-error" style={{ marginTop: '8px' }}>{error}</p>}
 
       <div className="row-actions" style={{ marginTop: '16px' }}>
-        <button type="submit" className="btn-primary">
-          Confirm & Book Shipment
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={isSubmitting || isInsufficientBranchWallet || (isBranchWalkIn && branchWalletLoading)}
+          style={
+            isSubmitting || isInsufficientBranchWallet || (isBranchWalkIn && branchWalletLoading)
+              ? { opacity: 0.55, cursor: 'not-allowed' }
+              : undefined
+          }
+        >
+          {isSubmitting
+            ? 'Booking...'
+            : isInsufficientBranchWallet
+              ? 'Insufficient Wallet Balance'
+              : 'Confirm & Book Shipment'}
         </button>
         <button type="button" className="btn-secondary" onClick={closeModal}>
           Cancel

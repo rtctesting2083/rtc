@@ -8883,6 +8883,57 @@ export async function onRequest(context) {
           const return_product_description = body.return_product_description ? String(body.return_product_description).trim() || null : null;
           const is_exchange = body.is_exchange !== undefined ? (body.is_exchange ? 1 : 0) : (/exchange/i.test(order_type || '') ? 1 : 0);
 
+          // Enforce Branch Operational Wallet Balance for Branch Portal Normal Customer (Walk-in) bookings BEFORE inserting shipment
+          const isBranchWalkInBooking =
+            Boolean(
+              body.deduct_branch_wallet === true ||
+                body.pay_from_branch_wallet === true ||
+                body.payment_mode === 'BRANCH_WALLET'
+            ) ||
+            (String(body.portal_type || '').toLowerCase() === 'branch' &&
+              !customer_id &&
+              (client_type === 'walk_in' || client_type === 'individual'));
+
+          if (isBranchWalkInBooking && branch_id) {
+            try {
+              const bwCheckService = await import('./services/BranchWalletLedgerService.js');
+              await bwCheckService.ensureBranchWalletSchema(db);
+              const bwRow = await bwCheckService.getOrCreateBranchWallet(db, branch_id, cid);
+              const opBal = Math.round(Number(bwRow?.operational_wallet_balance || 0) * 100) / 100;
+              const credLim = Math.max(0, Math.round(Number(bwRow?.credit_limit || 0) * 100) / 100);
+              const availLimit = Math.round((opBal + credLim) * 100) / 100;
+              const requiredFee = Math.max(0, Math.round(Number(delivery_fee || 0) * 100) / 100);
+
+              if (availLimit <= 0 || (requiredFee > 0 && availLimit < requiredFee)) {
+                return jsonResponse(
+                  {
+                    success: false,
+                    insufficient_wallet: true,
+                    available_balance: opBal,
+                    credit_limit: credLim,
+                    required_amount: requiredFee,
+                    error:
+                      `Insufficient Wallet Balance for Normal Customer (Walk-in) booking. ` +
+                      `Available Wallet Balance: NPR ${opBal.toFixed(2)}` +
+                      (credLim > 0 ? ` (+ NPR ${credLim.toFixed(2)} credit limit)` : '') +
+                      (requiredFee > 0 ? `, Required Delivery Charge: NPR ${requiredFee.toFixed(2)}.` : '.') +
+                      ` Please top up your Wallet Balance or transfer from Earning Balance.`,
+                  },
+                  400
+                );
+              }
+            } catch (bwPreErr) {
+              return jsonResponse(
+                {
+                  success: false,
+                  insufficient_wallet: true,
+                  error: bwPreErr?.message || 'Unable to verify branch wallet balance.',
+                },
+                400
+              );
+            }
+          }
+
           const now = new Date().toISOString();
           let events = body.tracking_events;
           if (!Array.isArray(events) || events.length === 0) {
@@ -9031,15 +9082,11 @@ export async function onRequest(context) {
             }
           }
 
-          // Three-Bucket Branch Wallet Hooks (Booking Commission + Optional Operational Wallet Debit)
+          // Three-Bucket Branch Wallet Hooks (Booking Commission + Operational Wallet Debit for Branch Walk-in)
           if (branch_id && Number(delivery_fee) > 0) {
             try {
               const bwService = await import('./services/BranchWalletLedgerService.js');
-              const deductBranchWallet = Boolean(
-                body.deduct_branch_wallet === true ||
-                  body.payment_mode === 'BRANCH_WALLET' ||
-                  body.pay_from_branch_wallet === true
-              );
+              const deductBranchWallet = Boolean(isBranchWalkInBooking);
               await bwService.recordBranchShipmentBookingLedger(db, {
                 companyId: cid,
                 shipmentId: res.meta?.last_row_id,
@@ -9070,9 +9117,19 @@ export async function onRequest(context) {
                 });
               }
             } catch (errBw) {
-              // If explicit operational wallet deduction failed due to insufficient balance, surface it cleanly
-              if (body.deduct_branch_wallet === true || body.payment_mode === 'BRANCH_WALLET') {
-                return jsonResponse({ success: false, error: errBw?.message || 'Insufficient branch operational wallet balance' }, 400);
+              // If operational wallet deduction failed (e.g. concurrent race), roll back the inserted shipment row
+              if (isBranchWalkInBooking) {
+                if (res.meta?.last_row_id) {
+                  await db.prepare('DELETE FROM shipments WHERE id = ?').bind(res.meta.last_row_id).run().catch(() => {});
+                }
+                return jsonResponse(
+                  {
+                    success: false,
+                    insufficient_wallet: true,
+                    error: errBw?.message || 'Insufficient branch operational wallet balance',
+                  },
+                  400
+                );
               }
               console.warn('Branch three-bucket booking ledger notice:', errBw?.message || errBw);
             }

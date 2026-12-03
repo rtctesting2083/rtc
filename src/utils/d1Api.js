@@ -1904,10 +1904,18 @@ export const d1Api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) return null;
-      return await res.json();
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          success: false,
+          status: res.status,
+          ...(json || {}),
+          error: json?.error || `Failed to create shipment (HTTP ${res.status})`,
+        };
+      }
+      return json;
     } catch (e) {
-      return null;
+      return { success: false, error: e?.message || 'Network error creating shipment' };
     }
   },
 
