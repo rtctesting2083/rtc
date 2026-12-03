@@ -19,6 +19,7 @@ import {
   Sliders,
   Banknote,
   Clock,
+  Eye,
 } from 'lucide-react';
 import { d1Api } from '../../utils/d1Api';
 import '../../pages/branch/BranchWalletPage.css';
@@ -73,11 +74,12 @@ const ADJUST_ACTIONS = [
 ];
 
 export function AdminBranchWalletsTab({ companyId = 1 }) {
-  const [subTab, setSubTab] = useState('WALLETS'); // WALLETS | PAYOUTS
+  const [subTab, setSubTab] = useState('WALLETS'); // WALLETS | LOADS | PAYOUTS
   const [loading, setLoading] = useState(true);
   const [wallets, setWallets] = useState([]);
   const [summary, setSummary] = useState({});
   const [payoutRequests, setPayoutRequests] = useState([]);
+  const [loadRequests, setLoadRequests] = useState([]);
   const [search, setSearch] = useState('');
   const [lowSecurityOnly, setLowSecurityOnly] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -113,6 +115,13 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
   const [adminRemarks, setAdminRemarks] = useState('');
   const [submittingPayout, setSubmittingPayout] = useState(false);
 
+  // Process Load Balance Modal State
+  const [processLoadReq, setProcessLoadReq] = useState(null);
+  const [processLoadStatus, setProcessLoadStatus] = useState('APPROVED');
+  const [loadAdminRemarks, setLoadAdminRemarks] = useState('');
+  const [submittingLoadProc, setSubmittingLoadProc] = useState(false);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
@@ -124,6 +133,7 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
         setWallets(res.wallets || []);
         setSummary(res.summary || {});
         setPayoutRequests(res.payout_requests || []);
+        setLoadRequests(res.load_requests || []);
       } else {
         setFeedback({ type: 'error', message: res?.error || 'Failed to load branch wallets' });
       }
@@ -336,6 +346,38 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
   };
 
   const pendingPayoutCount = payoutRequests.filter((r) => r.status === 'PENDING' || r.status === 'APPROVED').length;
+  const pendingLoadCount = loadRequests.filter((r) => r.status === 'PENDING').length;
+
+  const openProcessLoadModal = (req, targetStatus) => {
+    setProcessLoadReq(req);
+    setProcessLoadStatus(targetStatus);
+    setLoadAdminRemarks('');
+  };
+
+  const handleLoadProcessSubmit = async (e) => {
+    e.preventDefault();
+    if (!processLoadReq) return;
+    setSubmittingLoadProc(true);
+    setFeedback(null);
+    try {
+      const res = await d1Api.processBranchWalletLoadRequest(processLoadReq.id, {
+        status: processLoadStatus,
+        admin_remarks: loadAdminRemarks.trim(),
+        actor: 'ADMIN',
+      });
+      if (!res?.success) throw new Error(res?.error || 'Failed to process Load Balance request');
+      setFeedback({
+        type: 'success',
+        message: res.message || `Load Balance request #${processLoadReq.id} ${processLoadStatus}.`,
+      });
+      setProcessLoadReq(null);
+      await loadData();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setSubmittingLoadProc(false);
+    }
+  };
 
   return (
     <div>
@@ -409,8 +451,10 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
             {fmtNPR(summary.total_operational_wallet)}
           </div>
           <div className="bw-meta-strip">
-            <span>Usage</span>
-            <strong style={{ color: '#0f172a' }}>Upfront Delivery Charge Deduction</strong>
+            <span>Pending Load Requests</span>
+            <span className={`bw-badge ${pendingLoadCount > 0 ? 'pending' : 'paid'}`}>
+              {pendingLoadCount} Pending
+            </span>
           </div>
         </div>
 
@@ -448,6 +492,27 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
               >
                 <Building2 size={15} />
                 Branch Wallets ({wallets.length})
+              </button>
+              <button
+                type="button"
+                className={`bw-pill ${subTab === 'LOADS' ? 'active' : ''}`}
+                onClick={() => setSubTab('LOADS')}
+              >
+                <PlusCircle size={15} />
+                Load Balance Requests ({loadRequests.length})
+                {pendingLoadCount > 0 && (
+                  <span
+                    style={{
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      fontSize: '10.5px',
+                      padding: '1px 7px',
+                      borderRadius: '999px',
+                    }}
+                  >
+                    {pendingLoadCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -720,6 +785,182 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
                       </div>
                     );
                   })}
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* ── SUB-TAB 1B: BRANCH LOAD BALANCE REQUESTS ── */}
+        {subTab === 'LOADS' && (
+          <>
+            {loadRequests.length === 0 ? (
+              <div style={{ padding: '44px 20px', textAlign: 'center', color: '#64748b', fontSize: '14px' }}>
+                No branch wallet Load Balance requests yet.
+              </div>
+            ) : (
+              <>
+                <div className="bw-desktop-table">
+                  <table className="bw-table">
+                    <thead>
+                      <tr>
+                        <th>Req # / Date</th>
+                        <th>Branch</th>
+                        <th>Payment Method &amp; Ref</th>
+                        <th style={{ textAlign: 'right' }}>Amount</th>
+                        <th>Receipt</th>
+                        <th>Status</th>
+                        <th>Notes / Tx Code</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {loadRequests.map((req) => (
+                        <tr key={req.id}>
+                          <td>
+                            <div style={{ fontWeight: 700, fontFamily: 'monospace', color: '#1d4ed8' }}>BLR-{req.id}</div>
+                            <div style={{ fontSize: '11.5px', color: '#64748b' }}>{fmtDate(req.requested_at)}</div>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{req.branch_name || `Branch #${req.branch_id}`}</div>
+                            <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                              {req.branch_code || `BR-${req.branch_id}`} • {req.branch_phone || '—'}
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{req.payment_method || 'Bank Transfer'}</div>
+                            <div style={{ fontSize: '11.5px', fontFamily: 'monospace', color: '#475569' }}>{req.reference_no || '—'}</div>
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: 800, color: '#1d4ed8', fontSize: '14px' }}>
+                            {fmtNPR(req.amount)}
+                          </td>
+                          <td>
+                            {req.receipt_url ? (
+                              <button
+                                type="button"
+                                className="bw-pill"
+                                style={{ minHeight: '32px', padding: '4px 10px', fontSize: '11.5px' }}
+                                onClick={() => setReceiptPreviewUrl(req.receipt_url)}
+                              >
+                                <Eye size={13} /> View
+                              </button>
+                            ) : (
+                              <span style={{ color: '#94a3b8', fontSize: '12px' }}>None</span>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`bw-badge ${
+                                req.status === 'APPROVED' ? 'paid' : req.status === 'REJECTED' ? 'rejected' : 'pending'
+                              }`}
+                            >
+                              {req.status}
+                            </span>
+                          </td>
+                          <td style={{ maxWidth: '220px', fontSize: '12px', color: '#475569' }}>
+                            {req.transaction_code && (
+                              <div style={{ fontFamily: 'monospace', fontWeight: 700, color: '#15803d' }}>{req.transaction_code}</div>
+                            )}
+                            {req.branch_notes && <div>Branch: {req.branch_notes}</div>}
+                            {req.admin_remarks && <div style={{ color: '#0369a1' }}>Admin: {req.admin_remarks}</div>}
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            {req.status === 'PENDING' ? (
+                              <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => openProcessLoadModal(req, 'APPROVED')}
+                                  style={{
+                                    padding: '6px 10px',
+                                    borderRadius: '7px',
+                                    border: 'none',
+                                    background: '#16a34a',
+                                    color: '#ffffff',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Approve &amp; Credit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openProcessLoadModal(req, 'REJECTED')}
+                                  style={{
+                                    padding: '6px 10px',
+                                    borderRadius: '7px',
+                                    border: '1px solid #fecaca',
+                                    background: '#fef2f2',
+                                    color: '#b91c1c',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>
+                                Processed {fmtDate(req.processed_at)}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Cards for Load Balance Requests */}
+                <div className="bw-mobile-cards">
+                  {loadRequests.map((req) => (
+                    <div className="bw-mcard" key={req.id}>
+                      <div className="bw-mcard-row">
+                        <strong style={{ fontSize: '14px' }}>BLR-{req.id} • {req.branch_name || `Branch #${req.branch_id}`}</strong>
+                        <span
+                          className={`bw-badge ${
+                            req.status === 'APPROVED' ? 'paid' : req.status === 'REJECTED' ? 'rejected' : 'pending'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </div>
+                      <div className="bw-mcard-row">
+                        <span style={{ fontSize: '12px', color: '#64748b' }}>{req.payment_method} ({req.reference_no || '—'})</span>
+                        <strong style={{ color: '#1d4ed8', fontSize: '15px' }}>{fmtNPR(req.amount)}</strong>
+                      </div>
+                      {req.receipt_url && (
+                        <button
+                          type="button"
+                          className="bw-action-btn outline"
+                          onClick={() => setReceiptPreviewUrl(req.receipt_url)}
+                        >
+                          <Eye size={14} /> View Payment Receipt
+                        </button>
+                      )}
+                      {req.branch_notes && <div style={{ fontSize: '12px', color: '#475569' }}>Note: {req.branch_notes}</div>}
+                      {req.status === 'PENDING' && (
+                        <div className="bw-card-actions">
+                          <button
+                            type="button"
+                            className="bw-action-btn primary-green"
+                            onClick={() => openProcessLoadModal(req, 'APPROVED')}
+                          >
+                            Approve &amp; Credit
+                          </button>
+                          <button
+                            type="button"
+                            className="bw-action-btn outline"
+                            style={{ color: '#b91c1c', borderColor: '#fca5a5' }}
+                            onClick={() => openProcessLoadModal(req, 'REJECTED')}
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </>
             )}
@@ -1550,6 +1791,157 @@ export function AdminBranchWalletsTab({ companyId = 1 }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* ════════════════ MODAL 5: PROCESS LOAD BALANCE REQUEST ════════════════ */}
+      {processLoadReq && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(3px)',
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '16px',
+              width: '100%',
+              maxWidth: '480px',
+              overflow: 'hidden',
+              boxShadow: '0 24px 48px rgba(0,0,0,0.2)',
+            }}
+          >
+            <div
+              style={{
+                padding: '16px 20px',
+                borderBottom: '1px solid #e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: '#f8fafc',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                  {processLoadStatus === 'APPROVED' ? 'Approve & Credit Wallet Balance' : 'Reject Load Balance Request'}
+                </h3>
+                <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '2px' }}>
+                  BLR-{processLoadReq.id} • {processLoadReq.branch_name} • {fmtNPR(processLoadReq.amount)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProcessLoadReq(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', padding: '6px' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleLoadProcessSubmit} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ fontSize: '12.5px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px' }}>
+                <div><strong>Method:</strong> {processLoadReq.payment_method}</div>
+                <div><strong>Reference:</strong> <code>{processLoadReq.reference_no || '—'}</code></div>
+                {processLoadReq.branch_notes && <div><strong>Branch Note:</strong> {processLoadReq.branch_notes}</div>}
+              </div>
+
+              {processLoadStatus === 'APPROVED' && (
+                <div style={{ fontSize: '12.5px', color: '#166534', background: '#f0fdf4', border: '1px solid #86efac', padding: '10px 12px', borderRadius: '8px' }}>
+                  Approving will atomically credit <strong>{fmtNPR(processLoadReq.amount)}</strong> into the branch&apos;s <strong>Operational Wallet Balance</strong> and write an immutable <code>WALLET_TOPUP</code> ledger entry.
+                </div>
+              )}
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px', color: '#334155' }}>
+                  Admin Remarks
+                </label>
+                <textarea
+                  rows={2}
+                  className="bw-input"
+                  placeholder={processLoadStatus === 'APPROVED' ? 'Optional verification note...' : 'Reason for rejecting this load request...'}
+                  value={loadAdminRemarks}
+                  onChange={(e) => setLoadAdminRemarks(e.target.value)}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="bw-action-btn outline"
+                  style={{ flex: '0 0 auto', padding: '8px 18px' }}
+                  onClick={() => setProcessLoadReq(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`bw-action-btn ${processLoadStatus === 'APPROVED' ? 'primary-green' : ''}`}
+                  style={{
+                    flex: '0 0 auto',
+                    padding: '8px 20px',
+                    ...(processLoadStatus === 'REJECTED' ? { background: '#dc2626', color: '#ffffff' } : {}),
+                  }}
+                  disabled={submittingLoadProc}
+                >
+                  {submittingLoadProc
+                    ? 'Processing...'
+                    : processLoadStatus === 'APPROVED'
+                      ? 'Confirm & Credit Wallet'
+                      : 'Confirm Reject'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════ MODAL 6: RECEIPT PREVIEW LIGHTBOX ════════════════ */}
+      {receiptPreviewUrl && (
+        <div
+          onClick={() => setReceiptPreviewUrl('')}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 1100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#ffffff',
+              borderRadius: '14px',
+              maxWidth: '640px',
+              width: '100%',
+              overflow: 'hidden',
+              boxShadow: '0 24px 48px rgba(0,0,0,0.35)',
+            }}
+          >
+            <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '15px' }}>Branch Payment Receipt</strong>
+              <button type="button" onClick={() => setReceiptPreviewUrl('')} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <div style={{ padding: '16px', textAlign: 'center' }}>
+              <img
+                src={receiptPreviewUrl}
+                alt="Branch payment receipt"
+                style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: '10px', objectFit: 'contain' }}
+              />
+            </div>
           </div>
         </div>
       )}

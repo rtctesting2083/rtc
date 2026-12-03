@@ -14429,9 +14429,11 @@ export async function onRequest(context) {
         path === 'branch/wallet/transactions' ||
         path === 'branch/wallet/transfer-to-wallet' ||
         path === 'branch/wallet/payout-request' ||
+        path === 'branch/wallet/load-request' ||
         path === 'admin/branches/wallets' ||
         /^admin\/branches\/\d+\/wallet\/adjust$/.test(path) ||
-        /^admin\/branches\/payout-requests\/\d+\/process$/.test(path)
+        /^admin\/branches\/payout-requests\/\d+\/process$/.test(path) ||
+        /^admin\/branches\/load-requests\/\d+\/process$/.test(path)
       ) {
         const bw = await import('./services/BranchWalletLedgerService.js');
 
@@ -14622,6 +14624,46 @@ export async function onRequest(context) {
             });
           } catch (e) {
             return jsonResponse({ success: false, error: e?.message || 'Failed to process payout request' }, 400);
+          }
+        }
+
+        // 8. POST /api/branch/wallet/load-request (Branch requests Operational Wallet Load Balance)
+        if (path === 'branch/wallet/load-request' && method === 'POST') {
+          try {
+            const body = await request.json();
+            const res = await bw.createBranchLoadBalanceRequest(db, {
+              branchId: Number(body.branch_id),
+              companyId: Number(body.company_id || 1),
+              amount: Number(body.amount),
+              paymentMethod: body.payment_method || 'Bank Transfer',
+              referenceNo: body.reference_no || '',
+              receiptUrl: body.receipt_url || '',
+              branchNotes: body.branch_notes || body.notes || '',
+            });
+            return jsonResponse({
+              ...res,
+              message: `Load Balance request for NPR ${Number(res.request?.amount || 0).toFixed(2)} submitted to Head Office for approval.`,
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to submit Load Balance request' }, 400);
+          }
+        }
+
+        // 9. POST /api/admin/branches/load-requests/:id/process (Admin approves/rejects Branch Load Balance)
+        const loadProcMatch = path.match(/^admin\/branches\/load-requests\/(\d+)\/process$/);
+        if (loadProcMatch && method === 'POST') {
+          try {
+            const reqId = Number(loadProcMatch[1]);
+            const body = await request.json();
+            const res = await bw.processBranchLoadBalanceRequest(db, {
+              requestId: reqId,
+              status: body.status,
+              adminRemarks: body.admin_remarks || '',
+              actor: body.actor || 'ADMIN',
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to process Load Balance request' }, 400);
           }
         }
       }

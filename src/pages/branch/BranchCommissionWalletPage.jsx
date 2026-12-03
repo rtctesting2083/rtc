@@ -19,6 +19,9 @@ import {
   ArrowUpRight,
   Loader2,
   Building2,
+  PlusCircle,
+  Upload,
+  Eye,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
@@ -68,10 +71,11 @@ export function BranchCommissionWalletPage() {
   const [commBreakdown, setCommBreakdown] = useState({});
   const [opSummary, setOpSummary] = useState({});
   const [payoutRequests, setPayoutRequests] = useState([]);
+  const [loadRequests, setLoadRequests] = useState([]);
   const [transactions, setTransactions] = useState([]);
 
   // Tabs & Filters
-  const [activeSection, setActiveSection] = useState('ledger'); // 'ledger' | 'payouts'
+  const [activeSection, setActiveSection] = useState('ledger'); // 'ledger' | 'loads' | 'payouts'
   const [bucketFilter, setBucketFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [dateFrom, setDateFrom] = useState('');
@@ -80,6 +84,16 @@ export function BranchCommissionWalletPage() {
 
   // Feedback banner
   const [feedback, setFeedback] = useState(null);
+
+  // Load Balance Modal (Operational Wallet top-up request)
+  const [loadModalOpen, setLoadModalOpen] = useState(false);
+  const [loadAmount, setLoadAmount] = useState('');
+  const [loadPaymentMethod, setLoadPaymentMethod] = useState('Bank Transfer');
+  const [loadReferenceNo, setLoadReferenceNo] = useState('');
+  const [loadReceiptUrl, setLoadReceiptUrl] = useState('');
+  const [loadNotes, setLoadNotes] = useState('');
+  const [isSubmittingLoad, setIsSubmittingLoad] = useState(false);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
 
   // Transfer Modal (Earning -> Operational Wallet)
   const [transferModalOpen, setTransferModalOpen] = useState(false);
@@ -120,6 +134,7 @@ export function BranchCommissionWalletPage() {
         setCommBreakdown(dashRes.commission_breakdown || {});
         setOpSummary(dashRes.operational_summary || {});
         setPayoutRequests(dashRes.payout_requests || []);
+        setLoadRequests(dashRes.load_requests || []);
       }
       if (txRes && txRes.success) {
         setTransactions(txRes.transactions || []);
@@ -201,6 +216,82 @@ export function BranchCommissionWalletPage() {
     }
   };
 
+  // Compress and attach payment receipt image for Load Balance
+  const handleReceiptFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showFeedback('error', 'Please upload an image file (JPG, PNG, or WebP) as your payment receipt.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 900;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        setLoadReceiptUrl(canvas.toDataURL('image/jpeg', 0.75));
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Submit Operational Wallet Load Balance Request
+  const handleSubmitLoadBalance = async (e) => {
+    e.preventDefault();
+    const amt = Number(loadAmount);
+    if (!amt || amt <= 0) {
+      showFeedback('error', 'Please enter a valid load amount greater than 0.');
+      return;
+    }
+    if (!loadReferenceNo.trim()) {
+      showFeedback('error', 'Please enter the Transaction / Voucher Reference Number.');
+      return;
+    }
+    setIsSubmittingLoad(true);
+    try {
+      const res = await d1Api.requestBranchWalletLoad({
+        branch_id: branchId,
+        company_id: companyId,
+        amount: amt,
+        payment_method: loadPaymentMethod,
+        reference_no: loadReferenceNo.trim(),
+        receipt_url: loadReceiptUrl || '',
+        branch_notes: loadNotes.trim(),
+      });
+      if (!res?.success) {
+        throw new Error(res?.error || 'Failed to submit Load Balance request');
+      }
+      showFeedback('success', res.message || 'Load Balance request submitted to Head Office for approval!');
+      setLoadModalOpen(false);
+      setLoadAmount('');
+      setLoadReferenceNo('');
+      setLoadReceiptUrl('');
+      setLoadNotes('');
+      setActiveSection('loads');
+      loadDashboard();
+    } catch (err) {
+      showFeedback('error', err.message || 'Failed to submit Load Balance request.');
+    } finally {
+      setIsSubmittingLoad(false);
+    }
+  };
+
   // Export CSV Statement
   const handleExportCSV = () => {
     if (!transactions.length) return;
@@ -248,7 +339,7 @@ export function BranchCommissionWalletPage() {
             <Wallet size={26} color="#ffffff" />
           </div>
           <div>
-            <h1 style={{ margin: 0, fontSize: '21px', fontWeight: 800, letterSpacing: '-0.02em' }}>
+            <h1 style={{ margin: 0, fontSize: '21px', fontWeight: 800, letterSpacing: '-0.02em', color: '#ffffff' }}>
               Wallets &amp; Earnings
             </h1>
             <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#94a3b8' }}>
@@ -361,10 +452,31 @@ export function BranchCommissionWalletPage() {
             )}
           </div>
 
+          {Number(wallet.pending_load_amount || 0) > 0 && (
+            <div style={{ fontSize: '11.5px', color: '#b45309', fontWeight: 600 }}>
+              Pending Load Balance approval: {fmtNpr(wallet.pending_load_amount)}
+            </div>
+          )}
+
           <div className="bw-card-actions">
             <button
               type="button"
               className="bw-action-btn primary-blue"
+              onClick={() => {
+                setLoadAmount('');
+                setLoadPaymentMethod('Bank Transfer');
+                setLoadReferenceNo('');
+                setLoadReceiptUrl('');
+                setLoadNotes('');
+                setLoadModalOpen(true);
+              }}
+            >
+              <PlusCircle size={14} />
+              <span>Load Balance</span>
+            </button>
+            <button
+              type="button"
+              className="bw-action-btn outline"
               disabled={availableEarning <= 0}
               onClick={() => {
                 setTransferAmount(availableEarning > 0 ? String(availableEarning) : '');
@@ -373,7 +485,7 @@ export function BranchCommissionWalletPage() {
               }}
             >
               <ArrowRightLeft size={14} />
-              <span>Transfer from Earnings</span>
+              <span>From Earnings</span>
             </button>
           </div>
         </div>
@@ -454,7 +566,7 @@ export function BranchCommissionWalletPage() {
         </div>
       </div>
 
-      {/* ── Ledger vs Payout Requests Section Switcher ── */}
+      {/* ── Ledger vs Load Balance Requests vs Payout Requests Section Switcher ── */}
       <div className="bw-pills-row" style={{ marginBottom: '12px' }}>
         <button
           type="button"
@@ -462,6 +574,13 @@ export function BranchCommissionWalletPage() {
           onClick={() => setActiveSection('ledger')}
         >
           <span>Immutable Wallet Ledger ({transactions.length})</span>
+        </button>
+        <button
+          type="button"
+          className={`bw-pill ${activeSection === 'loads' ? 'active' : ''}`}
+          onClick={() => setActiveSection('loads')}
+        >
+          <span>Load Balance Requests ({loadRequests.length})</span>
         </button>
         <button
           type="button"
@@ -641,6 +760,114 @@ export function BranchCommissionWalletPage() {
             ) : (
               <div style={{ padding: '32px 16px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}>
                 {isLoading ? 'Loading ledger...' : 'No transactions found for the selected filter.'}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── SECTION 1B: LOAD BALANCE REQUESTS HISTORY ── */}
+      {activeSection === 'loads' && (
+        <div className="bw-panel">
+          <div className="bw-desktop-table">
+            <table className="bw-table">
+              <thead>
+                <tr>
+                  <th>Request #</th>
+                  <th>Date &amp; Time</th>
+                  <th>Method &amp; Ref</th>
+                  <th style={{ textAlign: 'right' }}>Amount</th>
+                  <th>Receipt</th>
+                  <th>Status</th>
+                  <th>Tx Code / Remarks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadRequests.length > 0 ? (
+                  loadRequests.map((r) => (
+                    <tr key={r.id}>
+                      <td style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1d4ed8' }}>BLR-{r.id}</td>
+                      <td style={{ fontSize: '12px', color: '#475569' }}>{r.requested_at}</td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{r.payment_method || 'Bank Transfer'}</div>
+                        <div style={{ fontSize: '11.5px', fontFamily: 'monospace', color: '#64748b' }}>{r.reference_no || '—'}</div>
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 800, color: '#1d4ed8' }}>{fmtNpr(r.amount)}</td>
+                      <td>
+                        {r.receipt_url ? (
+                          <button
+                            type="button"
+                            className="bw-pill"
+                            style={{ minHeight: '32px', padding: '4px 10px', fontSize: '11.5px' }}
+                            onClick={() => setReceiptPreviewUrl(r.receipt_url)}
+                          >
+                            <Eye size={13} /> View
+                          </button>
+                        ) : (
+                          <span style={{ color: '#94a3b8', fontSize: '12px' }}>—</span>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`bw-badge ${r.status === 'APPROVED' ? 'paid' : r.status === 'REJECTED' ? 'rejected' : 'pending'}`}>
+                          {r.status}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: '12px', color: '#475569' }}>
+                        {r.transaction_code && (
+                          <div style={{ fontFamily: 'monospace', fontWeight: 700, color: '#15803d' }}>{r.transaction_code}</div>
+                        )}
+                        <div>{r.admin_remarks || r.branch_notes || '—'}</div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="7" style={{ padding: '36px 20px', textAlign: 'center', color: '#64748b' }}>
+                      No Load Balance requests submitted yet. Click <b>Load Balance</b> in Wallet Balance to top up.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="bw-mobile-cards">
+            {loadRequests.length > 0 ? (
+              loadRequests.map((r) => (
+                <div key={`ml-${r.id}`} className="bw-mcard">
+                  <div className="bw-mcard-row">
+                    <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#1d4ed8' }}>BLR-{r.id}</span>
+                    <span className={`bw-badge ${r.status === 'APPROVED' ? 'paid' : r.status === 'REJECTED' ? 'rejected' : 'pending'}`}>
+                      {r.status}
+                    </span>
+                  </div>
+                  <div className="bw-mcard-row">
+                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a' }}>{r.payment_method}</span>
+                    <span style={{ fontWeight: 800, fontSize: '15px', color: '#1d4ed8' }}>{fmtNpr(r.amount)}</span>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#64748b' }}>
+                    Ref: <code style={{ fontWeight: 700 }}>{r.reference_no || '—'}</code> • {r.requested_at}
+                  </div>
+                  {r.receipt_url && (
+                    <button
+                      type="button"
+                      className="bw-action-btn outline"
+                      onClick={() => setReceiptPreviewUrl(r.receipt_url)}
+                    >
+                      <Eye size={14} /> View Payment Receipt
+                    </button>
+                  )}
+                  {(r.transaction_code || r.admin_remarks || r.branch_notes) && (
+                    <div style={{ fontSize: '12px', color: '#475569' }}>
+                      {r.transaction_code ? `Tx: ${r.transaction_code} • ` : ''}
+                      {r.admin_remarks || r.branch_notes}
+                    </div>
+                  )}
+                </div>
+              ))
+            ) : (
+              <div style={{ padding: '28px 16px', textAlign: 'center', color: '#64748b' }}>
+                No Load Balance requests yet.
               </div>
             )}
           </div>
@@ -865,6 +1092,183 @@ export function BranchCommissionWalletPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ── MODAL 3: Load Balance (Operational Wallet Top-up Request) ── */}
+      {loadModalOpen && (
+        <div className="modal-backdrop" onClick={() => setLoadModalOpen(false)}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Load Wallet Balance</h2>
+              <button type="button" className="modal-close" onClick={() => setLoadModalOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <form onSubmit={handleSubmitLoadBalance} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div className="bw-meta-strip">
+                  <span>Current Wallet Balance:</span>
+                  <b style={{ color: '#1d4ed8', fontSize: '15px' }}>{fmtNpr(wallet.operational_wallet_balance)}</b>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
+                    Load Amount (NPR) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="1"
+                    step="0.01"
+                    className="bw-input"
+                    placeholder="Enter amount (e.g. 5000)"
+                    value={loadAmount}
+                    onChange={(e) => setLoadAmount(e.target.value)}
+                    required
+                  />
+                  <div className="bw-pills-row" style={{ marginTop: '8px' }}>
+                    {[1000, 5000, 10000, 25000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className="bw-pill"
+                        onClick={() => setLoadAmount(String(preset))}
+                      >
+                        + NPR {preset.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
+                    Payment Method *
+                  </label>
+                  <select
+                    className="bw-select"
+                    value={loadPaymentMethod}
+                    onChange={(e) => setLoadPaymentMethod(e.target.value)}
+                  >
+                    <option value="Bank Transfer">Bank Transfer / Mobile Banking</option>
+                    <option value="Fonepay / QR">Fonepay / QR Payment</option>
+                    <option value="eSewa">eSewa</option>
+                    <option value="Khalti">Khalti</option>
+                    <option value="ConnectIPS">ConnectIPS</option>
+                    <option value="Cash Deposit">Bank Cash Deposit Voucher</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
+                    Transaction / Voucher Reference Number *
+                  </label>
+                  <input
+                    type="text"
+                    className="bw-input"
+                    placeholder="e.g. FONEPAY-882910 or Bank Voucher #"
+                    value={loadReferenceNo}
+                    onChange={(e) => setLoadReferenceNo(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
+                    Payment Receipt / Screenshot (Optional)
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <label
+                      className="bw-action-btn outline"
+                      style={{ flex: '0 0 auto', padding: '8px 14px', cursor: 'pointer' }}
+                    >
+                      <Upload size={14} />
+                      <span>{loadReceiptUrl ? 'Change Receipt Image' : 'Upload Receipt Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleReceiptFileChange}
+                        style={{ display: 'none' }}
+                      />
+                    </label>
+                    {loadReceiptUrl && (
+                      <button
+                        type="button"
+                        className="bw-pill"
+                        onClick={() => setLoadReceiptUrl('')}
+                        style={{ color: '#dc2626', borderColor: '#fca5a5' }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {loadReceiptUrl && (
+                    <div style={{ marginTop: '10px' }}>
+                      <img
+                        src={loadReceiptUrl}
+                        alt="Payment receipt preview"
+                        style={{
+                          maxWidth: '100%',
+                          maxHeight: '160px',
+                          borderRadius: '8px',
+                          border: '1px solid #cbd5e1',
+                          objectFit: 'contain',
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
+                    Remarks / Depositor Note (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    className="bw-input"
+                    style={{ minHeight: '64px', resize: 'vertical' }}
+                    placeholder="Depositor name, bank name, or note for Head Office Finance..."
+                    value={loadNotes}
+                    onChange={(e) => setLoadNotes(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ fontSize: '12px', color: '#475569', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '9px 12px' }}>
+                  Once verified and approved by Head Office Finance, the amount will be credited to your <b>Wallet Balance</b> immediately with an immutable ledger code.
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', paddingTop: '6px' }}>
+                  <button type="button" className="bw-action-btn outline" onClick={() => setLoadModalOpen(false)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="bw-action-btn primary-blue" disabled={isSubmittingLoad}>
+                    {isSubmittingLoad ? <Loader2 size={14} className="spin" /> : <PlusCircle size={14} />}
+                    <span>{isSubmittingLoad ? 'Submitting...' : 'Submit Load Request'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL 4: Receipt Preview Lightbox ── */}
+      {receiptPreviewUrl && (
+        <div className="modal-backdrop" onClick={() => setReceiptPreviewUrl('')}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '640px' }}>
+            <div className="modal-head">
+              <h2>Payment Receipt</h2>
+              <button type="button" className="modal-close" onClick={() => setReceiptPreviewUrl('')}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ textAlign: 'center' }}>
+              <img
+                src={receiptPreviewUrl}
+                alt="Payment receipt"
+                style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: '10px', objectFit: 'contain' }}
+              />
             </div>
           </div>
         </div>

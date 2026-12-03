@@ -3186,6 +3186,34 @@ export const d1Api = {
     }
   },
 
+  requestBranchWalletLoad: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/branch/wallet/load-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error submitting branch load balance request:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  processBranchWalletLoadRequest: async (requestId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/admin/branches/load-requests/${requestId}/process`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error processing branch load balance request:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
   getRiderCommissionWallet: async (riderId, companyId = 1) => {
     try {
       const res = await fetch(`/api/rider/commission/wallet?rider_id=${riderId}&company_id=${companyId}`);

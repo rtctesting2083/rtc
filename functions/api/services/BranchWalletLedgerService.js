@@ -55,6 +55,10 @@ export async function ensureBranchWalletSchema(db) {
     await db.prepare(
       "CREATE TABLE IF NOT EXISTS branch_earning_payout_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, requested_amount REAL NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', payment_reference TEXT, admin_remarks TEXT, branch_notes TEXT, requested_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT)"
     ).run();
+
+    await db.prepare(
+      "CREATE TABLE IF NOT EXISTS branch_wallet_load_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, amount REAL NOT NULL, payment_method TEXT NOT NULL DEFAULT 'Bank Transfer', reference_no TEXT, receipt_url TEXT, branch_notes TEXT, status TEXT NOT NULL DEFAULT 'PENDING', admin_remarks TEXT, transaction_code TEXT, requested_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT)"
+    ).run();
   } catch (e) {
     console.warn('ensureBranchWalletSchema notice:', e?.message || e);
   }
@@ -717,6 +721,24 @@ export async function getBranchWalletDashboard(db, branchId, companyId = 1) {
       .reduce((sum, p) => sum + Number(p.requested_amount || 0), 0)
   );
 
+  const loadRequestsRes = await db
+    .prepare(
+      `SELECT * FROM branch_wallet_load_requests
+       WHERE branch_id = ?
+       ORDER BY requested_at DESC, id DESC
+       LIMIT 30`
+    )
+    .bind(bId)
+    .all()
+    .catch(() => ({ results: [] }));
+  const loadRequests = loadRequestsRes?.results || [];
+
+  const pendingLoadAmount = round2(
+    loadRequests
+      .filter((r) => r.status === 'PENDING')
+      .reduce((sum, r) => sum + Number(r.amount || 0), 0)
+  );
+
   const secBal = round2(wallet.security_deposit_balance);
   const secMin = round2(wallet.security_min_required);
   const securityStatus =
@@ -736,6 +758,7 @@ export async function getBranchWalletDashboard(db, branchId, companyId = 1) {
       earning_balance: round2(wallet.earning_balance),
       available_earning_for_payout: Math.max(0, round2(Number(wallet.earning_balance || 0) - pendingPayoutAmount)),
       pending_payout_amount: pendingPayoutAmount,
+      pending_load_amount: pendingLoadAmount,
       updated_at: wallet.updated_at,
     },
     commission_breakdown: {
@@ -752,6 +775,7 @@ export async function getBranchWalletDashboard(db, branchId, companyId = 1) {
       total_security_deductions: round2(totalSecurityDeductions),
     },
     payout_requests: payoutRequests,
+    load_requests: loadRequests,
   };
 }
 
@@ -1029,6 +1053,19 @@ export async function listAdminBranchWallets(db, companyId = 1, { search = '', l
     .bind(cid)
     .all();
 
+  const loadRes = await db
+    .prepare(
+      `SELECT l.*, b.name AS branch_name, b.branch_code, b.phone AS branch_phone
+       FROM branch_wallet_load_requests l
+       LEFT JOIN branches b ON b.id = l.branch_id
+       WHERE l.company_id = ?
+       ORDER BY CASE WHEN l.status = 'PENDING' THEN 0 ELSE 1 END, l.requested_at DESC, l.id DESC
+       LIMIT 100`
+    )
+    .bind(cid)
+    .all()
+    .catch(() => ({ results: [] }));
+
   return {
     success: true,
     wallets: rows,
@@ -1040,5 +1077,153 @@ export async function listAdminBranchWallets(db, companyId = 1, { search = '', l
       low_security_count: Number(totalsRes?.low_security_count || 0),
     },
     payout_requests: payoutRes?.results || [],
+    load_requests: loadRes?.results || [],
+  };
+}
+
+/**
+ * Branch submits a Load Balance request for their Operational Wallet Balance
+ */
+export async function createBranchLoadBalanceRequest(
+  db,
+  { branchId, companyId = 1, amount, paymentMethod = 'Bank Transfer', referenceNo = '', receiptUrl = '', branchNotes = '' }
+) {
+  const bId = Number(branchId);
+  const amt = round2(amount);
+  if (!bId) throw new Error('branch_id is required');
+  if (!Number.isFinite(amt) || amt <= 0) throw new Error('Load amount must be greater than 0');
+
+  const method = String(paymentMethod || 'Bank Transfer').trim() || 'Bank Transfer';
+  const ref = String(referenceNo || '').trim();
+  if (!ref) throw new Error('Transaction / Voucher Reference Number is required');
+
+  await ensureBranchWalletSchema(db);
+  await getOrCreateBranchWallet(db, bId, companyId);
+
+  const ins = await db
+    .prepare(
+      `INSERT INTO branch_wallet_load_requests
+        (company_id, branch_id, amount, payment_method, reference_no, receipt_url, branch_notes, status, requested_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', datetime('now'))`
+    )
+    .bind(
+      Number(companyId || 1),
+      bId,
+      amt,
+      method,
+      ref,
+      receiptUrl ? String(receiptUrl).trim() : null,
+      branchNotes ? String(branchNotes).trim() : null
+    )
+    .run();
+
+  const created = await db
+    .prepare('SELECT * FROM branch_wallet_load_requests WHERE id = ?')
+    .bind(ins.meta?.last_row_id)
+    .first();
+
+  return { success: true, request: created };
+}
+
+/**
+ * Admin processes a Branch Load Balance request: APPROVED (atomically credits OPERATIONAL_WALLET via db.batch) or REJECTED
+ */
+export async function processBranchLoadBalanceRequest(
+  db,
+  { requestId, status, adminRemarks = '', actor = 'ADMIN' }
+) {
+  const rId = Number(requestId);
+  const nextStatus = String(status || '').toUpperCase().trim();
+  if (!rId) throw new Error('request_id is required');
+  if (!['APPROVED', 'REJECTED'].includes(nextStatus)) {
+    throw new Error('Invalid status. Must be APPROVED or REJECTED.');
+  }
+
+  await ensureBranchWalletSchema(db);
+  const reqRow = await db
+    .prepare('SELECT * FROM branch_wallet_load_requests WHERE id = ?')
+    .bind(rId)
+    .first();
+  if (!reqRow) throw new Error('Load balance request not found.');
+  if (reqRow.status !== 'PENDING') {
+    throw new Error(`Load balance request #${rId} is already ${reqRow.status}.`);
+  }
+
+  if (nextStatus === 'APPROVED') {
+    const wallet = await getOrCreateBranchWallet(db, reqRow.branch_id, reqRow.company_id || 1);
+    const amt = round2(reqRow.amount);
+    const opBefore = round2(wallet.operational_wallet_balance);
+    const opAfter = round2(opBefore + amt);
+    const txCode = await generateTransactionCode(db, 0);
+    const note =
+      `Approved Load Balance #${rId} (${reqRow.payment_method || 'Bank Transfer'}${reqRow.reference_no ? ` · Ref: ${reqRow.reference_no}` : ''})` +
+      (adminRemarks ? ` — ${String(adminRemarks).trim()}` : '');
+
+    const updateWalletStmt = db
+      .prepare(
+        `UPDATE branch_wallets
+         SET operational_wallet_balance = ?, updated_at = datetime('now')
+         WHERE branch_id = ? AND ROUND(operational_wallet_balance, 2) = ROUND(?, 2)`
+      )
+      .bind(opAfter, reqRow.branch_id, opBefore);
+
+    const insertTxStmt = db
+      .prepare(
+        `INSERT INTO branch_wallet_transactions (
+          transaction_code, company_id, branch_id, wallet_bucket, entry_type, category,
+          amount, balance_before, balance_after, reference_type, reference_id, idempotency_key, remarks, created_by, created_at
+        ) VALUES (?, ?, ?, 'OPERATIONAL_WALLET', 'CREDIT', 'WALLET_TOPUP', ?, ?, ?, 'LOAD_REQUEST', ?, ?, ?, ?, datetime('now'))`
+      )
+      .bind(
+        txCode,
+        reqRow.company_id || 1,
+        reqRow.branch_id,
+        amt,
+        opBefore,
+        opAfter,
+        reqRow.reference_no || `LOAD-${rId}`,
+        `BRANCH_LOAD_REQ:${rId}`,
+        note,
+        actor
+      );
+
+    const updateReqStmt = db
+      .prepare(
+        `UPDATE branch_wallet_load_requests
+         SET status = 'APPROVED', admin_remarks = ?, transaction_code = ?, processed_at = datetime('now')
+         WHERE id = ? AND status = 'PENDING'`
+      )
+      .bind(adminRemarks ? String(adminRemarks).trim() : null, txCode, rId);
+
+    const batchRes = await db.batch([updateWalletStmt, insertTxStmt, updateReqStmt]);
+    if ((batchRes?.[0]?.meta?.changes ?? 0) === 0 || (batchRes?.[2]?.meta?.changes ?? 0) === 0) {
+      throw new Error('Concurrent update detected while approving Load Balance request. Please refresh and retry.');
+    }
+
+    const updatedReq = await db.prepare('SELECT * FROM branch_wallet_load_requests WHERE id = ?').bind(rId).first();
+    const updatedWallet = await db.prepare('SELECT * FROM branch_wallets WHERE branch_id = ?').bind(reqRow.branch_id).first();
+    return {
+      success: true,
+      request: updatedReq,
+      wallet: updatedWallet,
+      transaction_code: txCode,
+      message: `Approved Load Balance #${rId}: NPR ${amt.toFixed(2)} credited to Operational Wallet (${txCode}).`,
+    };
+  }
+
+  await db
+    .prepare(
+      `UPDATE branch_wallet_load_requests
+       SET status = 'REJECTED', admin_remarks = ?, processed_at = datetime('now')
+       WHERE id = ? AND status = 'PENDING'`
+    )
+    .bind(adminRemarks ? String(adminRemarks).trim() : null, rId)
+    .run();
+
+  const updatedReq = await db.prepare('SELECT * FROM branch_wallet_load_requests WHERE id = ?').bind(rId).first();
+  return {
+    success: true,
+    request: updatedReq,
+    message: `Load Balance request #${rId} rejected.`,
   };
 }
