@@ -23,6 +23,7 @@ import {
   Edit3,
   Folder,
   CreditCard,
+  User,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
@@ -288,34 +289,37 @@ export function BranchLayout() {
               </button>
             )}
 
-            {/* Branch User Profile Pill with Dropdown (Matches Vendor Portal Screenshot) */}
+            {/* Branch User Profile Icon Button with Dropdown */}
             <div ref={profileDropdownRef} style={{ position: 'relative' }}>
-              <div
+              <button
+                type="button"
                 className="admin-topbar-user"
                 onClick={() => setUserDropdownOpen((prev) => !prev)}
-                style={{ cursor: 'pointer' }}
-                title={`Logged in as: ${currentBranch.name}`}
+                style={{
+                  cursor: 'pointer',
+                  padding: '4px 8px 4px 4px',
+                  gap: '4px',
+                  border: '1px solid rgba(255, 255, 255, 0.25)',
+                }}
+                aria-label="Branch Account Menu"
+                title={`Logged in as: ${staffUser ? staffUser.name : currentBranch.name}`}
               >
-                <span className="admin-topbar-avatar">
-                  {initialsFor(currentBranch.name)}
-                </span>
                 <span
-                  className="admin-topbar-username"
-                  style={{ maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  className="admin-topbar-avatar"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                 >
-                  {staffUser ? staffUser.name : currentBranch.name}
+                  <User size={16} strokeWidth={2.2} />
                 </span>
                 <ChevronDown
                   size={13}
                   color="#ffffff"
                   style={{
-                    marginLeft: '2px',
                     opacity: 0.9,
                     transform: userDropdownOpen ? 'rotate(180deg)' : 'none',
                     transition: 'transform 0.15s ease',
                   }}
                 />
-              </div>
+              </button>
 
               {userDropdownOpen && (
                 <div
