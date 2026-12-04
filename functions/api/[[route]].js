@@ -8418,9 +8418,30 @@ export async function onRequest(context) {
           } catch (e) {}
         }
 
+        // Normalize carrier Nepal timestamps ("03-Dec-2026, 10:29:47" -> +05:45 ISO) and SQLite UTC timestamps
+        const normalizeTrackTs = (raw) => {
+          if (!raw) return raw;
+          const str = String(raw).trim();
+          if (!str) return str;
+          if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(str)) return str;
+          const dmy = str.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+          if (dmy) {
+            const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+            const mStr = months[dmy[2].toLowerCase()];
+            if (mStr) {
+              return `${dmy[3]}-${mStr}-${String(dmy[1]).padStart(2, '0')}T${String(dmy[4]).padStart(2, '0')}:${String(dmy[5]).padStart(2, '0')}:${String(dmy[6] || '00').padStart(2, '0')}+05:45`;
+            }
+          }
+          if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}(:\d{2})?$/.test(str)) {
+            return str.replace(' ', 'T') + 'Z';
+          }
+          return str;
+        };
+
         // Sanitize tracking events for public parcel tracking (hide internal 3PL partner data)
         trackingEvents = trackingEvents.map((ev) => {
           const notes = String(ev.notes || '');
+          const normAt = normalizeTrackTs(ev.at || ev.timestamp || ev.time);
           const is3PL = Boolean(ev.partner) || /3PL|third-party|third party|external courier|external waybill|NCM|Upaya|Nepal Post|Aramex/i.test(notes);
           if (is3PL) {
             const { partner, ...rest } = ev;
@@ -8428,10 +8449,40 @@ export async function onRequest(context) {
             if (ev.status === 'in_transit' || ev.status === 'dispatched') cleanNote = 'Dispatched for transit to destination hub.';
             else if (ev.status === 'out_for_delivery') cleanNote = 'Out for delivery to recipient address.';
             else if (ev.status === 'delivered') cleanNote = 'Parcel successfully delivered to recipient.';
-            return { ...rest, notes: cleanNote };
+            return { ...rest, notes: cleanNote, at: normAt || ev.at };
           }
-          return ev;
+          return { ...ev, at: normAt || ev.at };
         });
+
+        // If authoritative carrier_tracking events exist, drop conflicting stale manual status overrides
+        // (keeping ONLY initial booking/creation event(s) + all carrier_tracking events)
+        const hasCarrierEvents = trackingEvents.some((ev) => ev && ev.source === 'carrier_tracking');
+        if (hasCarrierEvents) {
+          trackingEvents = trackingEvents.filter((ev) => {
+            if (!ev) return false;
+            if (ev.source === 'carrier_tracking') return true;
+            const st = String(ev.status || '').toLowerCase().trim();
+            const n = String(ev.notes || '').toLowerCase();
+            return (
+              st === 'pending' ||
+              n.includes('order created') ||
+              n.includes('shipment booked') ||
+              n.includes('order received')
+            );
+          });
+        }
+
+        // Sort strictly chronologically (oldest -> newest)
+        trackingEvents = trackingEvents
+          .map((ev, idx) => {
+            const ms = ev?.at ? Date.parse(ev.at) : NaN;
+            return { ev, idx, ms: Number.isFinite(ms) ? ms : null };
+          })
+          .sort((a, b) => {
+            if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
+            return a.idx - b.idx;
+          })
+          .map((x) => x.ev);
 
         if (trackingEvents.length === 0) {
           trackingEvents = [
@@ -8439,10 +8490,18 @@ export async function onRequest(context) {
               status: s.status || 'pending',
               notes: s.notes || 'Order received in system.',
               location: s.origin_branch_name || 'Origin Hub',
-              at: s.created_at || new Date().toISOString(),
+              at: normalizeTrackTs(s.created_at) || new Date().toISOString(),
             },
           ];
         }
+
+        const isDeliveredNow = String(s.status || '').toLowerCase() === 'delivered';
+        const latestDeliveredEv = [...trackingEvents]
+          .reverse()
+          .find((ev) => String(ev?.status || '').toLowerCase() === 'delivered');
+        const resolvedDeliveredAt = isDeliveredNow
+          ? (latestDeliveredEv?.at || normalizeTrackTs(s.delivered_at) || null)
+          : null;
 
         // Branch name lookups
         let originBranchName = s.origin_branch_name || 'Central Hub';
@@ -8525,10 +8584,10 @@ export async function onRequest(context) {
             rider_name: riderName,
             rider_phone_masked: riderPhone ? mask(riderPhone) : null,
             tracking_events: trackingEvents,
-            created_at: s.created_at,
-            delivered_at: s.delivered_at || null,
-            updated_at: s.updated_at || null,
-            status_updated_at: s.status_updated_at || s.delivered_at || s.updated_at || s.created_at,
+            created_at: normalizeTrackTs(s.created_at),
+            delivered_at: resolvedDeliveredAt,
+            updated_at: normalizeTrackTs(s.updated_at) || null,
+            status_updated_at: normalizeTrackTs(s.status_updated_at) || resolvedDeliveredAt || normalizeTrackTs(s.updated_at) || normalizeTrackTs(s.created_at),
           },
         });
       }

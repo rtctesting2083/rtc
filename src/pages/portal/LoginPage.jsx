@@ -338,20 +338,21 @@ export function LoginPage({ defaultTab = 'login' }) {
     } catch (e) {}
   };
 
-  // Cross-browser date parser (handles ISO, SQLite UTC, and "01-Dec-2026, 16:35:10" formats)
+  // Cross-browser date parser (handles ISO, SQLite UTC, and carrier Nepal Time "01-Dec-2026, 16:35:10" formats)
   const parseEventDate = (raw) => {
     if (!raw) return null;
     if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
     const str = String(raw).trim();
     if (!str) return null;
 
-    // Format: "01-Dec-2026, 16:35:10" or "01-Dec-2026 16:35:10"
+    // Carrier local Nepal Time format: "01-Dec-2026, 16:35:10" or "01-Dec-2026 16:35:10" (UTC+05:45)
     const dmy = str.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
     if (dmy) {
       const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
       const mIdx = months[dmy[2].toLowerCase()];
       if (mIdx !== undefined) {
-        return new Date(Number(dmy[3]), mIdx, Number(dmy[1]), Number(dmy[4]), Number(dmy[5]), Number(dmy[6] || 0));
+        const utcMs = Date.UTC(Number(dmy[3]), mIdx, Number(dmy[1]), Number(dmy[4]), Number(dmy[5]), Number(dmy[6] || 0)) - (5 * 60 + 45) * 60000;
+        return new Date(utcMs);
       }
     }
 
@@ -368,25 +369,55 @@ export function LoginPage({ defaultTab = 'login' }) {
   const formatStepDateTime = (ts) => {
     const d = parseEventDate(ts);
     if (!d) return null;
-    return d.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    try {
+      return d.toLocaleDateString('en-US', {
+        timeZone: 'Asia/Kathmandu',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
   };
 
   const getMilestoneSteps = (order) => {
-    const status = (order?.status || 'pending').toLowerCase();
+    const status = (order?.status || 'pending').toLowerCase().trim();
     let currentStep = 1;
-    if (status === 'picked_up') currentStep = 2;
-    else if (status === 'in_transit' || status === 'reached_destination' || status === 'at_hub') currentStep = 3;
+    if (status === 'picked_up' || status === 'received_at_branch' || status === 'assigned' || status === 'at_origin_hub') currentStep = 2;
+    else if (status === 'in_transit' || status === 'dispatched' || status === 'reached_destination' || status === 'at_hub' || status === 'arrived_at_destination') currentStep = 3;
     else if (status === 'out_for_delivery') currentStep = 4;
     else if (status === 'delivered') currentStep = 5;
     else if (status === 'cancelled' || status === 'returned') currentStep = -1;
 
+    const rawEvents = Array.isArray(order?.tracking_events) ? order.tracking_events : [];
+    const hasCarrierEvents = rawEvents.some((ev) => ev && ev.source === 'carrier_tracking');
+
+    // If authoritative carrier_tracking events exist, ignore conflicting stale manual status clicks
+    // while keeping genuine initial booking/creation event(s).
+    const filteredEvents = hasCarrierEvents
+      ? rawEvents.filter((ev) => {
+          if (!ev) return false;
+          if (ev.source === 'carrier_tracking') return true;
+          const st = String(ev.status || '').toLowerCase().trim();
+          const n = String(ev.notes || '').toLowerCase();
+          return (
+            st === 'pending' ||
+            n.includes('order created') ||
+            n.includes('shipment booked') ||
+            n.includes('order received')
+          );
+        })
+      : rawEvents;
+
     // Normalize & sort all tracking events chronologically (oldest -> newest)
-    const sortedEvents = (order?.tracking_events || [])
+    const sortedEvents = filteredEvents
       .map((ev, idx) => {
         const d = parseEventDate(ev?.at || ev?.timestamp || ev?.time);
         return {
@@ -394,6 +425,7 @@ export function LoginPage({ defaultTab = 'login' }) {
           _ms: d ? d.getTime() : null,
           _date: d,
           _idx: idx,
+          _isCarrier: ev?.source === 'carrier_tracking',
           _status: String(ev?.status || '').toLowerCase().trim(),
           _title: String(ev?.title || ev?.notes || '').toLowerCase().trim(),
         };
@@ -403,12 +435,15 @@ export function LoginPage({ defaultTab = 'login' }) {
         return a._idx - b._idx;
       });
 
-    // Step 1: Booked (earliest booking/pending event or order.created_at)
-    const bookedEv = sortedEvents.find((e) => e._status === 'pending' || e._status.includes('book') || e._title.includes('created'));
-    const bookedDate = bookedEv?._date || parseEventDate(order?.created_at);
+    // Step 1: Booked (initial non-carrier booking event or order.created_at)
+    const bookedEv =
+      sortedEvents.find((e) => !e._isCarrier && (e._status === 'pending' || e._title.includes('created') || e._title.includes('booked'))) ||
+      sortedEvents.find((e) => e._status === 'pending' && !e._title.includes('unassigned')) ||
+      null;
+    const bookedDate = bookedEv?._date || parseEventDate(order?.created_at) || sortedEvents[0]?._date || null;
     const bookedMs = bookedDate ? bookedDate.getTime() : null;
 
-    // Step 5: Delivered (latest true delivered event or delivered_at)
+    // Step 5: Delivered (latest genuine delivered event or delivered_at ONLY when currentStep === 5)
     const deliveredEv = [...sortedEvents].reverse().find((e) => {
       const st = e._status;
       if (!st) return false;
@@ -426,22 +461,37 @@ export function LoginPage({ defaultTab = 'login' }) {
         : null;
     const deliveredMs = deliveredDate ? deliveredDate.getTime() : null;
 
-    // Step 4: Out for Delivery (earliest out_for_delivery / rider dispatch event <= deliveredMs)
-    const outEv = sortedEvents.find((e) => {
-      const matches = e._status.includes('out_for_delivery') || e._status.includes('out') || e._title.includes('dispatched with rider') || e._title.includes('out for delivery');
+    // Step 4: Out for Delivery (LATEST genuine out_for_delivery / rider dispatch event <= deliveredMs)
+    const outEv = [...sortedEvents].reverse().find((e) => {
+      const matches =
+        e._status === 'out_for_delivery' ||
+        e._status.includes('out_for_delivery') ||
+        e._title.includes('dispatched with rider') ||
+        e._title.includes('out for delivery');
       if (!matches) return false;
+      if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
       if (deliveredMs !== null && e._ms !== null && e._ms > deliveredMs) return false;
       return true;
     });
     const outDate = currentStep >= 4 ? (outEv?._date || null) : null;
     const outMs = outDate ? outDate.getTime() : null;
 
-    // Step 3: In Transit (earliest in_transit / transit event between booked and out/delivered)
+    // Step 3: In Transit (earliest genuine transit event between Booked and Out for Delivery)
     const upperForTransit = outMs ?? deliveredMs;
     const transitEv = sortedEvents.find((e) => {
-      const isOut = e._status.includes('out_for_delivery') || e._title.includes('dispatched with rider');
+      const isOut =
+        e._status.includes('out_for_delivery') ||
+        e._title.includes('dispatched with rider') ||
+        e._title.includes('out for delivery');
       if (isOut) return false;
-      const matches = e._status.includes('transit') || e._title.includes('transit') || e._status === 'dispatched';
+      const matches =
+        e._status === 'in_transit' ||
+        e._status === 'dispatched' ||
+        e._status === 'reached_destination' ||
+        e._status === 'arrived_at_destination' ||
+        e._status.includes('transit') ||
+        e._title.includes('prepared for transit') ||
+        e._title.includes('in transit');
       if (!matches) return false;
       if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
       if (upperForTransit !== null && e._ms !== null && e._ms > upperForTransit) return false;
@@ -450,31 +500,36 @@ export function LoginPage({ defaultTab = 'login' }) {
     const transitDate = currentStep >= 3 ? (transitEv?._date || null) : null;
     const transitMs = transitDate ? transitDate.getTime() : null;
 
-    // Step 2: Origin Hub (earliest pickup/origin hub event strictly between Booked and In Transit)
+    // Step 2: Origin Hub (earliest actual pickup/origin scan strictly between Booked and In Transit;
+    // NEVER match "Unassigned Pickup" or destination "Received At Hub" after transit)
     const upperForOrigin = transitMs ?? outMs ?? deliveredMs;
+    const isValidOriginWindow = (e) => {
+      if (e === bookedEv || e === transitEv || e === outEv || e === deliveredEv) return false;
+      if (upperForOrigin !== null && e._ms !== null && e._ms > upperForOrigin) return false;
+      if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+      if (e._title.includes('unassigned')) return false;
+      const isDestHub = e._title.includes('received at hub') && transitMs !== null && e._ms !== null && e._ms >= transitMs;
+      if (isDestHub) return false;
+      return true;
+    };
+
     const originEv =
-      sortedEvents.find((e) => {
-        // Never mistake destination "Received At Hub" after transit for Origin Hub
-        if (upperForOrigin !== null && e._ms !== null && e._ms > upperForOrigin) return false;
-        if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
-        if (e === bookedEv || e === transitEv || e === outEv || e === deliveredEv) return false;
-        const isDestHub = e._title.includes('received at hub') && transitMs !== null && e._ms !== null && e._ms >= transitMs;
-        if (isDestHub) return false;
-        return (
-          e._status === 'picked_up' ||
-          e._status === 'assigned' ||
-          e._status.includes('pickup') ||
-          e._title.includes('assigned pickup') ||
-          e._title.includes('picked up') ||
-          e._title.includes('pickup') ||
-          e._title.includes('origin')
-        );
-      }) ||
-      sortedEvents.find((e) => {
-        if (upperForOrigin !== null && e._ms !== null && e._ms > upperForOrigin) return false;
-        if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
-        return e !== bookedEv && e !== transitEv && e !== outEv && e !== deliveredEv && e._ms !== null;
-      });
+      sortedEvents.find(
+        (e) =>
+          isValidOriginWindow(e) &&
+          (e._status === 'picked_up' ||
+            e._status === 'received_at_branch' ||
+            e._status === 'at_origin_hub' ||
+            e._title.includes('picked up') ||
+            e._title.includes('received at branch') ||
+            e._title.includes('origin'))
+      ) ||
+      sortedEvents.find(
+        (e) =>
+          isValidOriginWindow(e) &&
+          (e._status === 'assigned' || e._title.includes('assigned pickup'))
+      ) ||
+      null;
     const originDate = currentStep >= 2 ? (originEv?._date || null) : null;
 
     return [

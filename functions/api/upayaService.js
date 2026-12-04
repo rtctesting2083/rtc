@@ -1179,19 +1179,40 @@ function sanitizeUpayaRemark(text, fallbackHub = '') {
 }
 
 /**
+ * Helper: Normalize carrier local Nepal timestamps ("03-Dec-2026, 10:29:47") to strict ISO-8601 with +05:45 offset
+ */
+export function normalizeCarrierTimestampToNepalISO(raw) {
+  if (!raw) return new Date().toISOString();
+  const str = String(raw).trim();
+  if (!str) return new Date().toISOString();
+
+  // Already ISO with explicit timezone (Z or +/-HH:MM)
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(str)) {
+    return str;
+  }
+
+  // Carrier format: "03-Dec-2026, 10:29:47" or "03-Dec-2026 10:29:47" (Nepal Standard Time +05:45)
+  const dmy = str.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (dmy) {
+    const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+    const mStr = months[dmy[2].toLowerCase()];
+    if (mStr) {
+      const dd = String(dmy[1]).padStart(2, '0');
+      const hh = String(dmy[4]).padStart(2, '0');
+      const mm = String(dmy[5]).padStart(2, '0');
+      const ss = String(dmy[6] || '00').padStart(2, '0');
+      return `${dmy[3]}-${mStr}-${dd}T${hh}:${mm}:${ss}+05:45`;
+    }
+  }
+
+  return str;
+}
+
+/**
  * Helper: Build chronological (oldest -> newest) vendor-safe tracking events from Upaya trackingHistory
  */
 export function buildSanitizedUpayaEvents(rawDetails, fallbackStatus = '', fallbackUpdatedAt = '', baseEvents = []) {
   const history = Array.isArray(rawDetails?.trackingHistory) ? rawDetails.trackingHistory : [];
-
-  // Keep only non-carrier initial events (e.g. "Order created via Vendor portal.")
-  const preservedBase = (Array.isArray(baseEvents) ? baseEvents : []).filter((ev) => {
-    if (!ev) return false;
-    if (ev.source === 'carrier_tracking' || ev.partner) return false;
-    const notes = String(ev.notes || '');
-    if (/3pl|third[- ]?party|upaya|external courier|external waybill/i.test(notes)) return false;
-    return true;
-  });
 
   // Convert Upaya trackingHistory (Upaya returns newest first -> reverse to oldest first)
   const carrierEvents = [...history]
@@ -1208,7 +1229,7 @@ export function buildSanitizedUpayaEvents(rawDetails, fallbackStatus = '', fallb
         source: 'carrier_tracking',
         location: hub,
         notes,
-        at: item.createdAt || fallbackUpdatedAt || new Date().toISOString(),
+        at: normalizeCarrierTimestampToNepalISO(item.createdAt || fallbackUpdatedAt || new Date().toISOString()),
       };
     });
 
@@ -1223,9 +1244,26 @@ export function buildSanitizedUpayaEvents(rawDetails, fallbackStatus = '', fallb
       source: 'carrier_tracking',
       location: hub,
       notes: hub ? `Updated at ${hub}` : 'Order status updated.',
-      at: rawDetails?.latestUpdateDate || fallbackUpdatedAt || new Date().toISOString(),
+      at: normalizeCarrierTimestampToNepalISO(rawDetails?.latestUpdateDate || fallbackUpdatedAt || new Date().toISOString()),
     });
   }
+
+  // Keep ONLY genuine initial booking/creation event(s) when authoritative carrierEvents exist,
+  // stripping stale/accidental manual status clicks ("Advanced to out for delivery", etc.)
+  const preservedBase = (Array.isArray(baseEvents) ? baseEvents : []).filter((ev) => {
+    if (!ev) return false;
+    if (ev.source === 'carrier_tracking' || ev.partner) return false;
+    const notes = String(ev.notes || '');
+    if (/3pl|third[- ]?party|upaya|external courier|external waybill/i.test(notes)) return false;
+    if (carrierEvents.length > 0) {
+      const st = String(ev.status || '').toLowerCase().trim();
+      const isInitialBooking =
+        st === 'pending' ||
+        /order created|shipment booked|order received in system|booked via/i.test(notes);
+      return isInitialBooking;
+    }
+    return true;
+  });
 
   return [...preservedBase, ...carrierEvents];
 }
@@ -1273,21 +1311,26 @@ export async function syncUpayaTrackingToCoreTables(db, trackingCode, trackingDa
       try { existingShipEvents = JSON.parse(shipmentRow.tracking_events_json); } catch {}
     }
     const mergedShipEvents = buildSanitizedUpayaEvents(trackingData, normalizedStatus, latestUpdate, existingShipEvents);
+    const carrierDeliveredEv = [...mergedShipEvents]
+      .reverse()
+      .find((ev) => String(ev?.status || '').toLowerCase() === 'delivered');
+    const resolvedDeliveredAt = carrierDeliveredEv?.at || normalizeCarrierTimestampToNepalISO(latestUpdate);
     try {
       if (internalStatus === 'delivered') {
         await db.prepare(`
           UPDATE shipments SET
             status = ?,
             tracking_events_json = ?,
-            delivered_at = COALESCE(delivered_at, datetime('now')),
+            delivered_at = ?,
             updated_at = datetime('now')
           WHERE id = ?
-        `).bind(internalStatus, JSON.stringify(mergedShipEvents), shipmentRow.id).run();
+        `).bind(internalStatus, JSON.stringify(mergedShipEvents), resolvedDeliveredAt, shipmentRow.id).run();
       } else {
         await db.prepare(`
           UPDATE shipments SET
             status = ?,
             tracking_events_json = ?,
+            delivered_at = NULL,
             updated_at = datetime('now')
           WHERE id = ?
         `).bind(internalStatus, JSON.stringify(mergedShipEvents), shipmentRow.id).run();
