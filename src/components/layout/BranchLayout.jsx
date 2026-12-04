@@ -114,6 +114,10 @@ export function BranchLayout() {
     navigate('/company/branches');
   };
 
+  const handleOpenProfile = () => {
+    navigate('/branch/profile');
+  };
+
   const handleOpenBankDetails = () => {
     openModal(
       'Edit Bank Details',
@@ -173,7 +177,6 @@ export function BranchLayout() {
     { key: 'gps-live', menuKey: 'gps_live', label: 'Live GPS Tracking', Icon: Navigation, path: '/branch/gps/live' },
     { key: 'gps-reports', menuKey: 'gps_reports', label: 'GPS Route Reports', Icon: Navigation, path: '/branch/gps/reports' },
     { key: 'customers', menuKey: 'vendors', label: 'Vendors', Icon: Users, path: '/branch/vendors' },
-    { key: 'profile', menuKey: 'profile', label: 'Branch Profile', Icon: Building2, path: '/branch/profile' },
     { key: 'user-management', menuKey: 'user_management', label: 'User Management', Icon: UserCheck, path: '/branch/users' },
   ];
 
@@ -418,6 +421,43 @@ export function BranchLayout() {
                   >
                     Your ID: {currentBranch?.branch_code || currentBranch?.id}
                   </div>
+
+                  {/* 0. Branch Profile */}
+                  {isAllowed('profile') && (!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'profile')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserDropdownOpen(false);
+                        handleOpenProfile();
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 18px',
+                        background: 'transparent',
+                        border: 'none',
+                        textAlign: 'left',
+                        fontSize: '13px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        cursor: 'pointer',
+                        transition: 'all 0.1s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = '#f8fafc';
+                        e.currentTarget.style.color = '#dc2626';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'transparent';
+                        e.currentTarget.style.color = '#334155';
+                      }}
+                    >
+                      <Building2 size={15} color="#475569" style={{ flexShrink: 0 }} />
+                      <span>Branch Profile</span>
+                    </button>
+                  )}
 
                   {/* 1. Edit Bank Details */}
                   {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'edit_bank_details')) && (
