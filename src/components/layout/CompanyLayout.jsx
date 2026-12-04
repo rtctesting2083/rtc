@@ -213,6 +213,7 @@ export function CompanyLayout() {
         { key: 'overview', label: 'Overview', Icon: Home, path: '/company/overview' },
         { key: 'create-order', label: 'Create New Order', Icon: PlusCircle, path: '/company/orders/create' },
         { key: 'notices', label: 'Notice Board', Icon: Bell, path: '/company/notices' },
+        { key: 'branch-chat', label: 'Branch Chat', Icon: MessageSquare, path: '/company/chat' },
         { key: 'shipments', label: 'Order List', Icon: Package, path: '/company/shipments' },
         { key: 'pickup-requests', label: 'Pickup Requests', Icon: MapPin, path: '/company/pickup-requests' },
         { key: 'exchange-orders', label: 'Exchange Orders', Icon: Repeat, path: '/company/exchange-orders' },
@@ -291,6 +292,7 @@ export function CompanyLayout() {
     { key: 'user-management', label: 'User Management', Icon: Users, path: '/company/settings/users' },
     { key: 'trash-settings', label: 'Trash / Backup & Restore', Icon: Trash2, path: '/company/trash' },
     { key: 'sms-settings', label: 'SMS Gateway Settings', Icon: MessageSquare, path: '/company/settings/sms' },
+    { key: 'chat-settings', label: 'Communication / Chat Settings', Icon: MessageSquare, path: '/company/settings/chat' },
     { key: 'security-settings', label: 'Security & Auto-Logout', Icon: ShieldCheck, path: '/company/settings/security' },
   ];
 

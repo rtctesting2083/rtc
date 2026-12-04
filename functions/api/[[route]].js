@@ -14875,6 +14875,123 @@ export async function onRequest(context) {
       }
 
       // ───────────────────────────────────────────────────────────────────────────
+      // ADMIN & BRANCH REAL-TIME CHAT API ROUTES (Cloudflare D1)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (
+        path === 'chat/config' ||
+        path === 'admin/settings/chat' ||
+        path === 'admin/chat/conversations' ||
+        /^chat\/conversations\/\d+\/messages$/.test(path) ||
+        /^chat\/conversations\/\d+\/mark-read$/.test(path)
+      ) {
+        const chatSvc = await import('./services/AdminBranchChatService.js');
+
+        // 1. GET /api/chat/config?company_id=1
+        if (path === 'chat/config' && method === 'GET') {
+          try {
+            const cid = Number(url.searchParams.get('company_id') || 1);
+            const config = await chatSvc.getChatConfig(db, cid);
+            return jsonResponse({ success: true, ...config, config });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to load chat config' }, 400);
+          }
+        }
+
+        // 2. PUT / POST /api/admin/settings/chat
+        if (path === 'admin/settings/chat' && (method === 'PUT' || method === 'POST')) {
+          try {
+            const body = await request.json();
+            const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            const res = await chatSvc.updateChatConfig(db, cid, body);
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to update chat settings' }, 400);
+          }
+        }
+
+        // 3. GET /api/admin/chat/conversations?company_id=1&search=...
+        if (path === 'admin/chat/conversations' && method === 'GET') {
+          try {
+            const cid = Number(url.searchParams.get('company_id') || 1);
+            const search = url.searchParams.get('search') || '';
+            const res = await chatSvc.listAdminChatConversations(db, cid, { search });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, conversations: [], error: e?.message || 'Failed to load conversations' }, 400);
+          }
+        }
+
+        // 4 & 5. GET / POST /api/chat/conversations/:branchId/messages
+        const msgMatch = path.match(/^chat\/conversations\/(\d+)\/messages$/);
+        if (msgMatch) {
+          const branchId = Number(msgMatch[1]);
+          if (method === 'GET') {
+            try {
+              const cid = Number(url.searchParams.get('company_id') || 1);
+              const afterId = Number(url.searchParams.get('after_id') || 0);
+              const viewerRole = url.searchParams.get('viewer_role') || '';
+              const markRead = url.searchParams.get('mark_read') === '1' || url.searchParams.get('mark_read') === 'true';
+              const limit = Number(url.searchParams.get('limit') || 100);
+              const res = await chatSvc.getConversationMessages(db, branchId, {
+                companyId: cid,
+                afterId,
+                viewerRole,
+                markRead,
+                limit,
+              });
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, messages: [], error: e?.message || 'Failed to load messages' }, 400);
+            }
+          }
+
+          if (method === 'POST') {
+            try {
+              const body = await request.json();
+              const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+              const res = await chatSvc.sendChatMessage(db, branchId, {
+                companyId: cid,
+                senderRole: body.sender_role,
+                senderUserId: body.sender_user_id,
+                senderName: body.sender_name,
+                messageText: body.message_text,
+                relatedShipmentId: body.related_shipment_id || null,
+                attachmentUrl: body.attachment_url || null,
+              });
+              return jsonResponse(res);
+            } catch (e) {
+              const status = e?.statusCode || (e?.code === 'CHAT_DISABLED' ? 403 : 400);
+              return jsonResponse(
+                {
+                  success: false,
+                  code: e?.code || 'CHAT_ERROR',
+                  error: e?.message || 'Failed to send message',
+                },
+                status
+              );
+            }
+          }
+        }
+
+        // 6. POST /api/chat/conversations/:branchId/mark-read
+        const readMatch = path.match(/^chat\/conversations\/(\d+)\/mark-read$/);
+        if (readMatch && method === 'POST') {
+          try {
+            const branchId = Number(readMatch[1]);
+            const body = await request.json().catch(() => ({}));
+            const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            const res = await chatSvc.markConversationRead(db, branchId, {
+              companyId: cid,
+              viewerRole: body.viewer_role || url.searchParams.get('viewer_role') || '',
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to mark conversation read' }, 400);
+          }
+        }
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
       // DUAL-BALANCE VENDOR SYSTEM API ROUTES (Wallet Balance + COD Balance, D1)
       // ───────────────────────────────────────────────────────────────────────────
       if (

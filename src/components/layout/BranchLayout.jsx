@@ -25,7 +25,9 @@ import {
   CreditCard,
   User,
   Phone,
+  MessageSquare,
 } from 'lucide-react';
+import { d1Api } from '../../utils/d1Api';
 import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
@@ -45,6 +47,30 @@ export function BranchLayout() {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [isChatEnabled, setIsChatEnabled] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    const cid = Number(company?.id || 1);
+    const checkChatConfig = () => {
+      d1Api
+        .getChatConfig(cid)
+        .then((res) => {
+          if (!mounted) return;
+          const cfg = res?.config || res || {};
+          setIsChatEnabled(Boolean(cfg.is_chat_enabled));
+        })
+        .catch(() => {});
+    };
+    checkChatConfig();
+    const timer = setInterval(() => {
+      if (!document.hidden) checkChatConfig();
+    }, 20000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [company?.id]);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const profileDropdownRef = useRef(null);
 
@@ -134,6 +160,7 @@ export function BranchLayout() {
     { key: 'overview', menuKey: 'overview', label: 'Overview', Icon: Home, path: '/branch/overview' },
     { key: 'create-order', menuKey: 'create_order', label: 'Create New Order', Icon: PlusCircle, path: '/branch/orders/create' },
     { key: 'notices', menuKey: 'notices', label: 'Notice Board', Icon: Bell, path: '/branch/notices' },
+    { key: 'admin-chat', menuKey: 'admin_chat', label: 'Admin Chat', Icon: MessageSquare, path: '/branch/chat' },
     { key: 'shipments', menuKey: 'shipments', label: 'Shipments', Icon: Package, path: '/branch/shipments' },
     { key: 'received-shipments', menuKey: 'received_shipments', label: 'Received Shipment', Icon: Inbox, path: '/branch/received-shipments' },
     { key: 'track', menuKey: 'track', label: 'Track Package', Icon: Search, path: '/branch/track' },
@@ -151,6 +178,9 @@ export function BranchLayout() {
   ];
 
   const isMenuVisible = (item) => {
+    if (item.key === 'admin-chat') {
+      return Boolean(isChatEnabled);
+    }
     if (!isAllowed(item.key)) return false;
     if (isPortalMenuEnabled && !isPortalMenuEnabled('branch', item.menuKey || item.key)) {
       return false;

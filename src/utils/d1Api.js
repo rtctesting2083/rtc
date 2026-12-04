@@ -3309,6 +3309,97 @@ export const d1Api = {
     }
   },
 
+  // ════════ ADMIN & BRANCH REAL-TIME CHAT APIs (Cloudflare D1) ════════
+  getChatConfig: async (companyId = 1) => {
+    try {
+      const res = await fetch(`/api/chat/config?company_id=${companyId}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching chat config:', e);
+      return { success: false, is_chat_enabled: true, allow_order_tagging: true, allow_branch_attachments: false, polling_interval_seconds: 5 };
+    }
+  },
+
+  updateAdminChatConfig: async (payload = {}, companyId = 1) => {
+    try {
+      const res = await fetch(`/api/admin/settings/chat?company_id=${companyId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company_id: Number(companyId), ...payload }),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error updating chat settings:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminChatConversations: async (companyId = 1, { search = '' } = {}) => {
+    try {
+      const sp = new URLSearchParams({ company_id: String(companyId) });
+      if (search && search.trim()) sp.append('search', search.trim());
+      const res = await fetch(`/api/admin/chat/conversations?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin chat conversations:', e);
+      return { success: false, conversations: [], total_admin_unread: 0, error: e.message };
+    }
+  },
+
+  getChatMessages: async (branchId, { companyId = 1, afterId = 0, viewerRole = '', markRead = false, limit = 100 } = {}) => {
+    try {
+      const sp = new URLSearchParams({
+        company_id: String(companyId),
+        after_id: String(afterId || 0),
+        limit: String(limit || 100),
+      });
+      if (viewerRole) sp.append('viewer_role', viewerRole);
+      if (markRead) sp.append('mark_read', '1');
+      const res = await fetch(`/api/chat/conversations/${branchId}/messages?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching chat messages:', e);
+      return { success: false, messages: [], error: e.message };
+    }
+  },
+
+  sendChatMessage: async (branchId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/chat/conversations/${branchId}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          success: false,
+          status: res.status,
+          ...(json || {}),
+          error: json?.error || `Failed to send message (HTTP ${res.status})`,
+        };
+      }
+      return json;
+    } catch (e) {
+      console.error('Error sending chat message:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  markChatConversationRead: async (branchId, { companyId = 1, viewerRole = 'ADMIN' } = {}) => {
+    try {
+      const res = await fetch(`/api/chat/conversations/${branchId}/mark-read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company_id: Number(companyId), viewer_role: viewerRole }),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error marking chat read:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
   getRiderCommissionWallet: async (riderId, companyId = 1) => {
     try {
       const res = await fetch(`/api/rider/commission/wallet?rider_id=${riderId}&company_id=${companyId}`);

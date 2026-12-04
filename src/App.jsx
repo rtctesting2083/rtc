@@ -61,6 +61,8 @@ import { NcmSettingsPage } from './pages/company/settings/NcmSettingsPage';
 import { UpayaSettingsPage } from './pages/company/settings/UpayaSettingsPage';
 import { CommissionDistributionSettingsPage } from './pages/company/settings/CommissionDistributionSettingsPage';
 import { CommissionWalletsPage } from './pages/company/CommissionWalletsPage';
+import { CompanyChatPage } from './pages/company/CompanyChatPage';
+import { ChatSettingsPage } from './pages/company/settings/ChatSettingsPage';
 
 // Branch
 import { BranchOverviewPage } from './pages/branch/BranchOverviewPage';
@@ -77,6 +79,7 @@ import { BranchProfilePage } from './pages/branch/BranchProfilePage';
 import { BranchDocumentsPage } from './pages/branch/BranchDocumentsPage';
 import { BranchUserManagementPage } from './pages/branch/BranchUserManagementPage';
 import { BranchNoticesPage } from './pages/branch/BranchNoticesPage';
+import { BranchChatPage } from './pages/branch/BranchChatPage';
 
 // Customer (Vendor)
 import { CustomerDashboardPage } from './pages/customer/CustomerDashboardPage';
@@ -186,6 +189,8 @@ export function App() {
                   <Route path="branches" element={<CompanyBranchesPage />} />
                   <Route path="branch-reports" element={<CompanyBranchReportsPage />} />
                   <Route path="notices" element={<CompanyNoticesPage />} />
+                  <Route path="chat" element={<CompanyChatPage />} />
+                  <Route path="branch-chat" element={<CompanyChatPage />} />
                   <Route path="gps/live" element={<CompanyGpsLiveMapPage />} />
                   <Route path="gps/reports" element={<CompanyGpsReportsPage />} />
                   <Route path="commission-wallets" element={<CommissionWalletsPage />} />
@@ -215,6 +220,8 @@ export function App() {
                   <Route path="settings/users" element={<UserManagementSettingsPage />} />
                   <Route path="settings/sms" element={<SmsSettingsPage />} />
                   <Route path="settings/sms-gateway" element={<SmsSettingsPage />} />
+                  <Route path="settings/chat" element={<ChatSettingsPage />} />
+                  <Route path="settings/communication" element={<ChatSettingsPage />} />
                   <Route path="settings/security" element={<CompanySecuritySettingsPage />} />
                   <Route path="settings/auto-logout" element={<CompanySecuritySettingsPage />} />
                   <Route path="settings/profile" element={<AdminProfilePage />} />
@@ -257,6 +264,7 @@ export function App() {
                   <Route path="wallet" element={<BranchCommissionWalletPage />} />
                   <Route path="users" element={<BranchUserManagementPage />} />
                   <Route path="notices" element={<BranchNoticesPage />} />
+                  <Route path="chat" element={<BranchChatPage />} />
                 </Route>
 
                 {/* Customer / Vendor Routes */}
