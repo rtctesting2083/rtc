@@ -17,6 +17,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Wallet,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
@@ -47,6 +48,27 @@ export function BranchOverviewPage() {
   const [period, setPeriod] = useState('Today');
   const [branchNotices, setBranchNotices] = useState([]);
   const [noticeIdx, setNoticeIdx] = useState(0);
+  const [walletBalance, setWalletBalance] = useState(null);
+
+  // Fetch live Branch Operational Wallet Balance from Cloudflare D1
+  useEffect(() => {
+    if (!currentBranch?.id) return;
+    let mounted = true;
+    const companyId = Number(company?.id || currentBranch?.company_id || 1);
+    d1Api
+      .getBranchThreeBucketWallet(currentBranch.id, companyId)
+      .then((res) => {
+        if (!mounted) return;
+        const bal = Number(res?.wallet?.operational_wallet_balance ?? 0);
+        setWalletBalance(Number.isFinite(bal) ? bal : 0);
+      })
+      .catch(() => {
+        if (mounted) setWalletBalance(0);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [currentBranch?.id, currentBranch?.company_id, company?.id]);
 
   // Fetch published admin notices targeted to branches (or 'all') from Cloudflare D1
   useEffect(() => {
@@ -357,11 +379,59 @@ export function BranchOverviewPage() {
           </div>
         )}
 
-        <div className="admin-date-card">
-          <div className="admin-date-icon-wrap"><Building2 size={22} strokeWidth={2.2} /></div>
-          <div className="admin-date-content">
-            <h4>{currentBranch.name}</h4>
-            <p>{currentBranch.district || currentBranch.province || 'Nepal'} Hub</p>
+        <div
+          className="admin-date-card"
+          onClick={() => navigate('/branch/commission-wallet')}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('/branch/commission-wallet');
+            }
+          }}
+          style={{ cursor: 'pointer', transition: 'transform 0.15s ease, box-shadow 0.15s ease' }}
+          title="Click to open Wallets & Earnings"
+        >
+          <div
+            className="admin-date-icon-wrap"
+            style={{ background: '#eff6ff', color: '#1d4ed8', flexShrink: 0 }}
+          >
+            <Wallet size={22} strokeWidth={2.2} />
+          </div>
+          <div className="admin-date-content" style={{ minWidth: 0 }}>
+            <p
+              style={{
+                margin: 0,
+                fontSize: '11.5px',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                color: '#64748b',
+              }}
+            >
+              Wallet Balance
+            </p>
+            <h4
+              style={{
+                margin: '3px 0 2px',
+                fontSize: '20px',
+                fontWeight: 800,
+                color: '#1d4ed8',
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {walletBalance === null
+                ? 'Loading...'
+                : `NPR ${walletBalance.toLocaleString('en-IN', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}`}
+            </h4>
+            <p style={{ margin: 0, fontSize: '11.5px', fontWeight: 600, color: '#2563eb' }}>
+              Manage &amp; Load Wallet →
+            </p>
           </div>
         </div>
       </div>
