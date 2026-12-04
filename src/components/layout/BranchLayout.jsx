@@ -208,31 +208,6 @@ export function BranchLayout() {
               }
             )}
 
-            <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #f1f5f9' }}>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="admin-nav-link"
-                style={{
-                  width: '100%',
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: '#dc2626',
-                  fontWeight: 600,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                  padding: '10px 14px',
-                  borderRadius: '6px',
-                }}
-              >
-                <span className="admin-nav-icon">
-                  <LogOut size={16} strokeWidth={2} color="#dc2626" />
-                </span>
-                <span>Log out</span>
-              </button>
-            </div>
           </nav>
         </div>
 
@@ -240,22 +215,7 @@ export function BranchLayout() {
           <div className="admin-sidebar-footer-user">
             Branch: <b>{label}</b>
           </div>
-          <div className="admin-sidebar-footer-actions">
-            <button
-              type="button"
-              className="admin-sidebar-btn"
-              onClick={handleLogout}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontWeight: 700,
-                color: '#dc2626',
-              }}
-            >
-              <LogOut size={13} />
-              <span>Log out</span>
-            </button>
+            <div className="admin-sidebar-footer-actions">
             {session?.viewingBranchAsAdmin && (
               <button
                 type="button"
@@ -292,32 +252,6 @@ export function BranchLayout() {
           <div className="admin-topbar-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ThemeToggleBtn variant="pill" style={{ marginRight: '2px' }} />
 
-            {/* + Create Order Button */}
-            {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'create_order')) && (
-              <button
-                type="button"
-                className="vendor-btn-create-order"
-                onClick={() => navigate('/branch/orders/create')}
-                style={{
-                  backgroundColor: 'var(--theme-color, #dc2626)',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '8px',
-                  padding: '7px 16px',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 2px 4px rgba(220, 38, 38, 0.25)',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                + Create Order
-              </button>
-            )}
-
             {(!isPortalMenuEnabled || isPortalMenuEnabled('branch', 'notices')) && (
               <button
                 type="button"
@@ -353,31 +287,6 @@ export function BranchLayout() {
                 Back to Admin
               </button>
             )}
-
-            {/* Prominent Log out Button on Branch Topbar */}
-            <button
-              type="button"
-              onClick={handleLogout}
-              style={{
-                background: '#ffffff',
-                border: '1px solid #fee2e2',
-                color: '#dc2626',
-                padding: '6px 14px',
-                borderRadius: '8px',
-                fontSize: '12.5px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
-                transition: 'all 0.15s ease',
-              }}
-              title="Log out of Branch Portal"
-            >
-              <LogOut size={14} color="#dc2626" />
-              <span>Log out</span>
-            </button>
 
             {/* Branch User Profile Pill with Dropdown (Matches Vendor Portal Screenshot) */}
             <div ref={profileDropdownRef} style={{ position: 'relative' }}>
