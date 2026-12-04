@@ -2361,6 +2361,8 @@ export async function onRequest(context) {
           logo_url TEXT,
           logo_extracted_color TEXT,
           preset_name TEXT DEFAULT 'Crimson Red',
+          helpline_number TEXT,
+          helpline_label TEXT DEFAULT 'Helpline',
           is_active INTEGER DEFAULT 1,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -2368,90 +2370,120 @@ export async function onRequest(context) {
         )
       `).run().catch(() => {});
 
+      await db.prepare('ALTER TABLE system_theme ADD COLUMN helpline_number TEXT').run().catch(() => {});
+      await db.prepare("ALTER TABLE system_theme ADD COLUMN helpline_label TEXT DEFAULT 'Helpline'").run().catch(() => {});
+      await db.prepare('ALTER TABLE companies ADD COLUMN helpline_number TEXT').run().catch(() => {});
+
       const companyId = Number(url.searchParams.get('company_id') || 1);
 
-      // GET: Read theme from system_theme table
+      // GET: Read theme & company helpline from system_theme table
       if (method === 'GET') {
         let themeRow = await db.prepare('SELECT * FROM system_theme WHERE company_id = ?').bind(companyId).first().catch(() => null);
+        const comp = await db.prepare('SELECT * FROM companies WHERE id = ?').bind(companyId).first().catch(() => null);
         if (!themeRow) {
-          // If no row exists yet, seed one using company settings or default RTC Red
-          const comp = await db.prepare('SELECT * FROM companies WHERE id = ?').bind(companyId).first().catch(() => null);
           const defaultColor = comp?.theme_color || '#dc2626';
           const defaultLogo = comp?.logo_url || null;
+          const defaultHelpline = comp?.helpline_number || comp?.phone || '9847060846';
           await db.prepare(`
             INSERT OR IGNORE INTO system_theme (
               company_id, theme_color, theme_color_dark, theme_color_light,
-              logo_url, preset_name, is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'Crimson Red', 1, datetime('now'), datetime('now'))
-          `).bind(companyId, defaultColor, '#b91c1c', defaultColor + '18', defaultLogo).run().catch(() => {});
+              logo_url, preset_name, helpline_number, helpline_label, is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'Crimson Red', ?, 'Helpline', 1, datetime('now'), datetime('now'))
+          `).bind(companyId, defaultColor, '#b91c1c', defaultColor + '18', defaultLogo, defaultHelpline).run().catch(() => {});
 
           themeRow = await db.prepare('SELECT * FROM system_theme WHERE company_id = ?').bind(companyId).first().catch(() => null);
         }
 
+        const resolvedHelpline =
+          (themeRow?.helpline_number && String(themeRow.helpline_number).trim()) ||
+          (comp?.helpline_number && String(comp.helpline_number).trim()) ||
+          (comp?.phone && String(comp.phone).trim()) ||
+          '9847060846';
+
         return jsonResponse({
           success: true,
           table: 'system_theme',
-          theme: themeRow || {
-            company_id: companyId,
-            theme_color: '#dc2626',
-            theme_color_dark: '#b91c1c',
-            theme_color_light: '#dc262618',
-            preset_name: 'Crimson Red',
-            is_active: 1,
-          },
+          theme: themeRow
+            ? {
+                ...themeRow,
+                helpline_number: resolvedHelpline,
+                helpline_label: (themeRow.helpline_label && String(themeRow.helpline_label).trim()) || 'Helpline',
+              }
+            : {
+                company_id: companyId,
+                theme_color: '#dc2626',
+                theme_color_dark: '#b91c1c',
+                theme_color_light: '#dc262618',
+                preset_name: 'Crimson Red',
+                helpline_number: resolvedHelpline,
+                helpline_label: 'Helpline',
+                is_active: 1,
+              },
         });
       }
 
-      // POST or PUT: Update or insert theme in system_theme table
+      // POST or PUT: Update or insert theme & helpline settings in system_theme table
       if (method === 'POST' || method === 'PUT') {
         const body = await request.json();
         const cid = Number(body.company_id || companyId);
-        const color = body.theme_color || '#dc2626';
-        const dark = body.theme_color_dark || '#b91c1c';
-        const light = body.theme_color_light || `${color}18`;
+        const currentRow = await db.prepare('SELECT * FROM system_theme WHERE company_id = ?').bind(cid).first().catch(() => null);
+
+        const color = body.theme_color !== undefined ? body.theme_color : (currentRow?.theme_color || '#dc2626');
+        const dark = body.theme_color_dark !== undefined ? body.theme_color_dark : (currentRow?.theme_color_dark || '#b91c1c');
+        const light = body.theme_color_light !== undefined ? body.theme_color_light : (currentRow?.theme_color_light || `${color}18`);
         const logo = body.logo_url !== undefined ? body.logo_url : null;
-        const extracted = body.logo_extracted_color || null;
-        const preset = body.preset_name || 'Custom';
+        const extracted = body.logo_extracted_color !== undefined ? body.logo_extracted_color : null;
+        const preset = body.preset_name !== undefined ? body.preset_name : (currentRow?.preset_name || 'Crimson Red');
+        const hasHelpline = body.helpline_number !== undefined;
+        const helplineNum = hasHelpline ? String(body.helpline_number || '').trim() : (currentRow?.helpline_number || null);
+        const hasHelplineLabel = body.helpline_label !== undefined;
+        const helplineLbl = hasHelplineLabel ? (String(body.helpline_label || '').trim() || 'Helpline') : (currentRow?.helpline_label || 'Helpline');
 
-        if (body.logo_url === null) {
-          await db.prepare(`
-            UPDATE system_theme SET
-              theme_color = ?,
-              theme_color_dark = ?,
-              theme_color_light = ?,
-              preset_name = ?,
-              logo_url = NULL,
-              logo_extracted_color = COALESCE(?, logo_extracted_color),
-              updated_at = datetime('now')
-            WHERE company_id = ?
-          `).bind(color, dark, light, preset, extracted, cid).run();
+        if (currentRow) {
+          if (body.logo_url === null) {
+            await db.prepare(`
+              UPDATE system_theme SET
+                theme_color = ?,
+                theme_color_dark = ?,
+                theme_color_light = ?,
+                preset_name = ?,
+                logo_url = NULL,
+                logo_extracted_color = COALESCE(?, logo_extracted_color),
+                helpline_number = ?,
+                helpline_label = ?,
+                updated_at = datetime('now')
+              WHERE company_id = ?
+            `).bind(color, dark, light, preset, extracted, helplineNum, helplineLbl, cid).run();
+          } else {
+            await db.prepare(`
+              UPDATE system_theme SET
+                theme_color = ?,
+                theme_color_dark = ?,
+                theme_color_light = ?,
+                preset_name = ?,
+                logo_url = COALESCE(?, logo_url),
+                logo_extracted_color = COALESCE(?, logo_extracted_color),
+                helpline_number = ?,
+                helpline_label = ?,
+                updated_at = datetime('now')
+              WHERE company_id = ?
+            `).bind(color, dark, light, preset, logo, extracted, helplineNum, helplineLbl, cid).run();
+          }
         } else {
-          await db.prepare(`
-            UPDATE system_theme SET
-              theme_color = ?,
-              theme_color_dark = ?,
-              theme_color_light = ?,
-              preset_name = ?,
-              logo_url = COALESCE(?, logo_url),
-              logo_extracted_color = COALESCE(?, logo_extracted_color),
-              updated_at = datetime('now')
-            WHERE company_id = ?
-          `).bind(color, dark, light, preset, logo, extracted, cid).run();
-        }
-
-        const existingTheme = await db.prepare('SELECT id FROM system_theme WHERE company_id = ?').bind(cid).first().catch(() => null);
-        if (!existingTheme) {
           await db.prepare(`
             INSERT INTO system_theme (
               company_id, theme_color, theme_color_dark, theme_color_light,
-              logo_url, logo_extracted_color, preset_name, is_active,
+              logo_url, logo_extracted_color, preset_name, helpline_number, helpline_label, is_active,
               created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))
-          `).bind(cid, color, dark, light, logo, extracted, preset).run();
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))
+          `).bind(cid, color, dark, light, logo, extracted, preset, helplineNum, helplineLbl).run();
         }
 
         // Also update companies table for unified synchronization
         try {
+          if (hasHelpline) {
+            await db.prepare('UPDATE companies SET helpline_number = ? WHERE id = ?').bind(helplineNum, cid).run();
+          }
           if (body.logo_url === null) {
             await db.prepare(`
               UPDATE companies SET
@@ -2459,7 +2491,7 @@ export async function onRequest(context) {
                 logo_url = NULL
               WHERE id = ?
             `).bind(color, cid).run();
-          } else {
+          } else if (body.theme_color !== undefined || body.logo_url !== undefined) {
             await db.prepare(`
               UPDATE companies SET
                 theme_color = ?,

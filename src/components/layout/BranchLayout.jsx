@@ -24,6 +24,7 @@ import {
   Folder,
   CreditCard,
   User,
+  Phone,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
@@ -38,7 +39,7 @@ import '../../pages/company/AdminDashboard.css';
 
 export function BranchLayout() {
   const { session, logout, exitBranchViewAsAdmin } = useAuth();
-  const { company, branches, isPortalMenuEnabled } = useCompany();
+  const { company, branches, isPortalMenuEnabled, helplineNumber, helplineLabel } = useCompany();
   const { openModal, closeModal } = useModal();
   const navigate = useNavigate();
 
@@ -245,9 +246,31 @@ export function BranchLayout() {
             >
               ☰
             </button>
-            <span className="admin-topbar-title">
-              {company?.name || 'RTC'} · {currentBranch.name} Hub
-            </span>
+            {helplineNumber && (
+              <a
+                href={`tel:${String(helplineNumber).replace(/[^\d+]/g, '')}`}
+                className="admin-topbar-title"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  textDecoration: 'none',
+                  color: '#ffffff',
+                  background: 'rgba(255, 255, 255, 0.14)',
+                  border: '1px solid rgba(255, 255, 255, 0.25)',
+                  padding: '5px 12px',
+                  borderRadius: '999px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  letterSpacing: '0.01em',
+                  whiteSpace: 'nowrap',
+                }}
+                title={`Call ${helplineLabel || 'Helpline'}: ${helplineNumber}`}
+              >
+                <Phone size={14} strokeWidth={2.3} />
+                <span>{helplineLabel || 'Helpline'}: {helplineNumber}</span>
+              </a>
+            )}
           </div>
 
           <div className="admin-topbar-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

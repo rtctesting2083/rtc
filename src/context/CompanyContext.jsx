@@ -70,7 +70,7 @@ export function CompanyProvider({ children }) {
     }
   }, [companyId]);
 
-  const updateCompanyTheme = useCallback(async ({ theme_color, logo_url, preset_name, logo_extracted_color }) => {
+  const updateCompanyTheme = useCallback(async ({ theme_color, logo_url, preset_name, logo_extracted_color, helpline_number, helpline_label }) => {
     if (!companyId) return null;
     const updates = {};
     if (theme_color !== undefined) {
@@ -80,6 +80,8 @@ export function CompanyProvider({ children }) {
     if (logo_url !== undefined) updates.logo_url = logo_url;
     if (preset_name !== undefined) updates.preset_name = preset_name;
     if (logo_extracted_color !== undefined) updates.logo_extracted_color = logo_extracted_color;
+    if (helpline_number !== undefined) updates.helpline_number = helpline_number;
+    if (helpline_label !== undefined) updates.helpline_label = helpline_label;
 
     if (updateCompany) {
       updateCompany(companyId, updates);
@@ -3264,6 +3266,12 @@ export function CompanyProvider({ children }) {
         refreshData,
         themeColor: d1Theme?.theme_color || company?.theme_color || '#dc2626',
         logoUrl: d1Theme?.logo_url !== undefined ? d1Theme.logo_url : (company?.logo_url || null),
+        helplineNumber:
+          (d1Theme?.helpline_number && String(d1Theme.helpline_number).trim()) ||
+          (company?.helpline_number && String(company.helpline_number).trim()) ||
+          (company?.phone && String(company.phone).trim()) ||
+          '9847060846',
+        helplineLabel: (d1Theme?.helpline_label && String(d1Theme.helpline_label).trim()) || 'Helpline',
         d1Theme,
         updateCompanyTheme,
       }}
