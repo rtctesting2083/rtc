@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import {
   Package,
@@ -12,17 +12,24 @@ import {
   Users,
   Inbox,
   Search,
+  Bell,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { StatusPill } from '../../components/common/StatusPill';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
+import { NoticeDetailModal } from '../../components/common/NoticeDetailModal';
 import { AssignRiderModal } from '../../components/company/AssignRiderModal';
 import { NewShipmentModal } from '../../components/company/NewShipmentModal';
 import { RiderFormModal } from '../../components/company/RiderFormModal';
 import { VendorFormModal } from '../../components/company/VendorFormModal';
 import { isToday, awaitingReceiptConfirmation, fmtDate } from '../../utils/helpers';
 import { ADVANCE_TO } from '../../utils/constants';
+import { d1Api } from '../../utils/d1Api';
 
 function getTimeGreeting() {
   const hour = new Date().getHours();
@@ -33,11 +40,66 @@ function getTimeGreeting() {
 
 export function BranchOverviewPage() {
   const { currentBranch, staffUser } = useOutletContext();
-  const { shipments = [], couriers = [], updateShipmentStatus } = useCompany();
+  const { company, shipments = [], couriers = [], updateShipmentStatus } = useCompany();
   const { openModal, closeModal } = useModal();
   const navigate = useNavigate();
 
   const [period, setPeriod] = useState('Today');
+  const [branchNotices, setBranchNotices] = useState([]);
+  const [noticeIdx, setNoticeIdx] = useState(0);
+
+  // Fetch published admin notices targeted to branches (or 'all') from Cloudflare D1
+  useEffect(() => {
+    let mounted = true;
+    const companyId = Number(company?.id || currentBranch?.company_id || 1);
+    d1Api
+      .getNotices(companyId, 'branch', 'published')
+      .then((rows) => {
+        if (!mounted) return;
+        const list = Array.isArray(rows) ? rows : [];
+        const nowMs = Date.now();
+        const active = list
+          .filter((n) => {
+            if (!n || (n.status && String(n.status).toLowerCase() !== 'published')) return false;
+            if (n.valid_until) {
+              const raw = String(n.valid_until).trim();
+              const exp = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+                ? new Date(`${raw}T23:59:59+05:45`)
+                : new Date(raw);
+              if (!isNaN(exp.getTime()) && exp.getTime() < nowMs) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => {
+            const rank = (p) => (p === 'urgent' ? 0 : p === 'important' ? 1 : 2);
+            const rDiff = rank(a.priority) - rank(b.priority);
+            if (rDiff !== 0) return rDiff;
+            return Number(b.id || 0) - Number(a.id || 0);
+          });
+        setBranchNotices(active);
+        setNoticeIdx(0);
+      })
+      .catch(() => {
+        if (mounted) setBranchNotices([]);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [company?.id, currentBranch?.company_id]);
+
+  const activeNotice = useMemo(() => {
+    if (!branchNotices.length) return null;
+    return branchNotices[noticeIdx % branchNotices.length] || branchNotices[0];
+  }, [branchNotices, noticeIdx]);
+
+  const handleOpenNoticeModal = (notice) => {
+    if (!notice) return;
+    openModal(
+      `Announcement #${notice.id}`,
+      <NoticeDetailModal notice={notice} onClose={closeModal} />,
+      'wide'
+    );
+  };
 
   const greeting = getTimeGreeting();
   const managerName = staffUser ? staffUser.name : `${currentBranch.name} Manager`;
@@ -117,19 +179,183 @@ export function BranchOverviewPage() {
 
   return (
     <div>
-      {/* ── 1. Greeting Hero Banner & Date Card ── */}
+      {/* ── 1. Greeting Hero Banner (or Admin Notice when published for Branch) & Branch Card ── */}
       <div className="admin-hero-row">
-        <div className="admin-greeting-banner">
-          <div className="admin-greeting-left">
-            <h2>{greeting}, {managerName}! 👋</h2>
-            <p>Welcome to {currentBranch.name} Hub · Managing local dispatches & final-mile deliveries.</p>
+        {activeNotice ? (
+          <div
+            className="admin-greeting-banner"
+            onClick={() => handleOpenNoticeModal(activeNotice)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleOpenNoticeModal(activeNotice);
+              }
+            }}
+            style={{ cursor: 'pointer' }}
+            title="Click to read full notice"
+          >
+            <div className="admin-greeting-left" style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '3px 9px',
+                    borderRadius: '999px',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    letterSpacing: '0.04em',
+                    textTransform: 'uppercase',
+                    background:
+                      activeNotice.priority === 'urgent'
+                        ? '#fef08a'
+                        : activeNotice.priority === 'important'
+                          ? '#fed7aa'
+                          : 'rgba(255, 255, 255, 0.2)',
+                    color:
+                      activeNotice.priority === 'urgent' || activeNotice.priority === 'important'
+                        ? '#7c2d12'
+                        : '#ffffff',
+                  }}
+                >
+                  {activeNotice.priority === 'urgent' ? <AlertTriangle size={12} /> : <Bell size={12} />}
+                  {activeNotice.priority === 'urgent'
+                    ? 'Urgent Notice'
+                    : activeNotice.priority === 'important'
+                      ? 'Important Notice'
+                      : 'Admin Notice'}
+                </span>
+                <span style={{ fontSize: '11.5px', opacity: 0.9, fontWeight: 600 }}>
+                  {fmtDate(activeNotice.created_at)}
+                  {activeNotice.created_by ? ` · ${activeNotice.created_by}` : ''}
+                </span>
+              </div>
+
+              <h2
+                style={{
+                  margin: '0 0 4px 0',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  display: '-webkit-box',
+                  WebkitLineClamp: 1,
+                  WebkitBoxOrient: 'vertical',
+                }}
+              >
+                {activeNotice.title}
+              </h2>
+              <p
+                style={{
+                  margin: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  display: '-webkit-box',
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: 'vertical',
+                  lineHeight: 1.45,
+                }}
+              >
+                {activeNotice.content}
+              </p>
+            </div>
+
+            <div
+              className="admin-greeting-right"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-end',
+                justifyContent: 'center',
+                gap: '8px',
+                fontStyle: 'normal',
+                flexShrink: 0,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => handleOpenNoticeModal(activeNotice)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 13px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255, 255, 255, 0.35)',
+                  background: 'rgba(255, 255, 255, 0.16)',
+                  color: '#ffffff',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <Eye size={13} />
+                <span>Read Notice</span>
+              </button>
+
+              {branchNotices.length > 1 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    type="button"
+                    aria-label="Previous notice"
+                    onClick={() => setNoticeIdx((i) => (i - 1 + branchNotices.length) % branchNotices.length)}
+                    style={{
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '6px',
+                      border: '1px solid rgba(255, 255, 255, 0.3)',
+                      background: 'rgba(0, 0, 0, 0.2)',
+                      color: '#ffffff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#ffffff' }}>
+                    {(noticeIdx % branchNotices.length) + 1} / {branchNotices.length}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next notice"
+                    onClick={() => setNoticeIdx((i) => (i + 1) % branchNotices.length)}
+                    style={{
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '6px',
+                      border: '1px solid rgba(255, 255, 255, 0.3)',
+                      background: 'rgba(0, 0, 0, 0.2)',
+                      color: '#ffffff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-          <div className="admin-greeting-right">
-            "Every package delivered with speed and care."
-            <br />
-            <span style={{ fontWeight: 600 }}>— {currentBranch.name}</span>
+        ) : (
+          <div className="admin-greeting-banner">
+            <div className="admin-greeting-left">
+              <h2>{greeting}, {managerName}! 👋</h2>
+              <p>Welcome to {currentBranch.name} Hub · Managing local dispatches & final-mile deliveries.</p>
+            </div>
+            <div className="admin-greeting-right">
+              "Every package delivered with speed and care."
+              <br />
+              <span style={{ fontWeight: 600 }}>— {currentBranch.name}</span>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="admin-date-card">
           <div className="admin-date-icon-wrap"><Building2 size={22} strokeWidth={2.2} /></div>
