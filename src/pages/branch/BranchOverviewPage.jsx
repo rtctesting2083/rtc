@@ -380,6 +380,7 @@ export function BranchOverviewPage() {
         )}
 
         <div
+          className="admin-date-card"
           onClick={() => navigate('/branch/commission-wallet')}
           role="button"
           tabIndex={0}
@@ -390,54 +391,33 @@ export function BranchOverviewPage() {
             }
           }}
           style={{
-            background: 'linear-gradient(135deg, #0f172a 0%, #18181b 56%, #991b1b 100%)',
-            border: '1px solid rgba(220, 38, 38, 0.45)',
-            borderRadius: 'var(--admin-radius-lg, 14px)',
-            padding: '16px 18px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '14px',
-            boxShadow: '0 6px 18px rgba(17, 24, 39, 0.22)',
             cursor: 'pointer',
             transition: 'transform 0.15s ease, box-shadow 0.15s ease',
           }}
           title="Click to open Wallets & Earnings"
         >
-          <div
-            style={{
-              width: '46px',
-              height: '46px',
-              borderRadius: '12px',
-              background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
-              border: '1px solid rgba(254, 202, 202, 0.28)',
-              boxShadow: '0 4px 12px rgba(220, 38, 38, 0.42)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <Wallet size={22} color="#ffffff" strokeWidth={2.2} />
+          <div className="admin-date-icon-wrap" style={{ flexShrink: 0 }}>
+            <Wallet size={22} strokeWidth={2.2} />
           </div>
-          <div style={{ minWidth: 0 }}>
+          <div className="admin-date-content" style={{ minWidth: 0 }}>
             <p
               style={{
                 margin: 0,
                 fontSize: '11px',
                 fontWeight: 700,
                 textTransform: 'uppercase',
-                letterSpacing: '0.06em',
-                color: '#fca5a5',
+                letterSpacing: '0.05em',
+                color: '#4b5563',
               }}
             >
               Wallet Balance
             </p>
             <h4
               style={{
-                margin: '3px 0 4px',
-                fontSize: '21px',
+                margin: '3px 0 3px',
+                fontSize: '20px',
                 fontWeight: 800,
-                color: '#ffffff',
+                color: '#111827',
                 letterSpacing: '-0.02em',
                 fontVariantNumeric: 'tabular-nums',
                 whiteSpace: 'nowrap',
@@ -450,22 +430,16 @@ export function BranchOverviewPage() {
                     maximumFractionDigits: 2,
                   })}`}
             </h4>
-            <span
+            <p
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '2px 9px',
-                borderRadius: '999px',
-                background: 'rgba(220, 38, 38, 0.28)',
-                border: '1px solid rgba(248, 113, 113, 0.4)',
-                fontSize: '11px',
+                margin: 0,
+                fontSize: '11.5px',
                 fontWeight: 700,
-                color: '#ffffff',
+                color: 'var(--theme-color, #dc2626)',
               }}
             >
               Manage &amp; Load Wallet →
-            </span>
+            </p>
           </div>
         </div>
       </div>
