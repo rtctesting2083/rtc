@@ -22,6 +22,10 @@ import {
   PlusCircle,
   Upload,
   Eye,
+  QrCode,
+  Copy,
+  Check,
+  Info,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
@@ -95,6 +99,12 @@ export function BranchCommissionWalletPage() {
   const [isSubmittingLoad, setIsSubmittingLoad] = useState(false);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
 
+  // Company Payment Settings (Official R.T.C. Courier QR Codes & Bank Accounts)
+  const [paymentSettings, setPaymentSettings] = useState(null);
+  const [activePaymentTab, setActivePaymentTab] = useState('qr');
+  const [selectedEnlargedQr, setSelectedEnlargedQr] = useState(null);
+  const [copiedAccountIdx, setCopiedAccountIdx] = useState(null);
+
   // Transfer Modal (Earning -> Operational Wallet)
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [transferAmount, setTransferAmount] = useState('');
@@ -149,6 +159,37 @@ export function BranchCommissionWalletPage() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  // Fetch Official R.T.C. Courier QR Codes & Bank Accounts from D1
+  useEffect(() => {
+    let mounted = true;
+    d1Api
+      .getWalletPaymentSettings(companyId)
+      .then((res) => {
+        if (!mounted) return;
+        const s = res?.settings || null;
+        if (res?.success && s) {
+          setPaymentSettings(s);
+          const hasQr = Array.isArray(s.qr_codes) && s.qr_codes.some((q) => q && q.qr_image);
+          const hasBank = Array.isArray(s.bank_accounts) && s.bank_accounts.length > 0;
+          if (hasQr) setActivePaymentTab('qr');
+          else if (hasBank) setActivePaymentTab('bank');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [companyId]);
+
+  const handleCopyAccount = (accountNumber, idx) => {
+    if (!accountNumber) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(String(accountNumber)).catch(() => {});
+    }
+    setCopiedAccountIdx(idx);
+    setTimeout(() => setCopiedAccountIdx(null), 2000);
+  };
 
   const availableEarning = Number(wallet.available_earning_for_payout ?? wallet.earning_balance ?? 0);
 
@@ -1113,6 +1154,233 @@ export function BranchCommissionWalletPage() {
                   <b style={{ color: '#1d4ed8', fontSize: '15px' }}>{fmtNpr(wallet.operational_wallet_balance)}</b>
                 </div>
 
+                {/* Official R.T.C. Courier QR Code & Bank Payment Details */}
+                {paymentSettings &&
+                  paymentSettings.is_active !== 0 &&
+                  paymentSettings.show_to_branches !== 0 &&
+                  ((Array.isArray(paymentSettings.qr_codes) && paymentSettings.qr_codes.some((q) => q?.qr_image)) ||
+                    (Array.isArray(paymentSettings.bank_accounts) && paymentSettings.bank_accounts.length > 0)) && (() => {
+                    const validQrs = (paymentSettings.qr_codes || []).filter((q) => q && q.qr_image);
+                    const validBanks = (paymentSettings.bank_accounts || []).filter((a) => a && (a.bank_name || a.account_number));
+                    const hasBoth = validQrs.length > 0 && validBanks.length > 0;
+                    const showQr = validQrs.length > 0 && (!hasBoth || activePaymentTab === 'qr');
+                    const showBank = validBanks.length > 0 && (!hasBoth || activePaymentTab === 'bank');
+
+                    return (
+                      <div
+                        style={{
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '12px',
+                          padding: '12px 14px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            flexWrap: 'wrap',
+                            marginBottom: '10px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                            <QrCode size={16} color="#dc2626" />
+                            <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a' }}>
+                              {company?.name || 'R.T.C. Courier Pvt. Ltd.'} — Scan QR to Pay
+                            </span>
+                          </div>
+
+                          {hasBoth && (
+                            <div style={{ display: 'inline-flex', background: '#e2e8f0', borderRadius: '8px', padding: '2px', gap: '2px' }}>
+                              <button
+                                type="button"
+                                onClick={() => setActivePaymentTab('qr')}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '6px',
+                                  border: 'none',
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  background: activePaymentTab === 'qr' ? '#dc2626' : 'transparent',
+                                  color: activePaymentTab === 'qr' ? '#ffffff' : '#475569',
+                                }}
+                              >
+                                Scan QR ({validQrs.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActivePaymentTab('bank')}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '6px',
+                                  border: 'none',
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  background: activePaymentTab === 'bank' ? '#dc2626' : 'transparent',
+                                  color: activePaymentTab === 'bank' ? '#ffffff' : '#475569',
+                                }}
+                              >
+                                Bank A/C ({validBanks.length})
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {showQr && (
+                          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                            {validQrs.map((qr, idx) => (
+                              <div
+                                key={idx}
+                                onClick={() => {
+                                  setSelectedEnlargedQr(qr);
+                                  if (qr.name) {
+                                    const nm = qr.name.toLowerCase();
+                                    if (nm.includes('esewa')) setLoadPaymentMethod('eSewa');
+                                    else if (nm.includes('khalti')) setLoadPaymentMethod('Khalti');
+                                    else setLoadPaymentMethod('Fonepay / QR');
+                                  } else {
+                                    setLoadPaymentMethod('Fonepay / QR');
+                                  }
+                                }}
+                                style={{
+                                  background: '#ffffff',
+                                  border: '1.5px solid #fecaca',
+                                  borderRadius: '10px',
+                                  padding: '10px 12px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  cursor: 'pointer',
+                                  boxShadow: '0 2px 8px rgba(15, 23, 42, 0.06)',
+                                  minWidth: '150px',
+                                }}
+                                title="Click to enlarge & scan"
+                              >
+                                <img
+                                  src={qr.qr_image}
+                                  alt={qr.name || 'R.T.C. Courier QR Code'}
+                                  style={{
+                                    width: '150px',
+                                    height: '165px',
+                                    objectFit: 'contain',
+                                    borderRadius: '6px',
+                                  }}
+                                />
+                                <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a', marginTop: '6px', textAlign: 'center' }}>
+                                  {qr.name || 'R.T.C. Courier QR'}
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#dc2626', fontWeight: 700, marginTop: '2px' }}>
+                                  Tap to enlarge &amp; scan
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {showBank && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {validBanks.map((acc, idx) => (
+                              <div
+                                key={idx}
+                                style={{
+                                  background: '#ffffff',
+                                  border: '1px solid #e2e8f0',
+                                  borderRadius: '8px',
+                                  padding: '10px 12px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                                  <div>
+                                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
+                                      {acc.bank_name || 'Bank Account'}
+                                    </div>
+                                    <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                                      A/C Name: <b style={{ color: '#1e293b' }}>{acc.account_name || '—'}</b>
+                                    </div>
+                                    {acc.branch && (
+                                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '1px' }}>
+                                        Branch: <b>{acc.branch}</b>
+                                      </div>
+                                    )}
+                                  </div>
+                                  {acc.account_number && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleCopyAccount(acc.account_number, idx);
+                                        setLoadPaymentMethod('Bank Transfer');
+                                      }}
+                                      style={{
+                                        padding: '4px 10px',
+                                        borderRadius: '6px',
+                                        border: '1px solid #cbd5e1',
+                                        background: copiedAccountIdx === idx ? '#dcfce7' : '#f8fafc',
+                                        color: copiedAccountIdx === idx ? '#166534' : '#334155',
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {copiedAccountIdx === idx ? <Check size={12} /> : <Copy size={12} />}
+                                      <span>{copiedAccountIdx === idx ? 'Copied!' : 'Copy A/C'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                                {acc.account_number && (
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      background: '#f1f5f9',
+                                      padding: '5px 10px',
+                                      borderRadius: '6px',
+                                      marginTop: '8px',
+                                    }}
+                                  >
+                                    <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>A/C Number:</span>
+                                    <span style={{ fontSize: '13px', fontWeight: 800, color: '#dc2626', letterSpacing: '0.5px' }}>
+                                      {acc.account_number}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {paymentSettings.instructions && (
+                          <div
+                            style={{
+                              marginTop: '10px',
+                              padding: '7px 10px',
+                              borderRadius: '7px',
+                              background: '#fffbeb',
+                              border: '1px solid #fde68a',
+                              color: '#92400e',
+                              fontSize: '11.5px',
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: '6px',
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            <Info size={14} style={{ flexShrink: 0, marginTop: '1px', color: '#d97706' }} />
+                            <span>{paymentSettings.instructions}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                 <div>
                   <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
                     Load Amount (NPR) *
@@ -1269,6 +1537,64 @@ export function BranchCommissionWalletPage() {
                 alt="Payment receipt"
                 style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: '10px', objectFit: 'contain' }}
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL 5: Enlarged Scan-to-Pay QR Code Lightbox ── */}
+      {selectedEnlargedQr && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 1100 }}
+          onClick={() => setSelectedEnlargedQr(null)}
+        >
+          <div
+            className="modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '380px', width: '92%' }}
+          >
+            <div className="modal-head">
+              <h2>Scan to Pay ({selectedEnlargedQr.name || 'R.T.C. Courier QR'})</h2>
+              <button type="button" className="modal-close" onClick={() => setSelectedEnlargedQr(null)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ textAlign: 'center' }}>
+              <img
+                src={selectedEnlargedQr.qr_image}
+                alt={selectedEnlargedQr.name || 'R.T.C. Courier QR'}
+                style={{
+                  width: '270px',
+                  maxWidth: '100%',
+                  maxHeight: '320px',
+                  objectFit: 'contain',
+                  borderRadius: '10px',
+                  border: '1px solid #e2e8f0',
+                  margin: '0 auto',
+                  display: 'block',
+                }}
+              />
+              <p style={{ margin: '12px 0 0', fontSize: '12.5px', color: '#475569' }}>
+                Scan this official <b>{company?.name || 'R.T.C. Courier Pvt. Ltd.'}</b> QR code from eSewa, Khalti, Fonepay, or your mobile banking app, then enter the Reference Number below.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSelectedEnlargedQr(null)}
+                style={{
+                  marginTop: '14px',
+                  padding: '8px 24px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Done
+              </button>
             </div>
           </div>
         </div>
