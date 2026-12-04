@@ -3310,13 +3310,25 @@ export const d1Api = {
   },
 
   // ════════ ADMIN & BRANCH REAL-TIME CHAT APIs (Cloudflare D1) ════════
-  getChatConfig: async (companyId = 1) => {
+  getChatConfig: async (companyId = 1, { branchId = null, role = '' } = {}) => {
     try {
-      const res = await fetch(`/api/chat/config?company_id=${companyId}`);
+      const sp = new URLSearchParams({ company_id: String(companyId) });
+      if (branchId) sp.append('branch_id', String(branchId));
+      if (role) sp.append('role', String(role));
+      const res = await fetch(`/api/chat/config?${sp.toString()}`);
       return await res.json();
     } catch (e) {
       console.error('Error fetching chat config:', e);
-      return { success: false, is_chat_enabled: true, allow_order_tagging: true, allow_branch_attachments: false, polling_interval_seconds: 5 };
+      return {
+        success: false,
+        is_chat_enabled: true,
+        allow_order_tagging: true,
+        allow_branch_attachments: false,
+        polling_interval_seconds: 5,
+        unread_count: 0,
+        branch_unread_count: 0,
+        admin_unread_count: 0,
+      };
     }
   },
 

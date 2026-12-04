@@ -401,3 +401,40 @@ export async function markConversationRead(db, branchId, { companyId = 1, viewer
   const updated = await db.prepare('SELECT * FROM chat_conversations WHERE id = ?').bind(conv.id).first();
   return { success: true, conversation: updated };
 }
+
+/**
+ * Lightweight unread count lookup for Admin or a specific Branch
+ */
+export async function getChatUnreadSummary(db, companyId = 1, { branchId = null, role = '' } = {}) {
+  await ensureChatSchema(db);
+  const cid = Number(companyId || 1);
+  const normalizedRole = String(role || '').toUpperCase().trim();
+  const bId = branchId ? Number(branchId) : 0;
+
+  let branchUnread = 0;
+  let adminUnread = 0;
+
+  if (bId > 0) {
+    const row = await db
+      .prepare('SELECT COALESCE(branch_unread_count, 0) AS cnt FROM chat_conversations WHERE company_id = ? AND branch_id = ?')
+      .bind(cid, bId)
+      .first()
+      .catch(() => null);
+    branchUnread = Number(row?.cnt || 0);
+  }
+
+  if (normalizedRole === 'ADMIN' || !bId) {
+    const agg = await db
+      .prepare('SELECT COALESCE(SUM(admin_unread_count), 0) AS cnt FROM chat_conversations WHERE company_id = ?')
+      .bind(cid)
+      .first()
+      .catch(() => null);
+    adminUnread = Number(agg?.cnt || 0);
+  }
+
+  return {
+    branch_unread_count: branchUnread,
+    admin_unread_count: adminUnread,
+    unread_count: normalizedRole === 'ADMIN' ? adminUnread : bId > 0 ? branchUnread : adminUnread,
+  };
+}

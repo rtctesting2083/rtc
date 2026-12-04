@@ -91,7 +91,9 @@ export function CompanyChatPage() {
         if (res?.success) {
           if (res.config) setConfig(res.config);
           setConversations(res.conversations || []);
-          setTotalUnread(Number(res.total_admin_unread || 0));
+          const nextUnread = Number(res.total_admin_unread || 0);
+          setTotalUnread(nextUnread);
+          window.dispatchEvent(new CustomEvent('rtc-chat-unread-updated', { detail: { role: 'ADMIN', unreadCount: nextUnread } }));
         }
       } finally {
         if (!silent) setLoadingList(false);
@@ -133,9 +135,15 @@ export function CompanyChatPage() {
           const list = res.messages || [];
           setMessages(list);
           lastMsgIdRef.current = list.length ? Number(list[list.length - 1].id) : 0;
-          setConversations((prev) =>
-            prev.map((c) => (Number(c.branch_id) === Number(selectedBranchId) ? { ...c, admin_unread_count: 0 } : c))
-          );
+          setConversations((prev) => {
+            const updated = prev.map((c) =>
+              Number(c.branch_id) === Number(selectedBranchId) ? { ...c, admin_unread_count: 0 } : c
+            );
+            const nextUnread = updated.reduce((sum, c) => sum + Number(c.admin_unread_count || 0), 0);
+            setTotalUnread(nextUnread);
+            window.dispatchEvent(new CustomEvent('rtc-chat-unread-updated', { detail: { role: 'ADMIN', unreadCount: nextUnread } }));
+            return updated;
+          });
           scrollToBottom();
         }
       })

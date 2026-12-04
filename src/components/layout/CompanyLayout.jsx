@@ -55,6 +55,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { initialsFor } from '../../utils/helpers';
+import { d1Api } from '../../utils/d1Api';
 import { AdminProfileModal } from '../company/AdminProfileModal';
 import { CompanyThemeCard } from '../../pages/company/settings/CompanyThemeCard';
 import { NewShipmentModal } from '../company/NewShipmentModal';
@@ -87,6 +88,45 @@ export function CompanyLayout() {
   const [settingsOpen, setSettingsOpen] = useState(() =>
     location.pathname.startsWith('/company/settings')
   );
+  const [branchChatUnreadCount, setBranchChatUnreadCount] = useState(0);
+
+  // Poll total unseen branch chat messages for Admin sidebar badge
+  useEffect(() => {
+    let mounted = true;
+    const cid = Number(company?.id || 1);
+    const fetchUnread = () => {
+      d1Api
+        .getChatConfig(cid, { role: 'ADMIN' })
+        .then((res) => {
+          if (!mounted) return;
+          if (res?.admin_unread_count !== undefined) {
+            setBranchChatUnreadCount(Math.max(0, Number(res.admin_unread_count || 0)));
+          }
+        })
+        .catch(() => {});
+    };
+    const handleUnreadEvent = (ev) => {
+      if (!mounted) return;
+      if (ev?.detail?.role === 'ADMIN' && ev.detail.unreadCount !== undefined) {
+        setBranchChatUnreadCount(Math.max(0, Number(ev.detail.unreadCount || 0)));
+      }
+    };
+    const handleVisibility = () => {
+      if (!document.hidden) fetchUnread();
+    };
+    fetchUnread();
+    window.addEventListener('rtc-chat-unread-updated', handleUnreadEvent);
+    document.addEventListener('visibilitychange', handleVisibility);
+    const timer = setInterval(() => {
+      if (!document.hidden) fetchUnread();
+    }, 8000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+      window.removeEventListener('rtc-chat-unread-updated', handleUnreadEvent);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [company?.id]);
 
   const profileDropdownRef = useRef(null);
 
@@ -213,7 +253,7 @@ export function CompanyLayout() {
         { key: 'overview', label: 'Overview', Icon: Home, path: '/company/overview' },
         { key: 'create-order', label: 'Create New Order', Icon: PlusCircle, path: '/company/orders/create' },
         { key: 'notices', label: 'Notice Board', Icon: Bell, path: '/company/notices' },
-        { key: 'branch-chat', label: 'Branch Chat', Icon: MessageSquare, path: '/company/chat' },
+        { key: 'branch-chat', label: 'Branch Chat', Icon: MessageSquare, path: '/company/chat', badge: branchChatUnreadCount },
         { key: 'shipments', label: 'Order List', Icon: Package, path: '/company/shipments' },
         { key: 'pickup-requests', label: 'Pickup Requests', Icon: MapPin, path: '/company/pickup-requests' },
         { key: 'exchange-orders', label: 'Exchange Orders', Icon: Repeat, path: '/company/exchange-orders' },
@@ -559,16 +599,56 @@ export function CompanyLayout() {
                           title={item.label}
                           className={({ isActive }) => `vendor-nav-item ${isActive ? 'active' : ''}`}
                         >
-                          <span className="vendor-nav-icon">
+                          <span className="vendor-nav-icon" style={{ position: 'relative' }}>
                             <IconComp size={16} strokeWidth={2} />
+                            {item.badge > 0 && sidebarCollapsed && (
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  top: '-5px',
+                                  right: '-6px',
+                                  minWidth: '15px',
+                                  height: '15px',
+                                  padding: '0 3px',
+                                  borderRadius: '999px',
+                                  background: '#dc2626',
+                                  color: '#ffffff',
+                                  fontSize: '9.5px',
+                                  fontWeight: 800,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  lineHeight: 1,
+                                  boxShadow: '0 0 0 1.5px #ffffff',
+                                }}
+                              >
+                                {item.badge > 99 ? '99+' : item.badge}
+                              </span>
+                            )}
                           </span>
                           <span className="vendor-nav-label">{item.label}</span>
                           {item.badge > 0 && !sidebarCollapsed && (
                             <span
-                              className="vendor-badge-pill red"
-                              style={{ marginLeft: 'auto', fontSize: '10px', padding: '1px 6px' }}
+                              aria-label={`${item.badge} unseen messages`}
+                              style={{
+                                marginLeft: 'auto',
+                                minWidth: '20px',
+                                height: '20px',
+                                padding: '0 6px',
+                                borderRadius: '999px',
+                                background: '#dc2626',
+                                color: '#ffffff',
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                lineHeight: 1,
+                                boxShadow: '0 2px 6px rgba(220, 38, 38, 0.35)',
+                                flexShrink: 0,
+                              }}
                             >
-                              {item.badge}
+                              {item.badge > 99 ? '99+' : item.badge}
                             </span>
                           )}
                         </NavLink>

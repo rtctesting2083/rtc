@@ -48,29 +48,47 @@ export function BranchLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isChatEnabled, setIsChatEnabled] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
 
   useEffect(() => {
     let mounted = true;
     const cid = Number(company?.id || 1);
+    const activeBranchId = Number(session?.branchId || 0);
     const checkChatConfig = () => {
       d1Api
-        .getChatConfig(cid)
+        .getChatConfig(cid, activeBranchId ? { branchId: activeBranchId, role: 'BRANCH' } : {})
         .then((res) => {
           if (!mounted) return;
           const cfg = res?.config || res || {};
           setIsChatEnabled(Boolean(cfg.is_chat_enabled));
+          if (res?.branch_unread_count !== undefined) {
+            setChatUnreadCount(Math.max(0, Number(res.branch_unread_count || 0)));
+          }
         })
         .catch(() => {});
     };
+    const handleUnreadEvent = (ev) => {
+      if (!mounted) return;
+      if (ev?.detail?.role === 'BRANCH' && ev.detail.unreadCount !== undefined) {
+        setChatUnreadCount(Math.max(0, Number(ev.detail.unreadCount || 0)));
+      }
+    };
+    const handleVisibility = () => {
+      if (!document.hidden) checkChatConfig();
+    };
     checkChatConfig();
+    window.addEventListener('rtc-chat-unread-updated', handleUnreadEvent);
+    document.addEventListener('visibilitychange', handleVisibility);
     const timer = setInterval(() => {
       if (!document.hidden) checkChatConfig();
-    }, 20000);
+    }, 8000);
     return () => {
       mounted = false;
       clearInterval(timer);
+      window.removeEventListener('rtc-chat-unread-updated', handleUnreadEvent);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [company?.id]);
+  }, [company?.id, session?.branchId]);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const profileDropdownRef = useRef(null);
 
@@ -225,6 +243,7 @@ export function BranchLayout() {
             {navItems.map(
               (item) => {
                 const IconComp = item.Icon;
+                const badgeCount = item.key === 'admin-chat' ? chatUnreadCount : 0;
                 return (
                   isMenuVisible(item) && (
                     <NavLink
@@ -232,11 +251,59 @@ export function BranchLayout() {
                       to={item.path}
                       onClick={closeMobileMenu}
                       className={({ isActive }) => `admin-nav-link ${isActive ? 'active' : ''}`}
+                      title={badgeCount > 0 ? `${item.label} (${badgeCount} unseen)` : item.label}
                     >
-                      <span className="admin-nav-icon">
+                      <span className="admin-nav-icon" style={{ position: 'relative' }}>
                         <IconComp size={16} strokeWidth={2} />
+                        {badgeCount > 0 && sidebarCollapsed && (
+                          <span
+                            style={{
+                              position: 'absolute',
+                              top: '-5px',
+                              right: '-6px',
+                              minWidth: '15px',
+                              height: '15px',
+                              padding: '0 3px',
+                              borderRadius: '999px',
+                              background: '#dc2626',
+                              color: '#ffffff',
+                              fontSize: '9.5px',
+                              fontWeight: 800,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              lineHeight: 1,
+                              boxShadow: '0 0 0 1.5px #ffffff',
+                            }}
+                          >
+                            {badgeCount > 99 ? '99+' : badgeCount}
+                          </span>
+                        )}
                       </span>
                       <span>{item.label}</span>
+                      {badgeCount > 0 && !sidebarCollapsed && (
+                        <span
+                          aria-label={`${badgeCount} unseen messages`}
+                          style={{
+                            marginLeft: 'auto',
+                            minWidth: '20px',
+                            height: '20px',
+                            padding: '0 6px',
+                            borderRadius: '999px',
+                            background: '#dc2626',
+                            color: '#ffffff',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            lineHeight: 1,
+                            boxShadow: '0 2px 6px rgba(220, 38, 38, 0.35)',
+                          }}
+                        >
+                          {badgeCount > 99 ? '99+' : badgeCount}
+                        </span>
+                      )}
                     </NavLink>
                   )
                 );

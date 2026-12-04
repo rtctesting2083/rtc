@@ -14886,12 +14886,21 @@ export async function onRequest(context) {
       ) {
         const chatSvc = await import('./services/AdminBranchChatService.js');
 
-        // 1. GET /api/chat/config?company_id=1
+        // 1. GET /api/chat/config?company_id=1[&branch_id=...&role=ADMIN|BRANCH]
         if (path === 'chat/config' && method === 'GET') {
           try {
             const cid = Number(url.searchParams.get('company_id') || 1);
+            const branchIdParam = url.searchParams.get('branch_id');
+            const roleParam = url.searchParams.get('role') || '';
             const config = await chatSvc.getChatConfig(db, cid);
-            return jsonResponse({ success: true, ...config, config });
+            let unreadSummary = {};
+            if (branchIdParam || roleParam) {
+              unreadSummary = await chatSvc.getChatUnreadSummary(db, cid, {
+                branchId: branchIdParam ? Number(branchIdParam) : null,
+                role: roleParam,
+              });
+            }
+            return jsonResponse({ success: true, ...config, ...unreadSummary, config });
           } catch (e) {
             return jsonResponse({ success: false, error: e?.message || 'Failed to load chat config' }, 400);
           }

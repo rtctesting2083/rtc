@@ -104,6 +104,7 @@ export function BranchChatPage() {
         const list = msgRes.messages || [];
         setMessages(list);
         lastMsgIdRef.current = list.length ? Number(list[list.length - 1].id) : 0;
+        window.dispatchEvent(new CustomEvent('rtc-chat-unread-updated', { detail: { role: 'BRANCH', unreadCount: 0 } }));
         scrollToBottom();
       }
     } finally {
@@ -147,6 +148,7 @@ export function BranchChatPage() {
             lastMsgIdRef.current = merged.length ? Number(merged[merged.length - 1].id) : lastMsgIdRef.current;
             return merged;
           });
+          window.dispatchEvent(new CustomEvent('rtc-chat-unread-updated', { detail: { role: 'BRANCH', unreadCount: 0 } }));
           scrollToBottom();
         }
       }
