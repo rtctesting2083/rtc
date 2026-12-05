@@ -28,7 +28,7 @@ import { AssignRiderModal } from '../../components/company/AssignRiderModal';
 import { NewShipmentModal } from '../../components/company/NewShipmentModal';
 import { RiderFormModal } from '../../components/company/RiderFormModal';
 import { VendorFormModal } from '../../components/company/VendorFormModal';
-import { isToday, awaitingReceiptConfirmation, fmtDate } from '../../utils/helpers';
+import { isToday, awaitingReceiptConfirmation, fmtDate, isShipmentVisibleToBranch } from '../../utils/helpers';
 import { ADVANCE_TO } from '../../utils/constants';
 import { d1Api } from '../../utils/d1Api';
 
@@ -126,9 +126,9 @@ export function BranchOverviewPage() {
   const greeting = getTimeGreeting();
   const managerName = staffUser ? staffUser.name : `${currentBranch.name} Manager`;
 
-  // Filter branch shipments
+  // Filter branch shipments (incoming inter-branch shipments appear only after being marked received)
   const branchShipments = shipments.filter(
-    (s) => s.branch_id === currentBranch.id || s.current_branch_id === currentBranch.id
+    (s) => isShipmentVisibleToBranch(s, currentBranch.id)
   );
 
   const totalActive = branchShipments.filter(

@@ -535,6 +535,49 @@ export function awaitingReceiptConfirmation(shipment) {
          !shipment.received_by_destination;
 }
 
+/**
+ * Whether an incoming inter-branch shipment has been confirmed as received at `branchId`.
+ * Shipments originated by `branchId` return true (they are outbound/local, not incoming transfers).
+ * Shipments from another branch return true ONLY after being explicitly marked received
+ * (`received_by_destination` or `received_branch_id === branchId`) or already locally processed.
+ */
+export function isIncomingShipmentReceivedAtBranch(shipment, branchId) {
+  if (!shipment || !branchId) return false;
+  const bId = Number(branchId);
+  if (Number(shipment.branch_id) === bId) return true;
+
+  const isAtThisBranch = Number(shipment.current_branch_id) === bId;
+  const explicitlyReceivedHere =
+    Number(shipment.received_branch_id) === bId ||
+    (isAtThisBranch && (shipment.received_by_destination === true || Number(shipment.received_by_destination) === 1));
+
+  if (explicitlyReceivedHere) return true;
+
+  // Preserve historical/already-processed local deliveries at this branch
+  const st = String(shipment.status || '').toLowerCase();
+  if (
+    isAtThisBranch &&
+    ['received_at_branch', 'at_branch', 'assigned', 'out_for_delivery', 'delivered', 'returned'].includes(st)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Whether a shipment should appear on `branchId`'s Shipments page & dashboard metrics:
+ * - Always visible to the origin branch (`branch_id === branchId`).
+ * - For a receiver branch (`branch_id !== branchId`), ONLY visible once marked as received
+ *   via the Received Shipment scan/receive workflow.
+ */
+export function isShipmentVisibleToBranch(shipment, branchId) {
+  if (!shipment || !branchId) return false;
+  const bId = Number(branchId);
+  if (Number(shipment.branch_id) === bId) return true;
+  return isIncomingShipmentReceivedAtBranch(shipment, bId);
+}
+
 export function canForwardShipment(shipment, branchId) {
   if (!shipment.destination_branch_id) return false;
   if (shipment.destination_branch_id === branchId) return false;

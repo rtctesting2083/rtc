@@ -9,7 +9,8 @@ import { AssignRiderModal } from '../../components/company/AssignRiderModal';
 import { ForwardShipmentModal } from '../../components/company/ForwardShipmentModal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { printShipmentLabel } from '../../utils/print';
-import { fmtMoney, fmtDate } from '../../utils/helpers';
+import { fmtMoney, fmtDate, isIncomingShipmentReceivedAtBranch } from '../../utils/helpers';
+import { d1Api } from '../../utils/d1Api';
 import { ADVANCE_TO } from '../../utils/constants';
 
 export function BranchReceivedShipmentsPage() {
@@ -24,6 +25,7 @@ export function BranchReceivedShipmentsPage() {
     receiveShipment,
     updateShipmentStatus,
     chargeSettings,
+    refreshData,
   } = useCompany();
 
   const { openModal, closeModal } = useModal();
@@ -58,17 +60,16 @@ export function BranchReceivedShipmentsPage() {
     })),
   ], [branchRiders]);
 
-  // All shipments received by this branch
+  // All shipments received by this branch (incoming inter-branch shipments appear only after being marked received)
   const receivedShipments = useMemo(() => {
     return (shipments || []).filter((s) => {
       const isAtThisBranch = Number(s.current_branch_id) === Number(currentBranch.id);
-      const wasReceivedHere =
-        Number(s.received_branch_id) === Number(currentBranch.id) ||
-        (isAtThisBranch && s.received_by_destination === true) ||
-        (isAtThisBranch && s.received_at);
+      const isReceivedHere = isIncomingShipmentReceivedAtBranch(s, currentBranch.id);
 
-      // Shipments physically at this branch that have been received
-      if (!isAtThisBranch && !wasReceivedHere) return false;
+      // Must belong at this branch AND (if arriving from another branch) be explicitly received
+      if ((!isAtThisBranch && Number(s.received_branch_id) !== Number(currentBranch.id)) || !isReceivedHere) {
+        return false;
+      }
       if (s.status === 'cancelled') return false;
 
       // Filter by client type
@@ -106,11 +107,12 @@ export function BranchReceivedShipmentsPage() {
   const allBranchReceived = useMemo(() => {
     return (shipments || []).filter((s) => {
       const isAtThisBranch = Number(s.current_branch_id) === Number(currentBranch.id);
-      const wasReceivedHere =
-        Number(s.received_branch_id) === Number(currentBranch.id) ||
-        (isAtThisBranch && s.received_by_destination === true) ||
-        (isAtThisBranch && s.received_at);
-      return (isAtThisBranch || wasReceivedHere) && s.status !== 'cancelled';
+      const isReceivedHere = isIncomingShipmentReceivedAtBranch(s, currentBranch.id);
+      return (
+        (isAtThisBranch || Number(s.received_branch_id) === Number(currentBranch.id)) &&
+        isReceivedHere &&
+        s.status !== 'cancelled'
+      );
     });
   }, [shipments, currentBranch.id]);
 
@@ -218,27 +220,59 @@ export function BranchReceivedShipmentsPage() {
   };
 
   // Quick Inbound Receiver Form
-  const handleQuickReceive = (e) => {
+  const handleQuickReceive = async (e) => {
     e.preventDefault();
-    if (!quickScanNumber.trim()) return;
-    const q = quickScanNumber.trim().toLowerCase();
+    const trimmed = quickScanNumber.trim();
+    if (!trimmed) return;
+    const q = trimmed.toLowerCase();
 
-    const match = (shipments || []).find(
-      (s) => s.tracking_number.toLowerCase() === q
+    let match = (shipments || []).find(
+      (s) => String(s.tracking_number || '').trim().toLowerCase() === q
     );
+
+    // Fallback to live D1 lookup if the parcel isn't in local state yet (e.g. newly forwarded or transit hub)
+    if (!match && typeof d1Api.getShipments === 'function') {
+      try {
+        const fetched = await d1Api.getShipments(company?.id || 1, { tracking_number: trimmed });
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          match =
+            fetched.find((s) => String(s.tracking_number || '').trim().toLowerCase() === q) ||
+            fetched[0];
+        }
+      } catch (err) {
+        console.warn('D1 tracking lookup during Quick Receive failed:', err);
+      }
+    }
 
     if (!match) {
       setScanMessage({
         type: 'error',
-        text: `No parcel found matching tracking number "${quickScanNumber}".`,
+        text: `No parcel found matching tracking number "${trimmed}".`,
       });
       return;
     }
 
-    receiveShipment(match.id, currentBranch.id);
+    const alreadyReceivedHere =
+      Number(match.branch_id) !== Number(currentBranch.id) &&
+      Number(match.current_branch_id) === Number(currentBranch.id) &&
+      (match.received_by_destination === true || Number(match.received_by_destination) === 1);
+
+    if (alreadyReceivedHere) {
+      setScanMessage({
+        type: 'success',
+        text: `Shipment ${match.tracking_number} is already marked as received at ${currentBranch.name}.`,
+      });
+      setQuickScanNumber('');
+      return;
+    }
+
+    await receiveShipment(match.id, currentBranch.id);
+    if (typeof refreshData === 'function') {
+      refreshData();
+    }
     setScanMessage({
       type: 'success',
-      text: `✓ Shipment ${match.tracking_number} successfully received into ${currentBranch.name}!`,
+      text: `✓ Shipment ${match.tracking_number} successfully received into ${currentBranch.name}! It is now visible in Shipments.`,
     });
     setQuickScanNumber('');
   };

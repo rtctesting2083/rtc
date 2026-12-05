@@ -16,6 +16,7 @@ import {
   needsBranchTransfer,
   awaitingReceiptConfirmation,
   canForwardShipment,
+  isShipmentVisibleToBranch,
 } from '../../utils/helpers';
 import { ADVANCE_TO } from '../../utils/constants';
 import { d1Api } from '../../utils/d1Api';
@@ -120,9 +121,8 @@ export function BranchShipmentsPage() {
   const branchShipments = useMemo(() => {
     if (!currentBranch?.id) return [];
     return (shipments || []).filter((s) => {
-      // Physically at branch or originated by branch
-      const isHere = s.current_branch_id === currentBranch.id || s.branch_id === currentBranch.id;
-      if (!isHere) return false;
+      // Originated by this branch OR incoming from another branch that has been marked received here
+      if (!isShipmentVisibleToBranch(s, currentBranch.id)) return false;
 
       if (clientTypeFilter === 'vendor' && !s.customer_id) return false;
       if (clientTypeFilter === 'walk_in' && s.customer_id) return false;
@@ -333,7 +333,7 @@ export function BranchShipmentsPage() {
   // ── Compute 4 Metric Summary Cards matching Riders Page ──
   const branchOrderMetrics = useMemo(() => {
     const list = (shipments || []).filter(
-      (s) => s.branch_id === currentBranch?.id || s.destination_branch_id === currentBranch?.id || s.current_branch_id === currentBranch?.id
+      (s) => isShipmentVisibleToBranch(s, currentBranch?.id)
     );
     const total = list.length;
     let delivered = 0;
@@ -458,7 +458,7 @@ export function BranchShipmentsPage() {
 
   const readyToReceiveCount = useMemo(() => {
     return (shipments || []).filter(
-      (s) => (s.current_branch_id === currentBranch.id || s.branch_id === currentBranch.id) && s.status === 'picked_up'
+      (s) => isShipmentVisibleToBranch(s, currentBranch.id) && s.status === 'picked_up'
     ).length;
   }, [shipments, currentBranch.id]);
 

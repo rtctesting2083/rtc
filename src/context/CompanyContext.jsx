@@ -902,14 +902,25 @@ export function CompanyProvider({ children }) {
 
   const receiveShipment = (shipmentId, branchId) => {
     const now = new Date().toISOString();
+    const targetBranch = branchId ? (data?.branches || []).find((b) => Number(b.id) === Number(branchId)) : null;
+    const bName = targetBranch?.name || '';
+    const existingShipment = (data?.shipments || []).find((s) => Number(s.id) === Number(shipmentId));
+    const computeNextStatus = (st) =>
+      ['in_transit', 'pending', 'picked_up'].includes(String(st || '').toLowerCase())
+        ? 'received_at_branch'
+        : st || 'received_at_branch';
+    const nextStatusForD1 = existingShipment ? computeNextStatus(existingShipment.status) : 'received_at_branch';
+
     updateData((prev) => {
-      const bObj = branchId ? (prev.branches || []).find((b) => b.id === Number(branchId)) : null;
+      const bObj = branchId ? (prev.branches || []).find((b) => Number(b.id) === Number(branchId)) : null;
       return {
         ...prev,
         shipments: prev.shipments.map((s) => {
-          if (s.id !== Number(shipmentId)) return s;
+          if (Number(s.id) !== Number(shipmentId)) return s;
+          const nextStatus = computeNextStatus(s.status);
           return {
             ...s,
+            status: nextStatus,
             received_by_destination: true,
             received_at: s.received_at || now,
             received_branch_id: branchId ? Number(branchId) : s.current_branch_id,
@@ -918,7 +929,7 @@ export function CompanyProvider({ children }) {
             tracking_events: [
               ...(s.tracking_events || []),
               {
-                status: s.status,
+                status: nextStatus,
                 location: bObj ? bObj.name : null,
                 notes: `Received at branch ${bObj ? bObj.name : ''}. Ready for last-mile processing / delivery.`,
                 at: now,
@@ -929,13 +940,19 @@ export function CompanyProvider({ children }) {
       };
     });
     if (companyId) {
-      d1Api.updateShipment(shipmentId, {
+      const payload = {
         received_by_destination: 1,
         current_branch_id: branchId ? Number(branchId) : undefined,
-      }).catch((err) => {
+        status: nextStatusForD1,
+        location: bName || undefined,
+        notes: `Received at branch ${bName}. Ready for last-mile processing / delivery.`,
+      };
+      return d1Api.updateShipment(shipmentId, payload).catch((err) => {
         console.warn('Failed to receive shipment on D1:', err);
+        return null;
       });
     }
+    return Promise.resolve(null);
   };
 
   const setCustomStatus = (shipmentId, customStatusKey) => {
