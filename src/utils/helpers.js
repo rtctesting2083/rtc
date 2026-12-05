@@ -524,15 +524,21 @@ export function fromDatetimeLocalValue(value) {
 }
 
 export function needsBranchTransfer(shipment) {
-  return shipment.destination_branch_id &&
-         shipment.current_branch_id &&
-         shipment.destination_branch_id !== shipment.current_branch_id;
+  return Boolean(
+    shipment &&
+    shipment.destination_branch_id &&
+    shipment.current_branch_id &&
+    Number(shipment.destination_branch_id) !== Number(shipment.current_branch_id)
+  );
 }
 
 export function awaitingReceiptConfirmation(shipment) {
-  return shipment.destination_branch_id &&
-         shipment.current_branch_id === shipment.destination_branch_id &&
-         !shipment.received_by_destination;
+  return Boolean(
+    shipment &&
+    shipment.current_branch_id &&
+    Number(shipment.current_branch_id) !== Number(shipment.branch_id) &&
+    !shipment.received_by_destination
+  );
 }
 
 /**
@@ -597,8 +603,9 @@ export function getLatestTrackingSummary(shipment) {
 }
 
 export function canForwardShipment(shipment, branchId) {
+  if (!shipment || !branchId) return false;
   if (!shipment.destination_branch_id) return false;
-  if (shipment.destination_branch_id === branchId) return false;
+  if (Number(shipment.destination_branch_id) === Number(branchId)) return false;
   return (
     Number(shipment.current_branch_id) === Number(branchId) &&
     ['pending', 'in_transit', 'failed', 'received_at_branch', 'at_branch', 'arrived_at_destination'].includes(shipment.status)

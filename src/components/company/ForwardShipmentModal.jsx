@@ -1,25 +1,55 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { addressSummary } from '../../utils/helpers';
 import { SearchableBranchFilter } from '../common/SearchableBranchFilter';
 
 export function ForwardShipmentModal({ shipmentIds = [], currentBranchId = null, onDone = null }) {
-  const { branches, forwardToBranch, bulkForwardToBranch, findBranch } = useCompany();
+  const { branches, shipments, forwardToBranch, bulkForwardToBranch, findBranch } = useCompany();
   const { closeModal } = useModal();
 
-  const destinationOptions = (branches || []).filter(
-    (b) => b && b.id !== Number(currentBranchId) && b.status !== 'inactive' && b.status !== 'disabled'
+  const destinationOptions = useMemo(
+    () =>
+      (branches || []).filter(
+        (b) => b && Number(b.id) !== Number(currentBranchId) && b.status !== 'inactive' && b.status !== 'disabled'
+      ),
+    [branches, currentBranchId]
   );
-  const [destBranchId, setDestBranchId] = useState(destinationOptions[0]?.id || '');
+
+  // Inspect the first selected shipment so we can display and preserve its true Final Destination
+  const primaryShipment = useMemo(() => {
+    if (!shipmentIds.length) return null;
+    return (shipments || []).find((s) => Number(s.id) === Number(shipmentIds[0])) || null;
+  }, [shipments, shipmentIds]);
+
+  const finalDestBranch = primaryShipment?.destination_branch_id
+    ? findBranch(primaryShipment.destination_branch_id)
+    : null;
+
+  // Pre-select the shipment's final destination branch if available in options; operator can also choose any transit hub
+  const defaultNextId = useMemo(() => {
+    if (
+      primaryShipment?.destination_branch_id &&
+      destinationOptions.some((b) => Number(b.id) === Number(primaryShipment.destination_branch_id))
+    ) {
+      return Number(primaryShipment.destination_branch_id);
+    }
+    return destinationOptions[0]?.id || '';
+  }, [primaryShipment?.destination_branch_id, destinationOptions]);
+
+  const [destBranchId, setDestBranchId] = useState(defaultNextId);
   const [error, setError] = useState('');
 
-  const selectedDest = destBranchId ? findBranch(destBranchId) : null;
+  const selectedNext = destBranchId ? findBranch(destBranchId) : null;
+  const isRoutingViaTransit =
+    finalDestBranch &&
+    selectedNext &&
+    Number(selectedNext.id) !== Number(finalDestBranch.id);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!destBranchId) {
-      setError('Please choose a destination branch.');
+      setError('Please choose a branch to forward this shipment to.');
       return;
     }
 
@@ -46,29 +76,67 @@ export function ForwardShipmentModal({ shipmentIds = [], currentBranchId = null,
 
   return (
     <form onSubmit={handleSubmit}>
-      <p style={{ margin: '0 0 14px', fontSize: '13px' }}>
-        Forwarding <b>{shipmentIds.length}</b> shipment{shipmentIds.length > 1 ? 's' : ''} to destination branch:
+      <p style={{ margin: '0 0 12px', fontSize: '13px' }}>
+        Forwarding <b>{shipmentIds.length}</b> shipment{shipmentIds.length > 1 ? 's' : ''} to next branch (transit hub or final destination):
       </p>
+
+      {finalDestBranch && (
+        <div
+          style={{
+            marginBottom: '12px',
+            padding: '9px 12px',
+            borderRadius: '8px',
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            fontSize: '12px',
+            color: '#1e3a8a',
+            lineHeight: 1.45,
+          }}
+        >
+          <div>
+            <strong>Final Destination Branch:</strong> {finalDestBranch.name}
+          </div>
+          <div style={{ fontSize: '11px', color: '#3b82f6', marginTop: '2px' }}>
+            Routing via a transit hub only updates the current hub &amp; tracking status — the final destination on the order and printed label will stay unchanged.
+          </div>
+        </div>
+      )}
 
       <div style={{ marginBottom: '12px' }}>
         <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-          Destination Branch *
+          Next Hop Branch (Transit Hub or Destination) *
         </label>
         <SearchableBranchFilter
           value={destBranchId}
           onChange={(val) => setDestBranchId(val)}
           branches={destinationOptions}
           showAllOption={false}
-          placeholder="Search destination branch..."
+          placeholder="Search transit or destination branch..."
           height="36px"
           required
         />
       </div>
 
-      {selectedDest && (
+      {isRoutingViaTransit && (
+        <div
+          style={{
+            marginTop: '8px',
+            padding: '8px 11px',
+            borderRadius: '8px',
+            background: '#fef3c7',
+            border: '1px solid #fde68a',
+            fontSize: '11.5px',
+            color: '#92400e',
+          }}
+        >
+          <strong>Transit Route:</strong> Parcel will be routed through <b>{selectedNext.name}</b> toward final destination <b>{finalDestBranch.name}</b>.
+        </div>
+      )}
+
+      {selectedNext && (
         <div className="coverage-areas-box" style={{ marginTop: '8px' }}>
-          <strong>{selectedDest.name} Coverage:</strong>{' '}
-          {selectedDest.address ? addressSummary(selectedDest.address) : 'Local branch area.'}
+          <strong>{selectedNext.name} Coverage:</strong>{' '}
+          {selectedNext.address ? addressSummary(selectedNext.address) : selectedNext.district || 'Local branch area.'}
         </div>
       )}
 
@@ -76,7 +144,7 @@ export function ForwardShipmentModal({ shipmentIds = [], currentBranchId = null,
 
       <div className="row-actions" style={{ marginTop: '14px' }}>
         <button type="submit" className="btn-primary">
-          Forward Shipment
+          {isRoutingViaTransit ? 'Route via Transit Hub' : 'Forward Shipment'}
         </button>
         <button type="button" className="btn-secondary" onClick={closeModal}>
           Cancel

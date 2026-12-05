@@ -253,7 +253,11 @@ export function BranchReceivedShipmentsPage() {
     }
 
     const matchStatus = String(match.status || '').toLowerCase();
-    const needsStatusPromotion = ['in_transit', 'pending', 'picked_up', 'dispatched', ''].includes(matchStatus);
+    const isFinalDestForMatch =
+      !match.destination_branch_id || Number(match.destination_branch_id) === Number(currentBranch.id);
+    const needsStatusPromotion = isFinalDestForMatch
+      ? ['in_transit', 'pending', 'picked_up', 'dispatched', 'received_at_branch', ''].includes(matchStatus)
+      : ['in_transit', 'pending', 'picked_up', 'dispatched', ''].includes(matchStatus);
     const alreadyReceivedHere =
       Number(match.branch_id) !== Number(currentBranch.id) &&
       Number(match.current_branch_id) === Number(currentBranch.id) &&
@@ -663,6 +667,15 @@ export function BranchReceivedShipmentsPage() {
                     </div>
                   </td>
                   <td>
+                    {s.destination_branch_id && Number(s.destination_branch_id) !== Number(currentBranch.id) && (() => {
+                      const destB = findBranch(s.destination_branch_id);
+                      if (!destB) return null;
+                      return (
+                        <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 700, marginBottom: '2px' }}>
+                          ➔ Final Dest: {destB.name}
+                        </div>
+                      );
+                    })()}
                     <div>
                       <b>{s.receiver_name}</b> {s.receiver_phone ? `(${s.receiver_phone})` : ''}
                     </div>

@@ -1989,21 +1989,42 @@ export const d1Api = {
     }
   },
 
-  // Forward shipment to another branch in D1
-  forwardShipment: async (shipmentId, destBranchId, branchName = '') => {
+  // Forward shipment to next branch (transit hub or final destination) in D1
+  // IMPORTANT: Never overwrite the shipment's final destination_branch_id when routing via a transit hub!
+  forwardShipment: async (shipmentId, nextBranchId, branchName = '', options = {}) => {
     try {
+      const nextId = Number(nextBranchId);
+      const finalDestId = options?.finalDestId ? Number(options.finalDestId) : null;
+      const finalDestName = options?.finalDestName || '';
+      const isTransitHop = Boolean(finalDestId && finalDestId !== nextId);
+      const forwardNote = isTransitHop
+        ? `Forwarded via transit hub ${branchName || nextId} toward destination ${finalDestName || `Branch #${finalDestId}`} — in transit.`
+        : `Forwarded to destination branch ${branchName || nextId} — in transit.`;
+
+      const payload = {
+        id: Number(shipmentId),
+        current_branch_id: nextId,
+        received_by_destination: false,
+        courier_id: null,
+        status: 'in_transit',
+        location: branchName || null,
+        notes: forwardNote,
+        event: {
+          status: 'in_transit',
+          location: branchName || null,
+          notes: forwardNote,
+        },
+      };
+
+      // Only set destination_branch_id if the shipment did not already have a final destination
+      if (!finalDestId) {
+        payload.destination_branch_id = nextId;
+      }
+
       const res = await fetch(`/api/shipments/${shipmentId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: Number(shipmentId),
-          destination_branch_id: Number(destBranchId),
-          current_branch_id: Number(destBranchId),
-          received_by_destination: false,
-          courier_id: null,
-          status: 'in_transit',
-          notes: `Forwarded to branch ${branchName || destBranchId} — in transit.`,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) return null;
       return await res.json();

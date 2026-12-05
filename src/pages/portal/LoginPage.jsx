@@ -389,14 +389,25 @@ export function LoginPage({ defaultTab = 'login' }) {
 
   const getMilestoneSteps = (order) => {
     const status = (order?.status || 'pending').toLowerCase().trim();
+    const rawEvents = Array.isArray(order?.tracking_events) ? order.tracking_events : [];
+    const hasTransitHistory = rawEvents.some((ev) => {
+      const st = String(ev?.status || '').toLowerCase().trim();
+      const note = String(ev?.notes || '').toLowerCase();
+      return st === 'in_transit' || st === 'dispatched' || st === 'arrived_at_destination' || note.includes('transit hub');
+    });
+    const atDifferentBranch =
+      order?.branch_id &&
+      order?.current_branch_id &&
+      Number(order.branch_id) !== Number(order.current_branch_id);
+
     let currentStep = 1;
-    if (status === 'picked_up' || status === 'received_at_branch' || status === 'assigned' || status === 'at_origin_hub') currentStep = 2;
+    if (status === 'received_at_branch' && (hasTransitHistory || atDifferentBranch)) currentStep = 3;
+    else if (status === 'picked_up' || status === 'received_at_branch' || status === 'assigned' || status === 'at_origin_hub') currentStep = 2;
     else if (status === 'in_transit' || status === 'dispatched' || status === 'reached_destination' || status === 'at_hub' || status === 'arrived_at_destination') currentStep = 3;
     else if (status === 'out_for_delivery') currentStep = 4;
     else if (status === 'delivered') currentStep = 5;
     else if (status === 'cancelled' || status === 'returned') currentStep = -1;
 
-    const rawEvents = Array.isArray(order?.tracking_events) ? order.tracking_events : [];
     const hasCarrierEvents = rawEvents.some((ev) => ev && ev.source === 'carrier_tracking');
 
     // If authoritative carrier_tracking events exist, ignore conflicting stale manual status clicks

@@ -824,29 +824,48 @@ export function CompanyProvider({ children }) {
     }
   };
 
-  const forwardToBranch = (shipmentId, destBranchId) => {
+  const forwardToBranch = (shipmentId, nextBranchId) => {
     const now = new Date().toISOString();
-    let destBranchName = '';
+    const nextId = Number(nextBranchId);
+    const existingShipment = (data?.shipments || []).find((s) => Number(s.id) === Number(shipmentId));
+    const nextB = (data?.branches || []).find((b) => Number(b.id) === nextId);
+    const nextBranchName = nextB ? nextB.name : '';
+    const preservedDestId = existingShipment?.destination_branch_id
+      ? Number(existingShipment.destination_branch_id)
+      : null;
+    const finalDestObj = preservedDestId
+      ? (data?.branches || []).find((b) => Number(b.id) === preservedDestId)
+      : null;
+    const finalDestName = finalDestObj ? finalDestObj.name : '';
+
     updateData((prev) => {
-      const destB = (prev.branches || []).find((b) => b.id === Number(destBranchId));
-      if (destB) destBranchName = destB.name;
+      const targetB = (prev.branches || []).find((b) => Number(b.id) === nextId);
+      const tName = targetB ? targetB.name : String(nextId);
       return {
         ...prev,
         shipments: prev.shipments.map((s) => {
-          if (s.id !== Number(shipmentId)) return s;
+          if (Number(s.id) !== Number(shipmentId)) return s;
+          const finalDestId = s.destination_branch_id ? Number(s.destination_branch_id) : nextId;
+          const destObj = (prev.branches || []).find((b) => Number(b.id) === finalDestId);
+          const isTransitHop = finalDestId !== nextId;
+          const noteText = isTransitHop
+            ? `Forwarded via transit hub ${tName} toward destination ${destObj ? destObj.name : finalDestId} — in transit.`
+            : `Forwarded to destination branch ${tName} — in transit.`;
           return {
             ...s,
-            destination_branch_id: Number(destBranchId),
-            current_branch_id: Number(destBranchId),
+            // Preserve the original final destination branch when routing via an intermediate transit hub
+            destination_branch_id: finalDestId,
+            current_branch_id: nextId,
             received_by_destination: false,
+            received_branch_id: null,
             courier_id: null,
             status: 'in_transit',
             tracking_events: [
               ...(s.tracking_events || []),
               {
                 status: 'in_transit',
-                location: destB ? destB.name : null,
-                notes: `Forwarded to branch ${destB ? destB.name : destBranchId} — in transit.`,
+                location: targetB ? targetB.name : null,
+                notes: noteText,
                 at: now,
               },
             ],
@@ -855,36 +874,53 @@ export function CompanyProvider({ children }) {
       };
     });
     if (companyId) {
-      d1Api.forwardShipment(shipmentId, destBranchId, destBranchName).catch((err) => {
-        console.warn('Failed to forward shipment on D1:', err);
-      });
+      d1Api
+        .forwardShipment(shipmentId, nextId, nextBranchName, {
+          finalDestId: preservedDestId,
+          finalDestName,
+        })
+        .catch((err) => {
+          console.warn('Failed to forward shipment on D1:', err);
+        });
     }
   };
 
-  const bulkForwardToBranch = (shipmentIds, destBranchId) => {
+  const bulkForwardToBranch = (shipmentIds, nextBranchId) => {
     const ids = shipmentIds.map(Number);
     const now = new Date().toISOString();
-    let destBranchName = '';
+    const nextId = Number(nextBranchId);
+    const nextB = (data?.branches || []).find((b) => Number(b.id) === nextId);
+    const nextBranchName = nextB ? nextB.name : '';
+    const existingMap = new Map((data?.shipments || []).map((s) => [Number(s.id), s]));
+
     updateData((prev) => {
-      const destB = (prev.branches || []).find((b) => b.id === Number(destBranchId));
-      if (destB) destBranchName = destB.name;
+      const targetB = (prev.branches || []).find((b) => Number(b.id) === nextId);
+      const tName = targetB ? targetB.name : String(nextId);
       return {
         ...prev,
         shipments: prev.shipments.map((s) => {
-          if (!ids.includes(s.id)) return s;
+          if (!ids.includes(Number(s.id))) return s;
+          const finalDestId = s.destination_branch_id ? Number(s.destination_branch_id) : nextId;
+          const destObj = (prev.branches || []).find((b) => Number(b.id) === finalDestId);
+          const isTransitHop = finalDestId !== nextId;
+          const noteText = isTransitHop
+            ? `Forwarded via transit hub ${tName} toward destination ${destObj ? destObj.name : finalDestId} — in transit.`
+            : `Forwarded to destination branch ${tName} — in transit.`;
           return {
             ...s,
-            destination_branch_id: Number(destBranchId),
-            current_branch_id: Number(destBranchId),
+            // Preserve the original final destination branch when routing via an intermediate transit hub
+            destination_branch_id: finalDestId,
+            current_branch_id: nextId,
             received_by_destination: false,
+            received_branch_id: null,
             courier_id: null,
             status: 'in_transit',
             tracking_events: [
               ...(s.tracking_events || []),
               {
                 status: 'in_transit',
-                location: destB ? destB.name : null,
-                notes: `Forwarded to branch ${destB ? destB.name : destBranchId} — in transit.`,
+                location: targetB ? targetB.name : null,
+                notes: noteText,
                 at: now,
               },
             ],
@@ -894,9 +930,19 @@ export function CompanyProvider({ children }) {
     });
     if (companyId) {
       ids.forEach((sId) => {
-        d1Api.forwardShipment(sId, destBranchId, destBranchName).catch((err) => {
-          console.warn('Failed to forward shipment on D1:', err);
-        });
+        const sObj = existingMap.get(sId);
+        const preservedDestId = sObj?.destination_branch_id ? Number(sObj.destination_branch_id) : null;
+        const destObj = preservedDestId
+          ? (data?.branches || []).find((b) => Number(b.id) === preservedDestId)
+          : null;
+        d1Api
+          .forwardShipment(sId, nextId, nextBranchName, {
+            finalDestId: preservedDestId,
+            finalDestName: destObj ? destObj.name : '',
+          })
+          .catch((err) => {
+            console.warn('Failed to forward shipment on D1:', err);
+          });
       });
     }
   };
@@ -909,24 +955,41 @@ export function CompanyProvider({ children }) {
     const existingShipment =
       (data?.shipments || []).find((s) => Number(s.id) === Number(shipmentId)) || shipmentSnapshot || null;
 
-    const computeNextStatus = (sObj) => {
+    const getReceiptDetails = (sObj, branchesList, resolvedBranchName) => {
       const st = String(sObj?.status || '').toLowerCase();
       const isFromAnotherBranch = bIdNum && sObj?.branch_id && Number(sObj.branch_id) !== bIdNum;
-      if (['delivered', 'out_for_delivery', 'cancelled', 'returned'].includes(st)) {
-        return sObj.status;
+      const finalDestId = sObj?.destination_branch_id ? Number(sObj.destination_branch_id) : null;
+      const isFinalDest = !finalDestId || finalDestId === bIdNum;
+      const finalDestBranch = finalDestId
+        ? (branchesList || []).find((b) => Number(b.id) === finalDestId)
+        : null;
+
+      let nextStatus = sObj?.status || 'received_at_branch';
+      if (!['delivered', 'out_for_delivery', 'cancelled', 'returned'].includes(st)) {
+        if (isFromAnotherBranch && isFinalDest) {
+          nextStatus = 'arrived_at_destination';
+        } else if (isFromAnotherBranch && !isFinalDest) {
+          nextStatus = 'received_at_branch';
+        } else if (['in_transit', 'pending', 'picked_up', ''].includes(st)) {
+          nextStatus = 'received_at_branch';
+        }
       }
-      if (isFromAnotherBranch) {
-        return 'arrived_at_destination';
+
+      let noteText = `Received at branch ${resolvedBranchName}. Ready for hub dispatch or delivery.`;
+      if (isFromAnotherBranch && isFinalDest) {
+        noteText = `Received at destination branch ${resolvedBranchName}. Ready for last-mile delivery.`;
+      } else if (isFromAnotherBranch && !isFinalDest) {
+        noteText = `Received at transit hub ${resolvedBranchName} (en route to ${finalDestBranch?.name || `Branch #${finalDestId}`}).`;
       }
-      return ['in_transit', 'pending', 'picked_up', ''].includes(st) ? 'received_at_branch' : sObj.status;
+
+      return { nextStatus, noteText };
     };
 
-    const nextStatusForD1 = existingShipment ? computeNextStatus(existingShipment) : 'arrived_at_destination';
-    const isInterBranch =
-      bIdNum && existingShipment?.branch_id && Number(existingShipment.branch_id) !== bIdNum;
-    const receiptNote = isInterBranch
-      ? `Received at destination branch ${bName}. Ready for last-mile delivery.`
-      : `Received at branch ${bName}. Ready for hub dispatch or delivery.`;
+    const { nextStatus: nextStatusForD1, noteText: receiptNote } = getReceiptDetails(
+      existingShipment,
+      data?.branches || [],
+      bName
+    );
 
     updateData((prev) => {
       const bObj = bIdNum ? (prev.branches || []).find((b) => Number(b.id) === bIdNum) : null;
@@ -935,11 +998,7 @@ export function CompanyProvider({ children }) {
       const existsInState = prevShipments.some((s) => Number(s.id) === Number(shipmentId));
 
       const applyReceipt = (s) => {
-        const nextStatus = computeNextStatus(s);
-        const interBranch = bIdNum && s.branch_id && Number(s.branch_id) !== bIdNum;
-        const noteText = interBranch
-          ? `Received at destination branch ${resolvedName}. Ready for last-mile delivery.`
-          : `Received at branch ${resolvedName}. Ready for hub dispatch or delivery.`;
+        const { nextStatus, noteText } = getReceiptDetails(s, prev.branches || [], resolvedName);
         return {
           ...s,
           status: nextStatus,

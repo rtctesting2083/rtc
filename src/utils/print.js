@@ -13,29 +13,53 @@ export function printShipmentLabel(shipment, company, customer, originBranch, de
   const qrSvg = renderQrSvg(trackingNumber, 4, 1);
   const barcodeSvg = renderBarcodeSvg(trackingNumber, { height: 48, barWidth: 1.8 });
 
-  // 1. Origin & Destination Info
-  const originCode = originBranch?.code || 'BTL';
+  // 1. Origin & Destination Info (always reflects original sender branch -> final destination branch)
+  const extractShortBranchLabel = (branchObj, fallback = 'HQ') => {
+    if (!branchObj) return fallback;
+    if (branchObj.code) return branchObj.code;
+    const rawName = String(branchObj.name || '').trim();
+    if (rawName) {
+      // e.g. "Sandhikharka Municipality Branch ( Arghakhanchi )" -> "Sandhikharka"
+      const short = rawName
+        .replace(/\s*\([^)]*\)\s*/g, '')
+        .replace(/\b(Sub-Metropolitan|Metropolitan|Rural Municipality|Municipality|Branch|Hub|Office)\b/gi, '')
+        .trim();
+      if (short) return short;
+    }
+    return branchObj.district || branchObj.branch_code || fallback;
+  };
+  const originCode = extractShortBranchLabel(originBranch, shipment.origin_branch_name || 'HQ');
   const destName = destBranch?.name || shipment.dest_branch_name || 'Destination Hub';
 
   // 2. Shipping Zone (e.g. Zone D in screenshot)
-  const destText = `${destName} ${shipment.delivery_address || ''}`;
+  const destText = `${destName} ${destBranch?.district || ''} ${shipment.delivery_address || ''}`;
   const matchedZone = detectShippingZone(destText, options?.chargeSettings || options?.deliveryChargeSettings);
   const zoneLetter = options?.zoneId || matchedZone?.id || 'D';
 
   // 3. Sender Info
   const senderName = shipment.sender_name || customer?.name || company?.name || 'R.T.C. Courier Pvt. Ltd.';
   const senderPhone = shipment.sender_phone || customer?.phone || '9847060846';
-  const senderCity = originBranch?.address?.district || originBranch?.address?.city || 'Butwal';
-  const senderAddress = shipment.pickup_address || originBranch?.name || 'Butwal';
+  const senderCity =
+    originBranch?.district ||
+    originBranch?.city ||
+    originBranch?.address?.district ||
+    originBranch?.address?.city ||
+    originBranch?.province ||
+    '';
+  const senderAddress = shipment.pickup_address || originBranch?.name || '';
 
   // 4. Receiver Info
   const receiverName = shipment.receiver_name || 'Customer';
   const receiverPhone = shipment.receiver_phone || '—';
   
-  // Extract receiver district and address lines
-  let receiverDistrict = 'Kathmandu';
-  if (destBranch?.address?.district) {
+  // Extract receiver district and address lines (prefer actual final destination branch district)
+  let receiverDistrict = '';
+  if (destBranch?.district) {
+    receiverDistrict = destBranch.district;
+  } else if (destBranch?.address?.district) {
     receiverDistrict = destBranch.address.district;
+  } else if (destBranch?.city || destBranch?.address?.city) {
+    receiverDistrict = destBranch.city || destBranch.address.city;
   } else if (shipment.delivery_address) {
     const parts = shipment.delivery_address.split(',').map((p) => p.trim());
     if (parts.length > 1) {
