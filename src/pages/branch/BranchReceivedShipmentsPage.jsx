@@ -252,10 +252,13 @@ export function BranchReceivedShipmentsPage() {
       return;
     }
 
+    const matchStatus = String(match.status || '').toLowerCase();
+    const needsStatusPromotion = ['in_transit', 'pending', 'picked_up', 'dispatched', ''].includes(matchStatus);
     const alreadyReceivedHere =
       Number(match.branch_id) !== Number(currentBranch.id) &&
       Number(match.current_branch_id) === Number(currentBranch.id) &&
-      (match.received_by_destination === true || Number(match.received_by_destination) === 1);
+      (match.received_by_destination === true || Number(match.received_by_destination) === 1) &&
+      !needsStatusPromotion;
 
     if (alreadyReceivedHere) {
       setScanMessage({

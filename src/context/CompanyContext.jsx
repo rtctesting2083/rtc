@@ -567,8 +567,9 @@ export function CompanyProvider({ children }) {
   const chargeSettings = () => data?.deliveryChargeSettings || defaultDeliveryChargeSettings();
 
   const shipmentStatusSettingFor = (status) => {
-    const defaultSettings = data?.shipmentStatusSettings || defaultShipmentStatusSettings();
-    return defaultSettings[status] || findCustomStatus(status);
+    const defaults = defaultShipmentStatusSettings();
+    const savedSettings = data?.shipmentStatusSettings || {};
+    return savedSettings[status] || defaults[status] || findCustomStatus(status);
   };
 
   const shipmentStatusLabel = (status) => {
