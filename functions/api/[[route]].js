@@ -9375,7 +9375,21 @@ export async function onRequest(context) {
           const client_type = body.client_type !== undefined ? body.client_type : (current.client_type || (customer_id ? 'vendor' : 'walk_in'));
           const branch_id = body.branch_id !== undefined ? (body.branch_id ? Number(body.branch_id) : null) : current.branch_id;
           const current_branch_id = body.current_branch_id !== undefined ? (body.current_branch_id ? Number(body.current_branch_id) : null) : current.current_branch_id;
-          const destination_branch_id = body.destination_branch_id !== undefined ? (body.destination_branch_id ? Number(body.destination_branch_id) : null) : current.destination_branch_id;
+          // Server-side permanent safeguard: forwarding a shipment in transit to an intermediate hub
+          // must never overwrite an existing final destination_branch_id unless explicitly requested.
+          const isTransitForwardOverwrite =
+            String(body.status || '').toLowerCase() === 'in_transit' &&
+            body.current_branch_id &&
+            body.destination_branch_id &&
+            Number(body.destination_branch_id) === Number(body.current_branch_id) &&
+            current.destination_branch_id &&
+            Number(current.destination_branch_id) !== Number(body.destination_branch_id) &&
+            !body.allow_destination_change;
+          const destination_branch_id = isTransitForwardOverwrite
+            ? current.destination_branch_id
+            : body.destination_branch_id !== undefined
+              ? (body.destination_branch_id ? Number(body.destination_branch_id) : null)
+              : current.destination_branch_id;
           const received_by_destination = body.received_by_destination !== undefined ? (body.received_by_destination ? 1 : 0) : (current.received_by_destination ?? 1);
           const courier_id = body.courier_id !== undefined ? (body.courier_id ? Number(body.courier_id) : null) : current.courier_id;
 
