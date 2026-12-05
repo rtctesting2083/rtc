@@ -8535,11 +8535,11 @@ export async function onRequest(context) {
           ? (latestDeliveredEv?.at || normalizeTrackTs(s.delivered_at) || null)
           : null;
 
-        // Branch name lookups
+        // Branch name lookups (branches table uses name, district, province — no city column)
         let originBranchName = s.origin_branch_name || 'Central Hub';
         if (s.branch_id) {
           try {
-            const b = await db.prepare('SELECT name, city FROM branches WHERE id = ?').bind(s.branch_id).first();
+            const b = await db.prepare('SELECT name, district FROM branches WHERE id = ?').bind(s.branch_id).first();
             if (b?.name) originBranchName = b.name;
           } catch (e) {}
         }
@@ -8547,8 +8547,16 @@ export async function onRequest(context) {
         let destBranchName = s.destination_hub || s.dest_branch_name || 'Destination Branch';
         if (s.destination_branch_id) {
           try {
-            const dbRow = await db.prepare('SELECT name, city FROM branches WHERE id = ?').bind(s.destination_branch_id).first();
+            const dbRow = await db.prepare('SELECT name, district FROM branches WHERE id = ?').bind(s.destination_branch_id).first();
             if (dbRow?.name) destBranchName = dbRow.name;
+          } catch (e) {}
+        }
+
+        let currentBranchName = null;
+        if (s.current_branch_id) {
+          try {
+            const cbRow = await db.prepare('SELECT name, district FROM branches WHERE id = ?').bind(s.current_branch_id).first();
+            if (cbRow?.name) currentBranchName = cbRow.name;
           } catch (e) {}
         }
 
@@ -8611,7 +8619,11 @@ export async function onRequest(context) {
             destination_city: s.destination_city || s.receiver_district,
             receiver_address: resolvedDeliveryAddress,
             delivery_address: resolvedDeliveryAddress,
+            branch_id: s.branch_id || null,
+            current_branch_id: s.current_branch_id || null,
+            destination_branch_id: s.destination_branch_id || null,
             origin_branch_name: originBranchName,
+            current_branch_name: currentBranchName,
             destination_branch_name: destBranchName,
             rider_name: riderName,
             rider_phone_masked: riderPhone ? mask(riderPhone) : null,
