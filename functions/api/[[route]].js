@@ -9333,7 +9333,18 @@ export async function onRequest(context) {
           let newStatus = body.status !== undefined ? body.status : current.status;
           let deliveredAt = current.delivered_at;
 
-          if (body.status && body.status !== current.status) {
+          if (body.event) {
+            currentEvents.push({
+              ...body.event,
+              status: body.event.status || newStatus,
+              location: body.event.location || body.location || null,
+              notes: body.event.notes || body.notes || `Status changed to ${(newStatus || '').replace(/_/g, ' ')}.`,
+              at: body.event.at || now,
+            });
+            if (body.status === 'delivered') {
+              deliveredAt = now;
+            }
+          } else if (body.status && body.status !== current.status) {
             const newEvent = {
               status: body.status,
               location: body.location || null,
@@ -9344,8 +9355,6 @@ export async function onRequest(context) {
             if (body.status === 'delivered') {
               deliveredAt = now;
             }
-          } else if (body.event) {
-            currentEvents.push({ ...body.event, at: body.event.at || now });
           } else if (body.tracking_events) {
             currentEvents = body.tracking_events;
           }

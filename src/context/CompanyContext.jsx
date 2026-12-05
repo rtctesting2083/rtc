@@ -900,52 +900,90 @@ export function CompanyProvider({ children }) {
     }
   };
 
-  const receiveShipment = (shipmentId, branchId) => {
+  const receiveShipment = (shipmentId, branchId, shipmentSnapshot = null) => {
     const now = new Date().toISOString();
-    const targetBranch = branchId ? (data?.branches || []).find((b) => Number(b.id) === Number(branchId)) : null;
+    const bIdNum = branchId ? Number(branchId) : null;
+    const targetBranch = bIdNum ? (data?.branches || []).find((b) => Number(b.id) === bIdNum) : null;
     const bName = targetBranch?.name || '';
-    const existingShipment = (data?.shipments || []).find((s) => Number(s.id) === Number(shipmentId));
-    const computeNextStatus = (st) =>
-      ['in_transit', 'pending', 'picked_up'].includes(String(st || '').toLowerCase())
-        ? 'received_at_branch'
-        : st || 'received_at_branch';
-    const nextStatusForD1 = existingShipment ? computeNextStatus(existingShipment.status) : 'received_at_branch';
+    const existingShipment =
+      (data?.shipments || []).find((s) => Number(s.id) === Number(shipmentId)) || shipmentSnapshot || null;
+
+    const computeNextStatus = (sObj) => {
+      const st = String(sObj?.status || '').toLowerCase();
+      const isFromAnotherBranch = bIdNum && sObj?.branch_id && Number(sObj.branch_id) !== bIdNum;
+      if (['delivered', 'out_for_delivery', 'cancelled', 'returned'].includes(st)) {
+        return sObj.status;
+      }
+      if (isFromAnotherBranch) {
+        return 'arrived_at_destination';
+      }
+      return ['in_transit', 'pending', 'picked_up', ''].includes(st) ? 'received_at_branch' : sObj.status;
+    };
+
+    const nextStatusForD1 = existingShipment ? computeNextStatus(existingShipment) : 'arrived_at_destination';
+    const isInterBranch =
+      bIdNum && existingShipment?.branch_id && Number(existingShipment.branch_id) !== bIdNum;
+    const receiptNote = isInterBranch
+      ? `Received at destination branch ${bName}. Ready for last-mile delivery.`
+      : `Received at branch ${bName}. Ready for hub dispatch or delivery.`;
 
     updateData((prev) => {
-      const bObj = branchId ? (prev.branches || []).find((b) => Number(b.id) === Number(branchId)) : null;
+      const bObj = bIdNum ? (prev.branches || []).find((b) => Number(b.id) === bIdNum) : null;
+      const resolvedName = bObj ? bObj.name : bName;
+      const prevShipments = prev.shipments || [];
+      const existsInState = prevShipments.some((s) => Number(s.id) === Number(shipmentId));
+
+      const applyReceipt = (s) => {
+        const nextStatus = computeNextStatus(s);
+        const interBranch = bIdNum && s.branch_id && Number(s.branch_id) !== bIdNum;
+        const noteText = interBranch
+          ? `Received at destination branch ${resolvedName}. Ready for last-mile delivery.`
+          : `Received at branch ${resolvedName}. Ready for hub dispatch or delivery.`;
+        return {
+          ...s,
+          status: nextStatus,
+          received_by_destination: true,
+          received_at: now,
+          received_branch_id: bIdNum || s.current_branch_id,
+          received_branch_name: resolvedName || null,
+          current_branch_id: bIdNum || s.current_branch_id,
+          tracking_events: [
+            ...(Array.isArray(s.tracking_events) ? s.tracking_events : []),
+            {
+              status: nextStatus,
+              location: resolvedName || null,
+              notes: noteText,
+              at: now,
+            },
+          ],
+        };
+      };
+
+      const nextList = existsInState
+        ? prevShipments.map((s) => (Number(s.id) === Number(shipmentId) ? applyReceipt(s) : s))
+        : shipmentSnapshot
+          ? [applyReceipt(shipmentSnapshot), ...prevShipments]
+          : prevShipments;
+
       return {
         ...prev,
-        shipments: prev.shipments.map((s) => {
-          if (Number(s.id) !== Number(shipmentId)) return s;
-          const nextStatus = computeNextStatus(s.status);
-          return {
-            ...s,
-            status: nextStatus,
-            received_by_destination: true,
-            received_at: s.received_at || now,
-            received_branch_id: branchId ? Number(branchId) : s.current_branch_id,
-            received_branch_name: bObj ? bObj.name : null,
-            current_branch_id: branchId ? Number(branchId) : s.current_branch_id,
-            tracking_events: [
-              ...(s.tracking_events || []),
-              {
-                status: nextStatus,
-                location: bObj ? bObj.name : null,
-                notes: `Received at branch ${bObj ? bObj.name : ''}. Ready for last-mile processing / delivery.`,
-                at: now,
-              },
-            ],
-          };
-        }),
+        shipments: nextList,
       };
     });
+
     if (companyId) {
       const payload = {
         received_by_destination: 1,
-        current_branch_id: branchId ? Number(branchId) : undefined,
+        current_branch_id: bIdNum || undefined,
         status: nextStatusForD1,
         location: bName || undefined,
-        notes: `Received at branch ${bName}. Ready for last-mile processing / delivery.`,
+        notes: receiptNote,
+        event: {
+          status: nextStatusForD1,
+          location: bName || null,
+          notes: receiptNote,
+          at: now,
+        },
       };
       return d1Api.updateShipment(shipmentId, payload).catch((err) => {
         console.warn('Failed to receive shipment on D1:', err);

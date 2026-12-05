@@ -9,7 +9,7 @@ import { AssignRiderModal } from '../../components/company/AssignRiderModal';
 import { ForwardShipmentModal } from '../../components/company/ForwardShipmentModal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { printShipmentLabel } from '../../utils/print';
-import { fmtMoney, fmtDate, isIncomingShipmentReceivedAtBranch } from '../../utils/helpers';
+import { fmtMoney, fmtDate, isIncomingShipmentReceivedAtBranch, getLatestTrackingSummary } from '../../utils/helpers';
 import { d1Api } from '../../utils/d1Api';
 import { ADVANCE_TO } from '../../utils/constants';
 
@@ -266,13 +266,13 @@ export function BranchReceivedShipmentsPage() {
       return;
     }
 
-    await receiveShipment(match.id, currentBranch.id);
+    await receiveShipment(match.id, currentBranch.id, match);
     if (typeof refreshData === 'function') {
       refreshData();
     }
     setScanMessage({
       type: 'success',
-      text: `✓ Shipment ${match.tracking_number} successfully received into ${currentBranch.name}! It is now visible in Shipments.`,
+      text: `✓ Shipment ${match.tracking_number} marked as Received at ${currentBranch.name}! Order Tracking Status updated and now visible on Received Shipments & Shipments.`,
     });
     setQuickScanNumber('');
   };
@@ -719,6 +719,20 @@ export function BranchReceivedShipmentsPage() {
                   </td>
                   <td>
                     <StatusPill status={s.status} />
+                    {(() => {
+                      const tInfo = getLatestTrackingSummary(s);
+                      if (!tInfo) return null;
+                      return (
+                        <div
+                          className="muted"
+                          style={{ fontSize: '10.5px', marginTop: '3px', maxWidth: '200px', lineHeight: 1.3 }}
+                          title={tInfo.notes || tInfo.location}
+                        >
+                          {tInfo.notes || tInfo.location}
+                          {tInfo.at ? ` · ${fmtDate(tInfo.at)}` : ''}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td>
                     <div className="row-actions">
@@ -843,7 +857,19 @@ export function BranchReceivedShipmentsPage() {
                   >
                     {s.tracking_number}
                   </button>
-                  <StatusPill status={s.status} />
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                    <StatusPill status={s.status} />
+                    {(() => {
+                      const tInfo = getLatestTrackingSummary(s);
+                      if (!tInfo || (!tInfo.notes && !tInfo.location)) return null;
+                      return (
+                        <span className="muted" style={{ fontSize: '10.5px', textAlign: 'right' }}>
+                          {tInfo.location || tInfo.notes}
+                          {tInfo.at ? ` · ${fmtDate(tInfo.at)}` : ''}
+                        </span>
+                      );
+                    })()}
+                  </div>
                 </div>
 
                 <div style={{ background: 'var(--surface-2)', padding: '10px 12px', borderRadius: '8px' }}>

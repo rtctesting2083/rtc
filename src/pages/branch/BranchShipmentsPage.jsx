@@ -13,10 +13,12 @@ import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { printShipmentLabel } from '../../utils/print';
 import {
   fmtMoney,
+  fmtDate,
   needsBranchTransfer,
   awaitingReceiptConfirmation,
   canForwardShipment,
   isShipmentVisibleToBranch,
+  getLatestTrackingSummary,
 } from '../../utils/helpers';
 import { ADVANCE_TO } from '../../utils/constants';
 import { d1Api } from '../../utils/d1Api';
@@ -76,6 +78,7 @@ export function BranchShipmentsPage() {
     { value: 'picked_up', label: 'Picked Up (Inbound)' },
     { value: 'received_at_branch', label: 'Received at Hub' },
     { value: 'in_transit', label: 'In Transit (Dispatched)' },
+    { value: 'arrived_at_destination', label: 'Received at Destination' },
     { value: 'out_for_delivery', label: 'Out for Delivery' },
     { value: 'delivered', label: 'Delivered' },
     { value: 'cancelled', label: 'Cancelled' },
@@ -347,7 +350,7 @@ export function BranchShipmentsPage() {
       const st = String(s.status || '').toLowerCase();
       if (st === 'delivered') {
         delivered++;
-      } else if (['in_transit', 'dispatched', 'out_for_delivery', 'picked_up', 'received_at_branch'].includes(st)) {
+      } else if (['in_transit', 'dispatched', 'out_for_delivery', 'picked_up', 'received_at_branch', 'arrived_at_destination'].includes(st)) {
         inTransit++;
       } else if (['cancelled', 'return', 'returned_to_vendor', 'follow_up_for_return'].includes(st)) {
         returned++;
@@ -1476,7 +1479,12 @@ export function BranchShipmentsPage() {
                 const canForward = canForwardShipment(s, currentBranch.id);
 
                 const isPickedUpByRider = s.status === 'picked_up';
-                const isReceivedAtHub = s.status === 'received_at_branch' || s.status === 'at_branch';
+                const isReceivedAtHub = s.status === 'received_at_branch' || s.status === 'at_branch' || s.status === 'arrived_at_destination';
+                const trackingInfo = getLatestTrackingSummary(s);
+                const isReceivedFromOtherBranch =
+                  Number(s.branch_id) !== Number(currentBranch.id) &&
+                  (s.received_by_destination === true || Number(s.received_by_destination) === 1 || Number(s.received_branch_id) === Number(currentBranch.id));
+                const origBranchObj = isReceivedFromOtherBranch && s.branch_id ? findBranch(s.branch_id) : null;
 
                 return (
                   <tr key={s.id} style={{ background: isSelected ? 'var(--surface-2)' : undefined }}>
@@ -1559,6 +1567,21 @@ export function BranchShipmentsPage() {
                     </td>
                     <td>
                       <StatusPill status={s.status} />
+                      {isReceivedFromOtherBranch && (
+                        <div style={{ marginTop: '3px', fontSize: '10.5px', fontWeight: 600, color: '#15803d' }}>
+                          ✓ Received{origBranchObj ? ` from ${origBranchObj.name}` : ' at Branch'}
+                        </div>
+                      )}
+                      {trackingInfo && (trackingInfo.location || trackingInfo.notes) && (
+                        <div
+                          className="muted"
+                          style={{ fontSize: '10.5px', marginTop: '2px', maxWidth: '210px', lineHeight: 1.3 }}
+                          title={trackingInfo.notes || trackingInfo.location}
+                        >
+                          {trackingInfo.location ? `${trackingInfo.location}` : trackingInfo.notes}
+                          {trackingInfo.at ? ` · ${fmtDate(trackingInfo.at)}` : ''}
+                        </div>
+                      )}
                       {needsBranchTransfer(s, currentBranch.id) && (
                         <div style={{ marginTop: '2px' }}>
                           <span className="pill pill-pending" style={{ fontSize: '10px' }}>Transfer needed</span>

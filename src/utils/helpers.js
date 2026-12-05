@@ -553,12 +553,9 @@ export function isIncomingShipmentReceivedAtBranch(shipment, branchId) {
 
   if (explicitlyReceivedHere) return true;
 
-  // Preserve historical/already-processed local deliveries at this branch
+  // Preserve ONLY terminal historical deliveries already completed at this branch
   const st = String(shipment.status || '').toLowerCase();
-  if (
-    isAtThisBranch &&
-    ['received_at_branch', 'at_branch', 'assigned', 'out_for_delivery', 'delivered', 'returned'].includes(st)
-  ) {
+  if (isAtThisBranch && ['delivered', 'returned'].includes(st)) {
     return true;
   }
 
@@ -578,12 +575,33 @@ export function isShipmentVisibleToBranch(shipment, branchId) {
   return isIncomingShipmentReceivedAtBranch(shipment, bId);
 }
 
+/**
+ * Extracts the latest Order Tracking Status summary (label/location/time) from a shipment
+ * so Branch Shipments and Received Shipments display live tracking progress clearly.
+ */
+export function getLatestTrackingSummary(shipment) {
+  if (!shipment) return null;
+  let events = Array.isArray(shipment.tracking_events) ? shipment.tracking_events : [];
+  if (events.length === 0 && shipment.tracking_events_json) {
+    try {
+      const parsed = JSON.parse(shipment.tracking_events_json);
+      if (Array.isArray(parsed)) events = parsed;
+    } catch (_) {}
+  }
+  const latest = events.length > 0 ? events[events.length - 1] : null;
+  const location = latest?.location || shipment.live_tracking_hub || '';
+  const notes = latest?.notes || shipment.live_tracking_status || '';
+  const at = latest?.at || latest?.time || shipment.status_updated_at || shipment.updated_at || '';
+  if (!location && !notes && !at) return null;
+  return { location, notes, at };
+}
+
 export function canForwardShipment(shipment, branchId) {
   if (!shipment.destination_branch_id) return false;
   if (shipment.destination_branch_id === branchId) return false;
   return (
-    shipment.current_branch_id === branchId &&
-    ['pending', 'in_transit', 'failed', 'received_at_branch', 'at_branch'].includes(shipment.status)
+    Number(shipment.current_branch_id) === Number(branchId) &&
+    ['pending', 'in_transit', 'failed', 'received_at_branch', 'at_branch', 'arrived_at_destination'].includes(shipment.status)
   );
 }
 

@@ -208,34 +208,49 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
     if (!shipment?.tracking_number) return;
     setIsRefreshingTracking(true);
     try {
+      let fresh = null;
       const res = await fetch(
         `/api/vendor-orders?company_id=${company?.id || 1}&tracking_number=${encodeURIComponent(shipment.tracking_number)}`
       );
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
-          const fresh = data[0];
-          if (Array.isArray(fresh.tracking_events) && fresh.tracking_events.length > 0) {
-            setRawEvents(fresh.tracking_events);
-          } else if (fresh.tracking_events_json) {
-            try {
-              const p = JSON.parse(fresh.tracking_events_json);
-              if (Array.isArray(p) && p.length > 0) setRawEvents(p);
-            } catch (e) {}
+          fresh = data[0];
+        }
+      }
+      // Fallback to /api/shipments for walk-in / branch-direct shipments not mirrored in vendor_order
+      if (!fresh) {
+        const sRes = await fetch(
+          `/api/shipments?company_id=${company?.id || 1}&tracking_number=${encodeURIComponent(shipment.tracking_number)}`
+        );
+        if (sRes.ok) {
+          const sData = await sRes.json();
+          if (Array.isArray(sData) && sData.length > 0) {
+            fresh = sData[0];
           }
-          if (fresh.status) {
-            setLiveStatus(fresh.status);
-            shipment.status = fresh.status;
-          }
-          if (fresh.live_tracking_status) {
-            setLiveStatusLabel(fresh.live_tracking_status);
-          }
-          if (fresh.live_tracking_hub) {
-            setLiveTrackingHub(fresh.live_tracking_hub);
-          }
-          if (fresh.delivery_proof) {
-            setLiveProof(fresh.delivery_proof);
-          }
+        }
+      }
+      if (fresh) {
+        if (Array.isArray(fresh.tracking_events) && fresh.tracking_events.length > 0) {
+          setRawEvents(fresh.tracking_events);
+        } else if (fresh.tracking_events_json) {
+          try {
+            const p = JSON.parse(fresh.tracking_events_json);
+            if (Array.isArray(p) && p.length > 0) setRawEvents(p);
+          } catch (e) {}
+        }
+        if (fresh.status) {
+          setLiveStatus(fresh.status);
+          shipment.status = fresh.status;
+        }
+        if (fresh.live_tracking_status) {
+          setLiveStatusLabel(fresh.live_tracking_status);
+        }
+        if (fresh.live_tracking_hub) {
+          setLiveTrackingHub(fresh.live_tracking_hub);
+        }
+        if (fresh.delivery_proof) {
+          setLiveProof(fresh.delivery_proof);
         }
       }
     } catch (e) {
@@ -423,6 +438,8 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
       ? 'Out for Delivery'
       : statusRaw.includes('destination') || statusRaw.includes('arrived')
       ? 'Arrived At Destination Hub'
+      : statusRaw === 'received_at_branch' || statusRaw === 'at_branch'
+      ? 'Received At Branch'
       : statusRaw.includes('dispatch') || statusRaw === 'in_transit'
       ? 'Dispatched'
       : statusRaw === 'picked_up'
