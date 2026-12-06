@@ -38,6 +38,7 @@ import {
   Folder,
   Key,
   CreditCard,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
@@ -839,6 +840,19 @@ export function CustomerLayout() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* 2b. International Courier */}
+              {(!isPortalMenuEnabled || isPortalMenuEnabled('vendor', 'international_courier')) && (
+                <NavLink
+                  to="/customer/international"
+                  onClick={closeMobileMenu}
+                  title="International Courier"
+                  className={({ isActive }) => `vendor-nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <span className="vendor-nav-icon"><Globe size={16} strokeWidth={2} /></span>
+                  <span className="vendor-nav-label">International Courier</span>
+                </NavLink>
               )}
 
               {/* 3. Tickets */}

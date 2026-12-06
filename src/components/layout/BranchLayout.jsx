@@ -26,6 +26,7 @@ import {
   User,
   Phone,
   MessageSquare,
+  Globe,
 } from 'lucide-react';
 import { d1Api } from '../../utils/d1Api';
 import { useAuth } from '../../context/AuthContext';
@@ -185,6 +186,7 @@ export function BranchLayout() {
     { key: 'admin-chat', menuKey: 'admin_chat', label: 'Admin Chat', Icon: MessageSquare, path: '/branch/chat' },
     { key: 'shipments', menuKey: 'shipments', label: 'Shipments', Icon: Package, path: '/branch/shipments' },
     { key: 'received-shipments', menuKey: 'received_shipments', label: 'Received Shipment', Icon: Inbox, path: '/branch/received-shipments' },
+    { key: 'international', menuKey: 'international_courier', label: 'International Courier', Icon: Globe, path: '/branch/international' },
     { key: 'track', menuKey: 'track', label: 'Track Package', Icon: Search, path: '/branch/track' },
     { key: 'shipment-report', menuKey: 'shipment_report', label: 'Shipment Report', Icon: FileText, path: '/branch/reports' },
     { key: 'vendor-wise-report', menuKey: 'vendor_wise_report', label: 'Vendor Wise Report', Icon: BarChart3, path: '/branch/vendor-wise-report' },

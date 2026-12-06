@@ -255,6 +255,7 @@ export function CompanyLayout() {
         { key: 'notices', label: 'Notice Board', Icon: Bell, path: '/company/notices' },
         { key: 'branch-chat', label: 'Branch Chat', Icon: MessageSquare, path: '/company/chat', badge: branchChatUnreadCount },
         { key: 'shipments', label: 'Order List', Icon: Package, path: '/company/shipments' },
+        { key: 'international', label: 'International Courier', Icon: Globe, path: '/company/international' },
         { key: 'pickup-requests', label: 'Pickup Requests', Icon: MapPin, path: '/company/pickup-requests' },
         { key: 'exchange-orders', label: 'Exchange Orders', Icon: Repeat, path: '/company/exchange-orders' },
         { key: 'returns', label: 'Returns (RTV)', Icon: RotateCcw, path: '/company/returns' },

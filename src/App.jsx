@@ -25,6 +25,7 @@ import { CompanyVendorOrdersReportPage } from './pages/company/CompanyVendorOrde
 import { CompanyShipmentReportPage } from './pages/company/CompanyShipmentReportPage';
 import { LocationOrderAnalysisReportPage } from './pages/common/LocationOrderAnalysisReportPage';
 import { VendorWiseShipmentReportPage } from './pages/common/VendorWiseShipmentReportPage';
+import { InternationalCourierPage } from './pages/common/InternationalCourierPage';
 import { CompanyCodSettlementPage } from './pages/company/CompanyCodSettlementPage';
 import { AdminWalletManagementPage } from './pages/company/AdminWalletManagementPage';
 import { CompanyCouriersPage } from './pages/company/CompanyCouriersPage';
@@ -163,6 +164,8 @@ export function App() {
                   <Route path="shipments" element={<CompanyShipmentsPage view="shipments" />} />
                   <Route path="orders" element={<CompanyShipmentsPage view="shipments" />} />
                   <Route path="order-list" element={<CompanyShipmentsPage view="shipments" />} />
+                  <Route path="international" element={<InternationalCourierPage portalType="admin" />} />
+                  <Route path="international-courier" element={<Navigate to="../international" replace />} />
                   <Route path="pickup-requests" element={<CompanyShipmentsPage view="pickup_requests" />} />
                   <Route path="exchange-orders" element={<CompanyShipmentsPage view="exchange" />} />
                   <Route path="returns" element={<CompanyShipmentsPage view="returns" />} />
@@ -244,6 +247,8 @@ export function App() {
                   <Route path="create-order" element={<BranchCreateOrderPage />} />
                   <Route path="shipments" element={<BranchShipmentsPage />} />
                   <Route path="received-shipments" element={<BranchReceivedShipmentsPage />} />
+                  <Route path="international" element={<InternationalCourierPage portalType="branch" />} />
+                  <Route path="international-courier" element={<Navigate to="../international" replace />} />
                   <Route path="track" element={<BranchTrackReceivePage />} />
                   <Route path="track-receive" element={<Navigate to="../track" replace />} />
                   <Route path="reports" element={<BranchShipmentReportPage />} />
@@ -281,6 +286,8 @@ export function App() {
                   <Route path="tickets" element={<CustomerTicketsPage />} />
                   <Route path="notices" element={<CustomerNoticesPage />} />
                   <Route path="orders" element={<CustomerOrdersPage />} />
+                  <Route path="international" element={<InternationalCourierPage portalType="vendor" />} />
+                  <Route path="international-courier" element={<Navigate to="../international" replace />} />
                   <Route path="orders/create" element={<CustomerCreateOrderPage />} />
                   <Route path="orders/edit/:orderId" element={<CustomerCreateOrderPage />} />
                   <Route path="orders/edit" element={<Navigate to="../orders" replace />} />

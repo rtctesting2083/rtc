@@ -8434,6 +8434,82 @@ export async function onRequest(context) {
           }
         }
 
+        // 2b. If not found in domestic tables and looks like an International AWB (RTC-INTL-*), check intl_shipments
+        if (!s && /^RTC-INTL-/i.test(cleanQ)) {
+          try {
+            const intlSvc = await import('./services/InternationalCourierService.js');
+            const detail = await intlSvc.getIntlShipmentByAwb(db, cid, cleanQ);
+            if (detail?.found && detail.shipment) {
+              const is = detail.shipment;
+              const mask = (p) => {
+                if (!p || typeof p !== 'string') return '';
+                const cl = p.trim();
+                if (cl.length < 8) return cl;
+                return cl.slice(0, 4) + '****' + cl.slice(-2);
+              };
+              const maskName = (name) => {
+                if (!name || typeof name !== 'string') return '';
+                const cl = name.trim();
+                if (!cl) return '';
+                if (cl.length <= 2) return cl[0] + '****';
+                if (cl.length <= 5) return cl.slice(0, 2) + '****' + cl.slice(-1);
+                if (cl.length < 8) return cl.slice(0, 3) + '****' + cl.slice(-2);
+                return cl.slice(0, 4) + '****' + cl.slice(-2);
+              };
+              const statusMap = {
+                BOOKED: 'pending',
+                RECEIVED_AT_HUB: 'received_at_branch',
+                CUSTOMS_CLEARANCE: 'in_transit',
+                DISPATCHED_INTERNATIONAL: 'in_transit',
+                IN_TRANSIT: 'in_transit',
+                OUT_FOR_DELIVERY: 'out_for_delivery',
+                DELIVERED: 'delivered',
+                ON_HOLD: 'in_transit',
+                RETURNED: 'returned',
+                CANCELLED: 'cancelled',
+              };
+              const mappedEvents = (detail.events || []).map((ev) => ({
+                status: statusMap[ev.status] || 'in_transit',
+                title: String(ev.status || '').replace(/_/g, ' '),
+                location: ev.location_label || 'International Gateway',
+                notes: ev.remarks || `Status: ${ev.status}`,
+                at: ev.created_at ? (String(ev.created_at).includes('T') ? ev.created_at : String(ev.created_at).replace(' ', 'T') + 'Z') : new Date().toISOString(),
+              }));
+              return jsonResponse({
+                found: true,
+                shipment_mode: 'INTERNATIONAL',
+                order: {
+                  id: is.id,
+                  tracking_number: is.intl_awb_number,
+                  vendor_reference_id: is.external_awb || null,
+                  status: statusMap[is.status] || 'in_transit',
+                  intl_status: is.status,
+                  package_description: is.content_description || 'International Parcel',
+                  weight: is.chargeable_weight_kg || is.actual_weight_kg || 0.5,
+                  service_type: `International ${(is.service_tier || 'STANDARD_AIR').replace(/_/g, ' ')}`,
+                  order_type: 'International Courier',
+                  cod_amount: 0,
+                  delivery_fee: Number(is.calculated_charge_npr || 0),
+                  sender_name: maskName(is.shipper_name),
+                  sender_name_masked: maskName(is.shipper_name),
+                  sender_address: is.origin_branch_name || 'Nepal International Hub',
+                  receiver_name: is.receiver_name,
+                  receiver_phone_masked: mask(is.receiver_phone),
+                  receiver_address: `${is.receiver_address}, ${is.receiver_city}${is.receiver_postal_code ? ` ${is.receiver_postal_code}` : ''}, ${is.destination_country_name || is.destination_country_code}`,
+                  delivery_address: `${is.receiver_address}, ${is.receiver_city}${is.receiver_postal_code ? ` ${is.receiver_postal_code}` : ''}, ${is.destination_country_name || is.destination_country_code}`,
+                  origin_branch_name: is.origin_branch_name || 'KTM International Hub',
+                  destination_branch_name: `${is.receiver_city}, ${is.destination_country_name || is.destination_country_code}`,
+                  tracking_events: mappedEvents,
+                  created_at: is.created_at ? String(is.created_at).replace(' ', 'T') + 'Z' : null,
+                  updated_at: is.updated_at ? String(is.updated_at).replace(' ', 'T') + 'Z' : null,
+                },
+              });
+            }
+          } catch (intlTrackErr) {
+            console.warn('International track fallback notice:', intlTrackErr?.message);
+          }
+        }
+
         if (!s) {
           return jsonResponse({
             found: false,
@@ -15045,6 +15121,149 @@ export async function onRequest(context) {
             return jsonResponse(res);
           } catch (e) {
             return jsonResponse({ success: false, error: e?.message || 'Failed to mark conversation read' }, 400);
+          }
+        }
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
+      // ISOLATED INTERNATIONAL COURIER MODULE API ROUTES (Cloudflare D1 `intl_*`)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (
+        path === 'intl/countries' ||
+        path === 'intl/calculate-rate' ||
+        path === 'intl/shipments' ||
+        /^intl\/shipments\/[^/]+$/.test(path) ||
+        /^intl\/shipments\/[^/]+\/status$/.test(path) ||
+        path === 'admin/intl/countries' ||
+        path === 'admin/intl/rates'
+      ) {
+        const intlSvc = await import('./services/InternationalCourierService.js');
+
+        // 1. GET /api/intl/countries
+        if (path === 'intl/countries' && method === 'GET') {
+          try {
+            const cid = Number(url.searchParams.get('company_id') || 1);
+            const includeInactive = url.searchParams.get('include_inactive') === '1';
+            const res = await intlSvc.listIntlCountries(db, cid, { includeInactive });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, countries: [], error: e?.message || 'Failed to load countries' }, 400);
+          }
+        }
+
+        // 2. POST /api/intl/calculate-rate
+        if (path === 'intl/calculate-rate' && method === 'POST') {
+          try {
+            const body = await request.json();
+            const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            const res = await intlSvc.calculateInternationalRate(db, cid, body);
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to calculate international rate' }, 400);
+          }
+        }
+
+        // 3. GET / POST /api/intl/shipments
+        if (path === 'intl/shipments') {
+          if (method === 'GET') {
+            try {
+              const cid = Number(url.searchParams.get('company_id') || 1);
+              const res = await intlSvc.listIntlShipments(db, cid, {
+                source_portal: url.searchParams.get('source_portal') || '',
+                origin_branch_id: url.searchParams.get('origin_branch_id') || null,
+                vendor_id: url.searchParams.get('vendor_id') || null,
+                status: url.searchParams.get('status') || '',
+                country_code: url.searchParams.get('country_code') || '',
+                search: url.searchParams.get('search') || '',
+                limit: url.searchParams.get('limit') || 150,
+              });
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, shipments: [], error: e?.message || 'Failed to list international shipments' }, 400);
+            }
+          }
+          if (method === 'POST') {
+            try {
+              const body = await request.json();
+              const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+              const res = await intlSvc.createIntlShipment(db, cid, body);
+              return jsonResponse(res, 201);
+            } catch (e) {
+              return jsonResponse({ success: false, error: e?.message || 'Failed to book international shipment' }, 400);
+            }
+          }
+        }
+
+        // 4. PATCH / PUT / POST /api/intl/shipments/:awb/status
+        const intlStatusMatch = path.match(/^intl\/shipments\/([^/]+)\/status$/);
+        if (intlStatusMatch && (method === 'PATCH' || method === 'PUT' || method === 'POST')) {
+          try {
+            const awb = decodeURIComponent(intlStatusMatch[1]);
+            const body = await request.json();
+            const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            const res = await intlSvc.updateIntlShipmentStatus(db, cid, awb, body);
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to update international shipment status' }, 400);
+          }
+        }
+
+        // 5. GET /api/intl/shipments/:awb
+        const intlGetMatch = path.match(/^intl\/shipments\/([^/]+)$/);
+        if (intlGetMatch && method === 'GET') {
+          try {
+            const awb = decodeURIComponent(intlGetMatch[1]);
+            const cid = Number(url.searchParams.get('company_id') || 1);
+            const res = await intlSvc.getIntlShipmentByAwb(db, cid, awb);
+            return jsonResponse(res, res.found ? 200 : 404);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to load international shipment' }, 400);
+          }
+        }
+
+        // 6. GET / POST / PUT /api/admin/intl/countries
+        if (path === 'admin/intl/countries') {
+          if (method === 'GET') {
+            try {
+              const cid = Number(url.searchParams.get('company_id') || 1);
+              const res = await intlSvc.listIntlCountries(db, cid, { includeInactive: true });
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, countries: [], error: e?.message || 'Failed to load countries' }, 400);
+            }
+          }
+          if (method === 'POST' || method === 'PUT') {
+            try {
+              const body = await request.json();
+              const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+              const res = await intlSvc.upsertIntlCountry(db, cid, body);
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, error: e?.message || 'Failed to save country configuration' }, 400);
+            }
+          }
+        }
+
+        // 7. GET / POST / PUT /api/admin/intl/rates
+        if (path === 'admin/intl/rates') {
+          if (method === 'GET') {
+            try {
+              const cid = Number(url.searchParams.get('company_id') || 1);
+              const res = await intlSvc.listIntlRates(db, cid, { includeInactive: true });
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, rates: [], error: e?.message || 'Failed to load rate cards' }, 400);
+            }
+          }
+          if (method === 'POST' || method === 'PUT') {
+            try {
+              const body = await request.json();
+              const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+              const res = await intlSvc.upsertIntlRateCard(db, cid, body);
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, error: e?.message || 'Failed to save rate card' }, 400);
+            }
           }
         }
       }

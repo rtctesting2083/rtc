@@ -3550,6 +3550,137 @@ export const d1Api = {
       return { success: false, error: e.message };
     }
   },
+
+  // ════════ ISOLATED INTERNATIONAL COURIER APIs (Cloudflare D1 `intl_*`) ════════
+  getIntlCountries: async (companyId = 1, includeInactive = false) => {
+    try {
+      const sp = new URLSearchParams({ company_id: String(companyId) });
+      if (includeInactive) sp.append('include_inactive', '1');
+      const res = await fetch(`/api/intl/countries?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching international countries:', e);
+      return { success: false, countries: [], error: e.message };
+    }
+  },
+
+  calculateIntlRate: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/intl/calculate-rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error calculating international rate:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  createIntlShipment: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/intl/shipments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error creating international shipment:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getIntlShipments: async (companyId = 1, filters = {}) => {
+    try {
+      const sp = new URLSearchParams({ company_id: String(companyId) });
+      if (filters.source_portal && filters.source_portal !== 'ALL') sp.append('source_portal', filters.source_portal);
+      if (filters.origin_branch_id) sp.append('origin_branch_id', String(filters.origin_branch_id));
+      if (filters.vendor_id) sp.append('vendor_id', String(filters.vendor_id));
+      if (filters.status && filters.status !== 'ALL') sp.append('status', filters.status);
+      if (filters.country_code && filters.country_code !== 'ALL') sp.append('country_code', filters.country_code);
+      if (filters.search) sp.append('search', filters.search);
+      if (filters.limit) sp.append('limit', String(filters.limit));
+      const res = await fetch(`/api/intl/shipments?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error listing international shipments:', e);
+      return { success: false, shipments: [], summary: {}, error: e.message };
+    }
+  },
+
+  getIntlShipmentDetail: async (awb, companyId = 1) => {
+    try {
+      const res = await fetch(`/api/intl/shipments/${encodeURIComponent(awb)}?company_id=${companyId}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching international shipment detail:', e);
+      return { success: false, found: false, error: e.message };
+    }
+  },
+
+  updateIntlShipmentStatus: async (awb, payload = {}) => {
+    try {
+      const res = await fetch(`/api/intl/shipments/${encodeURIComponent(awb)}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error updating international shipment status:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminIntlCountries: async (companyId = 1) => {
+    try {
+      const res = await fetch(`/api/admin/intl/countries?company_id=${companyId}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin intl countries:', e);
+      return { success: false, countries: [], error: e.message };
+    }
+  },
+
+  saveAdminIntlCountry: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/admin/intl/countries', {
+        method: payload.id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error saving admin intl country:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminIntlRates: async (companyId = 1) => {
+    try {
+      const res = await fetch(`/api/admin/intl/rates?company_id=${companyId}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin intl rates:', e);
+      return { success: false, rates: [], error: e.message };
+    }
+  },
+
+  saveAdminIntlRate: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/admin/intl/rates', {
+        method: payload.id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error saving admin intl rate:', e);
+      return { success: false, error: e.message };
+    }
+  },
 };
 
 export default d1Api;
