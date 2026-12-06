@@ -59,7 +59,11 @@ function fmtNpr(val) {
 export function BranchCommissionWalletPage() {
   const outletCtx = useOutletContext() || {};
   const { session } = useAuth() || {};
-  const { company, branches = [] } = useCompany();
+  const { company, branches = [], isPortalMenuEnabled } = useCompany();
+
+  const canShowLedgerTab = !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'wallet_ledger');
+  const canShowLoadsTab = !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'wallet_load_requests');
+  const canShowPayoutsTab = !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'wallet_payout_requests');
 
   const resolvedBranch =
     outletCtx.currentBranch ||
@@ -79,7 +83,22 @@ export function BranchCommissionWalletPage() {
   const [transactions, setTransactions] = useState([]);
 
   // Tabs & Filters
-  const [activeSection, setActiveSection] = useState('ledger'); // 'ledger' | 'loads' | 'payouts'
+  const [activeSection, setActiveSection] = useState(() =>
+    canShowLedgerTab ? 'ledger' : canShowLoadsTab ? 'loads' : 'payouts'
+  ); // 'ledger' | 'loads' | 'payouts'
+
+  useEffect(() => {
+    if (activeSection === 'ledger' && !canShowLedgerTab) {
+      if (canShowLoadsTab) setActiveSection('loads');
+      else if (canShowPayoutsTab) setActiveSection('payouts');
+    } else if (activeSection === 'loads' && !canShowLoadsTab) {
+      if (canShowLedgerTab) setActiveSection('ledger');
+      else if (canShowPayoutsTab) setActiveSection('payouts');
+    } else if (activeSection === 'payouts' && !canShowPayoutsTab) {
+      if (canShowLedgerTab) setActiveSection('ledger');
+      else if (canShowLoadsTab) setActiveSection('loads');
+    }
+  }, [activeSection, canShowLedgerTab, canShowLoadsTab, canShowPayoutsTab]);
   const [bucketFilter, setBucketFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [dateFrom, setDateFrom] = useState('');
@@ -609,31 +628,37 @@ export function BranchCommissionWalletPage() {
 
       {/* ── Ledger vs Load Balance Requests vs Payout Requests Section Switcher ── */}
       <div className="bw-pills-row" style={{ marginBottom: '12px' }}>
-        <button
-          type="button"
-          className={`bw-pill ${activeSection === 'ledger' ? 'active' : ''}`}
-          onClick={() => setActiveSection('ledger')}
-        >
-          <span>Immutable Wallet Ledger ({transactions.length})</span>
-        </button>
-        <button
-          type="button"
-          className={`bw-pill ${activeSection === 'loads' ? 'active' : ''}`}
-          onClick={() => setActiveSection('loads')}
-        >
-          <span>Load Balance Requests ({loadRequests.length})</span>
-        </button>
-        <button
-          type="button"
-          className={`bw-pill ${activeSection === 'payouts' ? 'active' : ''}`}
-          onClick={() => setActiveSection('payouts')}
-        >
-          <span>Earning Payout Requests ({payoutRequests.length})</span>
-        </button>
+        {canShowLedgerTab && (
+          <button
+            type="button"
+            className={`bw-pill ${activeSection === 'ledger' ? 'active' : ''}`}
+            onClick={() => setActiveSection('ledger')}
+          >
+            <span>Immutable Wallet Ledger ({transactions.length})</span>
+          </button>
+        )}
+        {canShowLoadsTab && (
+          <button
+            type="button"
+            className={`bw-pill ${activeSection === 'loads' ? 'active' : ''}`}
+            onClick={() => setActiveSection('loads')}
+          >
+            <span>Load Balance Requests ({loadRequests.length})</span>
+          </button>
+        )}
+        {canShowPayoutsTab && (
+          <button
+            type="button"
+            className={`bw-pill ${activeSection === 'payouts' ? 'active' : ''}`}
+            onClick={() => setActiveSection('payouts')}
+          >
+            <span>Earning Payout Requests ({payoutRequests.length})</span>
+          </button>
+        )}
       </div>
 
       {/* ── SECTION 1: UNIFIED & FILTERABLE LEDGER ── */}
-      {activeSection === 'ledger' && (
+      {canShowLedgerTab && activeSection === 'ledger' && (
         <div className="bw-panel">
           <div className="bw-panel-head">
             {/* Bucket Filter Pills */}
@@ -808,7 +833,7 @@ export function BranchCommissionWalletPage() {
       )}
 
       {/* ── SECTION 1B: LOAD BALANCE REQUESTS HISTORY ── */}
-      {activeSection === 'loads' && (
+      {canShowLoadsTab && activeSection === 'loads' && (
         <div className="bw-panel">
           <div className="bw-desktop-table">
             <table className="bw-table">
@@ -916,7 +941,7 @@ export function BranchCommissionWalletPage() {
       )}
 
       {/* ── SECTION 2: PAYOUT REQUESTS HISTORY ── */}
-      {activeSection === 'payouts' && (
+      {canShowPayoutsTab && activeSection === 'payouts' && (
         <div className="bw-panel">
           <div className="bw-desktop-table">
             <table className="bw-table">

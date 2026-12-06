@@ -202,7 +202,11 @@ export function BranchLayout() {
 
   const isMenuVisible = (item) => {
     if (item.key === 'admin-chat') {
-      return Boolean(isChatEnabled);
+      if (!isChatEnabled) return false;
+      if (isPortalMenuEnabled && !isPortalMenuEnabled('branch', item.menuKey || item.key)) {
+        return false;
+      }
+      return true;
     }
     if (!isAllowed(item.key)) return false;
     if (isPortalMenuEnabled && !isPortalMenuEnabled('branch', item.menuKey || item.key)) {

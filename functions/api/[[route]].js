@@ -4803,7 +4803,8 @@ export async function onRequest(context) {
               [companyId, 'vendor', 'order_list', 'order_page', 'My Order List', '/customer/orders', 'Package', 1, 3],
               [companyId, 'vendor', 'bulk_history', 'order_page', 'Bulk Order History', '/customer/orders/bulk-history', 'Layers', 1, 4],
               [companyId, 'vendor', 'pickup_request', 'order_page', 'Pickup Request', '/customer/orders/pickup-request', 'Truck', 1, 5],
-              [companyId, 'vendor', 'tickets', null, 'Tickets', '/customer/tickets', 'Ticket', 1, 3],
+              [companyId, 'vendor', 'international_courier', null, 'International Courier', '/customer/international', 'Globe', 1, 3],
+              [companyId, 'vendor', 'tickets', null, 'Tickets', '/customer/tickets', 'Ticket', 1, 4],
               [companyId, 'vendor', 'order_comment', null, 'Order Comment', '/customer/placeholder/Order Comment', 'MessageSquare', 1, 4],
               [companyId, 'vendor', 'accounts', null, 'Accounts', '/customer/wallet-ledger', 'Receipt', 1, 5],
               [companyId, 'vendor', 'wallet_ledger', 'accounts', 'Wallet Ledger', '/customer/wallet-ledger', 'Wallet', 1, 1],
@@ -4828,26 +4829,36 @@ export async function onRequest(context) {
               [companyId, 'branch', 'overview', null, 'Overview', '/branch/overview', 'Home', 1, 1],
               [companyId, 'branch', 'create_order', null, 'Create New Order', '/branch/orders/create', 'PlusCircle', 1, 2],
               [companyId, 'branch', 'notices', null, 'Notice Board', '/branch/notices', 'Bell', 1, 3],
-              [companyId, 'branch', 'shipments', null, 'Shipments', '/branch/shipments', 'Package', 1, 4],
-              [companyId, 'branch', 'received_shipments', null, 'Received Shipment', '/branch/received-shipments', 'Inbox', 1, 5],
-              [companyId, 'branch', 'track', null, 'Track Package', '/branch/track', 'Search', 1, 6],
-              [companyId, 'branch', 'reports', null, 'Reports', '/branch/reports', 'BarChart3', 1, 7],
+              [companyId, 'branch', 'admin_chat', null, 'Admin Chat', '/branch/chat', 'MessageSquare', 1, 4],
+              [companyId, 'branch', 'shipments', null, 'Shipments', '/branch/shipments', 'Package', 1, 5],
+              [companyId, 'branch', 'branch_shipments_list', 'shipments', 'Branch Shipments', '/branch/shipments#shipments', 'Package', 1, 1],
+              [companyId, 'branch', 'vendor_pickup_requests', 'shipments', 'Vendor Pickup Requests', '/branch/shipments#pickup-requests', 'Truck', 1, 2],
+              [companyId, 'branch', 'received_shipments', null, 'Received Shipment', '/branch/received-shipments', 'Inbox', 1, 6],
+              [companyId, 'branch', 'international_courier', null, 'International Courier', '/branch/international', 'Globe', 1, 7],
+              [companyId, 'branch', 'intl_shipments', 'international_courier', 'International Shipments', '/branch/international#shipments', 'Package', 1, 1],
+              [companyId, 'branch', 'intl_book', 'international_courier', 'Book International Shipment', '/branch/international#book', 'PlusCircle', 1, 2],
+              [companyId, 'branch', 'intl_calculator', 'international_courier', 'Rate & Volumetric Calculator', '/branch/international#calculator', 'Calculator', 1, 3],
+              [companyId, 'branch', 'track', null, 'Track Package', '/branch/track', 'Search', 1, 8],
+              [companyId, 'branch', 'reports', null, 'Reports', '/branch/reports', 'BarChart3', 1, 9],
               [companyId, 'branch', 'shipment_report', 'reports', 'Shipment Report', '/branch/reports', 'FileText', 1, 1],
               [companyId, 'branch', 'vendor_wise_report', 'reports', 'Vendor Wise Report', '/branch/vendor-wise-report', 'BarChart3', 1, 2],
               [companyId, 'branch', 'location_report', 'reports', 'Location Report', '/branch/location-report', 'MapPin', 1, 3],
-              [companyId, 'branch', 'cod_settlement', null, 'COD Settlement', '/branch/cod-settlement', 'Banknote', 1, 8],
-              [companyId, 'branch', 'commission_wallet', null, 'Commission Wallet', '/branch/commission-wallet', 'Wallet', 1, 9],
-              [companyId, 'branch', 'riders', null, 'Branch Riders', '/branch/riders', 'Bike', 1, 10],
+              [companyId, 'branch', 'cod_settlement', null, 'COD Settlement', '/branch/cod-settlement', 'Banknote', 1, 10],
+              [companyId, 'branch', 'commission_wallet', null, 'Wallets & Earnings', '/branch/commission-wallet', 'Wallet', 1, 11],
+              [companyId, 'branch', 'wallet_ledger', 'commission_wallet', 'Immutable Wallet Ledger', '/branch/commission-wallet#ledger', 'FileText', 1, 1],
+              [companyId, 'branch', 'wallet_load_requests', 'commission_wallet', 'Load Balance Requests', '/branch/commission-wallet#loads', 'PlusCircle', 1, 2],
+              [companyId, 'branch', 'wallet_payout_requests', 'commission_wallet', 'Earning Payout Requests', '/branch/commission-wallet#payouts', 'Banknote', 1, 3],
+              [companyId, 'branch', 'riders', null, 'Branch Riders', '/branch/riders', 'Bike', 1, 12],
               [companyId, 'branch', 'gps_live', 'riders', 'Live GPS Tracking', '/branch/gps/live', 'Navigation', 1, 1],
               [companyId, 'branch', 'gps_reports', 'riders', 'GPS Route Reports', '/branch/gps/reports', 'Navigation', 1, 2],
-              [companyId, 'branch', 'vendors', null, 'Vendors', '/branch/vendors', 'Users', 1, 11],
-              [companyId, 'branch', 'profile', null, 'Branch Profile', '/branch/profile', 'Building2', 1, 12],
+              [companyId, 'branch', 'vendors', null, 'Vendors', '/branch/vendors', 'Users', 1, 13],
+              [companyId, 'branch', 'profile', null, 'Branch Profile', '/branch/profile', 'Building2', 1, 14],
               [companyId, 'branch', 'edit_bank_details', 'profile', 'Edit Bank Details', '/branch/profile#bank', 'Edit3', 1, 1],
               [companyId, 'branch', 'my_documents', 'profile', 'My Documents', '/branch/documents', 'Folder', 1, 2],
               [companyId, 'branch', 'change_password', 'profile', 'Change Password', '/branch/profile#password', 'Key', 1, 3],
               [companyId, 'branch', 'terms_conditions', 'profile', 'Terms & Conditions', '/branch/terms', 'FileText', 1, 4],
               [companyId, 'branch', 'make_payment', 'profile', 'Make Payment', '/branch/profile#payment', 'CreditCard', 1, 5],
-              [companyId, 'branch', 'user_management', null, 'User Management', '/branch/users', 'UserCheck', 1, 13]
+              [companyId, 'branch', 'user_management', null, 'User Management', '/branch/users', 'UserCheck', 1, 15]
             ];
 
             for (const item of seedItems) {
@@ -4861,8 +4872,19 @@ export async function onRequest(context) {
             // Ensure newly added Vendor & Branch menus/sub-menus are inserted if missing in an existing table
             const backfillItems = [
               [companyId, 'vendor', 'sms_service', null, 'SMS Service', '/customer/sms', 'MessageSquare', 1, 9],
+              [companyId, 'vendor', 'international_courier', null, 'International Courier', '/customer/international', 'Globe', 1, 3],
               [companyId, 'branch', 'create_order', null, 'Create New Order', '/branch/orders/create', 'PlusCircle', 1, 2],
-              [companyId, 'branch', 'commission_wallet', null, 'Commission Wallet', '/branch/commission-wallet', 'Wallet', 1, 8],
+              [companyId, 'branch', 'admin_chat', null, 'Admin Chat', '/branch/chat', 'MessageSquare', 1, 3],
+              [companyId, 'branch', 'branch_shipments_list', 'shipments', 'Branch Shipments', '/branch/shipments#shipments', 'Package', 1, 1],
+              [companyId, 'branch', 'vendor_pickup_requests', 'shipments', 'Vendor Pickup Requests', '/branch/shipments#pickup-requests', 'Truck', 1, 2],
+              [companyId, 'branch', 'international_courier', null, 'International Courier', '/branch/international', 'Globe', 1, 5],
+              [companyId, 'branch', 'intl_shipments', 'international_courier', 'International Shipments', '/branch/international#shipments', 'Package', 1, 1],
+              [companyId, 'branch', 'intl_book', 'international_courier', 'Book International Shipment', '/branch/international#book', 'PlusCircle', 1, 2],
+              [companyId, 'branch', 'intl_calculator', 'international_courier', 'Rate & Volumetric Calculator', '/branch/international#calculator', 'Calculator', 1, 3],
+              [companyId, 'branch', 'commission_wallet', null, 'Wallets & Earnings', '/branch/commission-wallet', 'Wallet', 1, 8],
+              [companyId, 'branch', 'wallet_ledger', 'commission_wallet', 'Immutable Wallet Ledger', '/branch/commission-wallet#ledger', 'FileText', 1, 1],
+              [companyId, 'branch', 'wallet_load_requests', 'commission_wallet', 'Load Balance Requests', '/branch/commission-wallet#loads', 'PlusCircle', 1, 2],
+              [companyId, 'branch', 'wallet_payout_requests', 'commission_wallet', 'Earning Payout Requests', '/branch/commission-wallet#payouts', 'Banknote', 1, 3],
               [companyId, 'branch', 'gps_live', 'riders', 'Live GPS Tracking', '/branch/gps/live', 'Navigation', 1, 1],
               [companyId, 'branch', 'gps_reports', 'riders', 'GPS Route Reports', '/branch/gps/reports', 'Navigation', 1, 2],
               [companyId, 'branch', 'edit_bank_details', 'profile', 'Edit Bank Details', '/branch/profile#bank', 'Edit3', 1, 1],
@@ -4878,6 +4900,12 @@ export async function onRequest(context) {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
               `).bind(...item).run().catch(() => {});
             }
+            // Keep Branch Wallets & Earnings label synced with Branch sidebar
+            await db.prepare(`
+              UPDATE portal_menu_settings
+              SET title = 'Wallets & Earnings', updated_at = datetime('now')
+              WHERE company_id = ? AND portal = 'branch' AND menu_key = 'commission_wallet' AND title = 'Commission Wallet'
+            `).bind(companyId).run().catch(() => {});
           }
         } catch (e) {
           console.warn('ensurePortalMenuTable error:', e);

@@ -44,6 +44,8 @@ import {
   Folder,
   Key,
   CreditCard,
+  Globe,
+  Calculator,
 } from 'lucide-react';
 
 // Icon map for dynamically rendering matching Lucide icon
@@ -80,6 +82,8 @@ const ICON_MAP = {
   Folder,
   Key,
   CreditCard,
+  Globe,
+  Calculator,
 };
 
 export function PortalMenuSettingsPage() {

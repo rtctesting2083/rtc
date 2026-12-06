@@ -58,12 +58,16 @@ function fmtNpr(val) {
 export function InternationalCourierPage({ portalType = 'admin' }) {
   const outletCtx = useOutletContext() || {};
   const { session } = useAuth() || {};
-  const { company, branches = [], customers = [] } = useCompany() || {};
+  const { company, branches = [], customers = [], isPortalMenuEnabled } = useCompany() || {};
 
   const isAdmin = portalType === 'admin';
   const isBranch = portalType === 'branch';
   const isVendor = portalType === 'vendor';
   const companyId = Number(company?.id || 1);
+
+  const canShowShipmentsTab = !isBranch || !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'intl_shipments');
+  const canShowBookTab = !isBranch || !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'intl_book');
+  const canShowCalcTab = !isBranch || !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'intl_calculator');
 
   const currentBranch = useMemo(() => {
     if (!isBranch) return null;
@@ -84,7 +88,23 @@ export function InternationalCourierPage({ portalType = 'admin' }) {
   }, [isVendor, outletCtx.currentCustomer, customers, session?.customerId, session?.vendorId]);
 
   // Tabs: 'shipments' | 'book' | 'calculator' | 'countries' | 'rates'
-  const [activeTab, setActiveTab] = useState('shipments');
+  const [activeTab, setActiveTab] = useState(() =>
+    canShowShipmentsTab ? 'shipments' : canShowBookTab ? 'book' : 'calculator'
+  );
+
+  useEffect(() => {
+    if (!isBranch) return;
+    if (activeTab === 'shipments' && !canShowShipmentsTab) {
+      if (canShowBookTab) setActiveTab('book');
+      else if (canShowCalcTab) setActiveTab('calculator');
+    } else if (activeTab === 'book' && !canShowBookTab) {
+      if (canShowShipmentsTab) setActiveTab('shipments');
+      else if (canShowCalcTab) setActiveTab('calculator');
+    } else if (activeTab === 'calculator' && !canShowCalcTab) {
+      if (canShowShipmentsTab) setActiveTab('shipments');
+      else if (canShowBookTab) setActiveTab('book');
+    }
+  }, [isBranch, activeTab, canShowShipmentsTab, canShowBookTab, canShowCalcTab]);
   const [feedback, setFeedback] = useState(null);
 
   // Reference Data
@@ -500,14 +520,16 @@ export function InternationalCourierPage({ portalType = 'admin' }) {
         </div>
 
         <div className="intl-hero-actions">
-          <button
-            type="button"
-            className="intl-btn intl-btn-primary"
-            onClick={() => setActiveTab('book')}
-          >
-            <PlusCircle size={15} />
-            <span>Book International Parcel</span>
-          </button>
+          {canShowBookTab && (
+            <button
+              type="button"
+              className="intl-btn intl-btn-primary"
+              onClick={() => setActiveTab('book')}
+            >
+              <PlusCircle size={15} />
+              <span>Book International Parcel</span>
+            </button>
+          )}
           <button
             type="button"
             className="intl-btn intl-btn-ghost"
@@ -576,30 +598,36 @@ export function InternationalCourierPage({ portalType = 'admin' }) {
 
       {/* ── Navigation Tabs ── */}
       <div className="intl-tabs">
-        <button
-          type="button"
-          className={`intl-tab-btn ${activeTab === 'shipments' ? 'active' : ''}`}
-          onClick={() => setActiveTab('shipments')}
-        >
-          <Package size={15} />
-          <span>International Shipments ({shipments.length})</span>
-        </button>
-        <button
-          type="button"
-          className={`intl-tab-btn ${activeTab === 'book' ? 'active' : ''}`}
-          onClick={() => setActiveTab('book')}
-        >
-          <Plane size={15} />
-          <span>Book Shipment</span>
-        </button>
-        <button
-          type="button"
-          className={`intl-tab-btn ${activeTab === 'calculator' ? 'active' : ''}`}
-          onClick={() => setActiveTab('calculator')}
-        >
-          <Calculator size={15} />
-          <span>Rate &amp; Volumetric Calculator</span>
-        </button>
+        {canShowShipmentsTab && (
+          <button
+            type="button"
+            className={`intl-tab-btn ${activeTab === 'shipments' ? 'active' : ''}`}
+            onClick={() => setActiveTab('shipments')}
+          >
+            <Package size={15} />
+            <span>International Shipments ({shipments.length})</span>
+          </button>
+        )}
+        {canShowBookTab && (
+          <button
+            type="button"
+            className={`intl-tab-btn ${activeTab === 'book' ? 'active' : ''}`}
+            onClick={() => setActiveTab('book')}
+          >
+            <Plane size={15} />
+            <span>Book Shipment</span>
+          </button>
+        )}
+        {canShowCalcTab && (
+          <button
+            type="button"
+            className={`intl-tab-btn ${activeTab === 'calculator' ? 'active' : ''}`}
+            onClick={() => setActiveTab('calculator')}
+          >
+            <Calculator size={15} />
+            <span>Rate &amp; Volumetric Calculator</span>
+          </button>
+        )}
         {isAdmin && (
           <>
             <button

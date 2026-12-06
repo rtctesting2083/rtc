@@ -37,11 +37,23 @@ export function BranchShipmentsPage() {
     receiveShipment,
     chargeSettings,
     refreshData,
+    isPortalMenuEnabled,
   } = useCompany();
 
   const { openModal, closeModal } = useModal();
 
-  const [activeTab, setActiveTab] = useState('shipments'); // 'shipments' | 'pickup_requests'
+  const canShowShipmentsTab = !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'branch_shipments_list');
+  const canShowPickupTab = !isPortalMenuEnabled || isPortalMenuEnabled('branch', 'vendor_pickup_requests');
+
+  const [activeTab, setActiveTab] = useState(() => (canShowShipmentsTab ? 'shipments' : 'pickup_requests')); // 'shipments' | 'pickup_requests'
+
+  useEffect(() => {
+    if (activeTab === 'shipments' && !canShowShipmentsTab && canShowPickupTab) {
+      setActiveTab('pickup_requests');
+    } else if (activeTab === 'pickup_requests' && !canShowPickupTab && canShowShipmentsTab) {
+      setActiveTab('shipments');
+    }
+  }, [activeTab, canShowShipmentsTab, canShowPickupTab]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [search, setSearch] = useState('');
   const [clientTypeFilter, setClientTypeFilter] = useState('all'); // 'all' | 'walk_in' | 'vendor'
@@ -583,6 +595,7 @@ export function BranchShipmentsPage() {
 
       {/* Navigation Tabs: Shipments vs Pickup Requests */}
       <div style={{ display: 'flex', gap: '10px', marginBottom: '16px', borderBottom: '1px solid var(--border)' }}>
+        {canShowShipmentsTab && (
         <button
           type="button"
           onClick={() => setActiveTab('shipments')}
@@ -618,7 +631,9 @@ export function BranchShipmentsPage() {
             </span>
           )}
         </button>
+        )}
 
+        {canShowPickupTab && (
         <button
           type="button"
           onClick={() => setActiveTab('pickup_requests')}
@@ -654,10 +669,11 @@ export function BranchShipmentsPage() {
             </span>
           )}
         </button>
+        )}
       </div>
 
       {/* ════════ TAB 1: PICKUP REQUESTS VIEW (Step 2 & Step 4) ════════ */}
-      {activeTab === 'pickup_requests' && (
+      {canShowPickupTab && activeTab === 'pickup_requests' && (
         <div>
           <div
             className="panel"
@@ -899,7 +915,7 @@ export function BranchShipmentsPage() {
       )}
 
       {/* ════════ TAB 2: MAIN SHIPMENTS VIEW (Step 4 & Step 5) ════════ */}
-      {activeTab === 'shipments' && (
+      {canShowShipmentsTab && activeTab === 'shipments' && (
         <div>
           {/* ─── 1. Metric Summary Cards (4 Cards matching Riders Page) ─── */}
           <div
