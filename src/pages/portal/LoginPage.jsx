@@ -238,7 +238,19 @@ export function LoginPage({ defaultTab = 'login' }) {
           return cl.slice(0, 4) + '****' + cl.slice(-2);
         };
 
+        const maskSenderName = (name) => {
+          if (!name || typeof name !== 'string') return '';
+          const cl = name.trim();
+          if (!cl) return '';
+          if (cl.includes('****')) return cl;
+          if (cl.length <= 2) return cl[0] + '****';
+          if (cl.length <= 5) return cl.slice(0, 2) + '****' + cl.slice(-1);
+          if (cl.length < 8) return cl.slice(0, 3) + '****' + cl.slice(-2);
+          return cl.slice(0, 4) + '****' + cl.slice(-2);
+        };
+
         const resolvedAddress = localMatch.delivery_address || localMatch.receiver_address || localMatch.destination_city || localMatch.receiver_district || '';
+        const rawLocalSender = localMatch.sender_name || localMatch.vendor_name || null;
         setTrackedOrder({
           id: localMatch.id,
           tracking_number: localMatch.tracking_number,
@@ -249,7 +261,8 @@ export function LoginPage({ defaultTab = 'login' }) {
           weight: localMatch.weight || localMatch.weight_kg || 1,
           cod_amount: Number(localMatch.cod_amount || 0),
           delivery_fee: Number(localMatch.delivery_fee || 0),
-          sender_name: localMatch.sender_name || localMatch.vendor_name || null,
+          sender_name: rawLocalSender ? maskSenderName(rawLocalSender) : null,
+          sender_name_masked: rawLocalSender ? maskSenderName(rawLocalSender) : null,
           sender_address: localMatch.pickup_address || localMatch.sender_address || null,
           sender_phone_masked: localMatch.sender_phone ? mask(localMatch.sender_phone) : null,
           receiver_name: localMatch.receiver_name,
@@ -986,7 +999,16 @@ export function LoginPage({ defaultTab = 'login' }) {
                     <span>{lang === 'en' ? 'Sender' : 'पठाउने व्यक्ति / बिक्रेता'}</span>
                   </div>
                   <div className="rtc-track-detail-val">
-                    {trackedOrder.sender_name || (lang === 'en' ? 'RTC Registered Merchant' : 'दर्ता भएको बिक्रेता')}
+                    {(() => {
+                      const raw = trackedOrder.sender_name_masked || trackedOrder.sender_name || '';
+                      const cl = String(raw).trim();
+                      if (!cl) return lang === 'en' ? 'RTC Registered Merchant' : 'दर्ता भएको बिक्रेता';
+                      if (cl.includes('****')) return cl;
+                      if (cl.length <= 2) return cl[0] + '****';
+                      if (cl.length <= 5) return cl.slice(0, 2) + '****' + cl.slice(-1);
+                      if (cl.length < 8) return cl.slice(0, 3) + '****' + cl.slice(-2);
+                      return cl.slice(0, 4) + '****' + cl.slice(-2);
+                    })()}
                   </div>
                   {(trackedOrder.sender_address || trackedOrder.pickup_address) ? (
                     <div className="rtc-track-detail-sub" title={trackedOrder.sender_address || trackedOrder.pickup_address}>

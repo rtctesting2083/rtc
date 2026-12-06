@@ -8586,7 +8586,7 @@ export async function onRequest(context) {
           } catch (e) {}
         }
 
-        // Mask phone for customer privacy
+        // Mask phone & sender name for customer privacy (e.g. "9824****68", "Ever****on")
         const mask = (p) => {
           if (!p || typeof p !== 'string') return '';
           const cleaned = p.trim();
@@ -8594,6 +8594,19 @@ export async function onRequest(context) {
           return cleaned.slice(0, 4) + '****' + cleaned.slice(-2);
         };
 
+        const maskSenderName = (name) => {
+          if (!name || typeof name !== 'string') return '';
+          const cleaned = name.trim();
+          if (!cleaned) return '';
+          if (cleaned.includes('****')) return cleaned;
+          if (cleaned.length <= 2) return cleaned[0] + '****';
+          if (cleaned.length <= 5) return cleaned.slice(0, 2) + '****' + cleaned.slice(-1);
+          if (cleaned.length < 8) return cleaned.slice(0, 3) + '****' + cleaned.slice(-2);
+          return cleaned.slice(0, 4) + '****' + cleaned.slice(-2);
+        };
+
+        const rawSenderName = senderName || s.sender_name || null;
+        const maskedSenderName = rawSenderName ? maskSenderName(rawSenderName) : null;
         const resolvedDeliveryAddress = s.delivery_address || s.receiver_address || s.destination_city || s.receiver_district || '';
 
         return jsonResponse({
@@ -8610,7 +8623,8 @@ export async function onRequest(context) {
             product_category: s.product_category || '',
             cod_amount: Number(s.cod_amount || 0),
             delivery_fee: Number(s.delivery_fee || 0),
-            sender_name: senderName || s.sender_name || null,
+            sender_name: maskedSenderName,
+            sender_name_masked: maskedSenderName,
             sender_address: senderAddress || s.pickup_address || s.sender_address || null,
             sender_phone_masked: s.sender_phone ? mask(s.sender_phone) : null,
             receiver_name: s.receiver_name,
