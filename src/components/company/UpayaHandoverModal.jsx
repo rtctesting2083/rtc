@@ -86,20 +86,33 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       setAllHubs(branches);
       setFilteredHubs(branches);
 
-      // Auto-match delivery address to an Upaya Destination Branch if shipment address is available
-      const rawAddr = String(shipment?.delivery_address || shipment?.receiver_address || shipment?.delivery_branch || '').trim();
-      if (rawAddr && branches.length > 0) {
-        const lowerAddr = rawAddr.toLowerCase();
-        const matched = branches.find((h) => {
-          const branchClean = (h.branch_name || h.hub_name || '').toLowerCase();
-          const hubClean = (h.parent_hub || h.hub_name || '').toLowerCase().replace(/ hub/g, '').trim();
-          const areaClean = (h.area_name || '').toLowerCase();
-          return (
-            (branchClean && (lowerAddr.includes(branchClean) || branchClean.includes(lowerAddr))) ||
-            (hubClean && (lowerAddr.includes(hubClean) || hubClean.includes(lowerAddr))) ||
-            (areaClean && (lowerAddr.includes(areaClean) || areaClean.includes(lowerAddr)))
-          );
-        });
+      // Auto-match delivery address OR destination branch name/district to an Upaya Destination Branch
+      const destBranchShort = String(shipment?.dest_branch_name || '')
+        .replace(/\s*\([^)]*\)\s*/g, '')
+        .replace(/\b(Sub-Metropolitan|Metropolitan|Rural Municipality|Municipality|Branch|Hub|City)\b/gi, '')
+        .trim();
+      const searchCandidates = [
+        destBranchShort,
+        String(shipment?.dest_branch_district || '').trim(),
+        String(shipment?.delivery_address || shipment?.receiver_address || shipment?.delivery_branch || '').trim(),
+      ].filter(Boolean);
+
+      if (searchCandidates.length > 0 && branches.length > 0) {
+        let matched = null;
+        for (const cand of searchCandidates) {
+          const lowerCand = cand.toLowerCase();
+          matched = branches.find((h) => {
+            const branchClean = (h.branch_name || h.hub_name || '').toLowerCase();
+            const hubClean = (h.parent_hub || h.hub_name || '').toLowerCase().replace(/ hub/g, '').trim();
+            const areaClean = (h.area_name || '').toLowerCase();
+            return (
+              (branchClean && (lowerCand.includes(branchClean) || branchClean.includes(lowerCand))) ||
+              (hubClean && (lowerCand.includes(hubClean) || hubClean.includes(lowerCand))) ||
+              (areaClean && (lowerCand.includes(areaClean) || areaClean.includes(lowerCand)))
+            );
+          });
+          if (matched) break;
+        }
         if (matched) {
           setSelectedHub(matched);
           setHubSearch(matched.branch_name || matched.hub_name);

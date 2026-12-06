@@ -30,6 +30,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { upayaApi } from '../../../integrations/upaya/upayaApi';
+import { useCompany } from '../../../context/CompanyContext';
 import { UpayaHandoverModal } from '../../../components/company/UpayaHandoverModal';
 import { UpayaCodRequestsTab } from '../../../components/company/UpayaCodRequestsTab';
 import {
@@ -40,6 +41,7 @@ import {
 import './UpayaSettingsPage.css';
 
 export function UpayaSettingsPage() {
+  const { findBranch } = useCompany() || {};
   const [activeTab, setActiveTab] = useState('config'); // 'config' | 'orders' | 'cache' | 'webhook' | 'logs'
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -189,17 +191,41 @@ export function UpayaSettingsPage() {
     } catch {}
   };
 
-  const loadPendingOrders = async () => {
+  const loadPendingOrders = async (dispatchedLinks = null) => {
     setLoadingPendingOrders(true);
     try {
       const res = await fetch('/api/shipments');
       if (res.ok) {
         const list = await res.json();
         if (Array.isArray(list)) {
-          const ready = list.filter(
-            (o) => !o.third_party_order_id && String(o.status || '').toLowerCase() === 'pending'
+          const linksToCheck = Array.isArray(dispatchedLinks) ? dispatchedLinks : ordersList;
+          const linkedShipmentIds = new Set(
+            (linksToCheck || []).map((l) => Number(l.shipment_id || 0)).filter(Boolean)
           );
-          setPendingOrders(ready.slice(0, 50));
+          const linkedTrackingNos = new Set(
+            (linksToCheck || [])
+              .map((l) => String(l.rtc_tracking_number || l.client_order_id || '').trim().toLowerCase())
+              .filter(Boolean)
+          );
+          const excludedStatuses = new Set([
+            'delivered',
+            'cancelled',
+            'returned',
+            'returned_to_vendor',
+            'out_for_delivery',
+          ]);
+
+          const ready = list.filter((o) => {
+            if (!o) return false;
+            if (o.third_party_order_id && String(o.third_party_order_id).trim()) return false;
+            if (linkedShipmentIds.has(Number(o.id))) return false;
+            const trkLower = String(o.tracking_number || '').trim().toLowerCase();
+            if (trkLower && linkedTrackingNos.has(trkLower)) return false;
+            const st = String(o.status || 'pending').toLowerCase().trim();
+            if (excludedStatuses.has(st)) return false;
+            return true;
+          });
+          setPendingOrders(ready.slice(0, 200));
         }
       }
     } catch (err) {
@@ -213,8 +239,9 @@ export function UpayaSettingsPage() {
     setOrdersLoading(true);
     try {
       const res = await upayaApi.getShipmentLinks();
-      setOrdersList(res?.links || []);
-      loadPendingOrders();
+      const fetchedLinks = res?.links || [];
+      setOrdersList(fetchedLinks);
+      loadPendingOrders(fetchedLinks);
     } catch (err) {
       console.error(err);
     } finally {
@@ -461,14 +488,20 @@ export function UpayaSettingsPage() {
   const filteredPendingOrders = useMemo(() => {
     const q = pendingSearch.trim().toLowerCase();
     if (!q) return pendingOrders;
-    return pendingOrders.filter((o) =>
-      String(o.tracking_number || '').toLowerCase().includes(q) ||
-      String(o.receiver_name || '').toLowerCase().includes(q) ||
-      String(o.receiver_phone || '').toLowerCase().includes(q) ||
-      String(o.sender_name || '').toLowerCase().includes(q) ||
-      String(o.delivery_address || o.receiver_address || '').toLowerCase().includes(q)
-    );
-  }, [pendingOrders, pendingSearch]);
+    return pendingOrders.filter((o) => {
+      const origName = o.branch_id && findBranch ? (findBranch(o.branch_id)?.name || '') : '';
+      const destName = o.destination_branch_id && findBranch ? (findBranch(o.destination_branch_id)?.name || '') : '';
+      return (
+        String(o.tracking_number || '').toLowerCase().includes(q) ||
+        String(o.receiver_name || '').toLowerCase().includes(q) ||
+        String(o.receiver_phone || '').toLowerCase().includes(q) ||
+        String(o.sender_name || '').toLowerCase().includes(q) ||
+        String(o.delivery_address || o.receiver_address || '').toLowerCase().includes(q) ||
+        origName.toLowerCase().includes(q) ||
+        destName.toLowerCase().includes(q)
+      );
+    });
+  }, [pendingOrders, pendingSearch, findBranch]);
 
   const filteredDispatchedOrders = useMemo(() => {
     const q = dispatchedSearch.trim().toLowerCase();
@@ -1106,7 +1139,7 @@ export function UpayaSettingsPage() {
                   </span>
                 </h3>
                 <p className="upaya-card-desc">
-                  Un-dispatched orders from Vendor &amp; Admin portals ready for 1-click handover to Upaya 3PL.
+                  Un-dispatched orders from Vendor, Branch &amp; Admin portals ready for 1-click handover to Upaya 3PL.
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -1149,48 +1182,121 @@ export function UpayaSettingsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredPendingOrders.map((ord) => (
-                      <tr key={ord.id}>
-                        <td>
-                          <span style={{ fontWeight: 800, color: '#dc2626', fontFamily: 'monospace' }}>
-                            {ord.tracking_number}
-                          </span>
-                        </td>
-                        <td style={{ color: '#334155', fontWeight: 600 }}>
-                          {ord.sender_name || 'Vendor'}
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{ord.receiver_name}</div>
-                          <div style={{ fontSize: '11.5px', color: '#64748b' }}>{ord.receiver_phone}</div>
-                        </td>
-                        <td style={{ maxWidth: '260px' }}>
-                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#334155' }}>
-                            {ord.delivery_address || ord.receiver_address || '—'}
-                          </div>
-                        </td>
-                        <td>
-                          <span
-                            className="upaya-pill"
-                            style={{
-                              background: Number(ord.cod_amount || 0) > 0 ? '#f0fdf4' : '#f1f5f9',
-                              color: Number(ord.cod_amount || 0) > 0 ? '#15803d' : '#475569',
-                            }}
-                          >
-                            NPR {Number(ord.cod_amount || 0).toLocaleString()}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            onClick={() => setHandoverShipment(ord)}
-                            className="upaya-btn upaya-btn-blue upaya-btn-sm"
-                          >
-                            <Truck size={14} />
-                            <span>Dispatch to Upaya</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredPendingOrders.map((ord) => {
+                      const origBranch = ord.branch_id && findBranch ? findBranch(ord.branch_id) : null;
+                      const destBranch = ord.destination_branch_id && findBranch ? findBranch(ord.destination_branch_id) : null;
+                      const rawSt = String(ord.status || 'pending').toLowerCase();
+                      const stLabel =
+                        rawSt === 'received_at_branch'
+                          ? 'Received at Branch'
+                          : rawSt === 'arrived_at_destination'
+                          ? 'Received at Dest'
+                          : rawSt === 'pickup_requested'
+                          ? 'Pickup Requested'
+                          : rawSt === 'in_transit'
+                          ? 'In Transit'
+                          : rawSt === 'picked_up'
+                          ? 'Picked Up'
+                          : rawSt === 'assigned'
+                          ? 'Assigned'
+                          : 'Pending';
+                      const stBg =
+                        rawSt === 'received_at_branch' || rawSt === 'arrived_at_destination'
+                          ? '#dcfce7'
+                          : rawSt === 'in_transit'
+                          ? '#e0f2fe'
+                          : '#fef3c7';
+                      const stColor =
+                        rawSt === 'received_at_branch' || rawSt === 'arrived_at_destination'
+                          ? '#166534'
+                          : rawSt === 'in_transit'
+                          ? '#0369a1'
+                          : '#92400e';
+
+                      return (
+                        <tr key={ord.id}>
+                          <td>
+                            <div style={{ fontWeight: 800, color: '#dc2626', fontFamily: 'monospace' }}>
+                              {ord.tracking_number}
+                            </div>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                marginTop: '3px',
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                background: stBg,
+                                color: stColor,
+                              }}
+                            >
+                              {stLabel}
+                            </span>
+                          </td>
+                          <td style={{ color: '#334155', fontWeight: 600 }}>
+                            <div>{ord.sender_name || 'Vendor'}</div>
+                            {origBranch && (
+                              <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 500, marginTop: '2px' }}>
+                                {origBranch.name}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{ord.receiver_name}</div>
+                            <div style={{ fontSize: '11.5px', color: '#64748b' }}>{ord.receiver_phone}</div>
+                          </td>
+                          <td style={{ maxWidth: '260px' }}>
+                            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#334155' }}>
+                              {ord.delivery_address || ord.receiver_address || '—'}
+                            </div>
+                            {destBranch && (
+                              <div
+                                style={{
+                                  fontSize: '11px',
+                                  color: '#0369a1',
+                                  fontWeight: 600,
+                                  marginTop: '2px',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={destBranch.name}
+                              >
+                                Dest: {destBranch.name}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className="upaya-pill"
+                              style={{
+                                background: Number(ord.cod_amount || 0) > 0 ? '#f0fdf4' : '#f1f5f9',
+                                color: Number(ord.cod_amount || 0) > 0 ? '#15803d' : '#475569',
+                              }}
+                            >
+                              NPR {Number(ord.cod_amount || 0).toLocaleString()}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setHandoverShipment({
+                                  ...ord,
+                                  dest_branch_name: destBranch?.name || ord.dest_branch_name || '',
+                                  dest_branch_district: destBranch?.district || '',
+                                })
+                              }
+                              className="upaya-btn upaya-btn-blue upaya-btn-sm"
+                            >
+                              <Truck size={14} />
+                              <span>Dispatch to Upaya</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1201,7 +1307,7 @@ export function UpayaSettingsPage() {
                   {pendingSearch ? `No pending orders matching "${pendingSearch}"` : 'All pending orders are dispatched!'}
                 </div>
                 <div style={{ fontSize: '12px', marginTop: '4px' }}>
-                  New orders created from the Vendor Portal or Admin Portal will appear here ready for 1-click handover.
+                  New orders created from the Vendor, Branch, or Admin Portal will appear here ready for 1-click handover.
                 </div>
               </div>
             )}
