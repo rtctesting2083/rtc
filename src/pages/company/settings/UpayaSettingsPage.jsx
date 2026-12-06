@@ -1284,6 +1284,8 @@ export function UpayaSettingsPage() {
                               onClick={() =>
                                 setHandoverShipment({
                                   ...ord,
+                                  orig_branch_name: origBranch?.name || ord.origin_branch_name || '',
+                                  orig_branch_district: origBranch?.district || '',
                                   dest_branch_name: destBranch?.name || ord.dest_branch_name || '',
                                   dest_branch_district: destBranch?.district || '',
                                 })

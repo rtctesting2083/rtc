@@ -332,9 +332,17 @@ export async function ensureUpayaTables(db) {
         cod_settlement_status TEXT,
         is_final_status INTEGER NOT NULL DEFAULT 0,
         raw_details_json TEXT,
+        sender_location_id INTEGER,
+        sender_area_id INTEGER,
+        sender_branch_name TEXT,
         last_synced_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `).run();
+
+    // Idempotent column upgrades for existing upaya_shipment_links tables
+    await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_location_id INTEGER').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_area_id INTEGER').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_branch_name TEXT').run().catch(() => {});
 
     await db.prepare(`
       CREATE TABLE IF NOT EXISTS upaya_api_and_webhook_logs (
@@ -935,6 +943,19 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       codAmount = 0;
     }
 
+    const senderBranchName = o.sender_branch_name ? String(o.sender_branch_name).trim() : '';
+    const senderLocationId = o.sender_location_id ? Number(o.sender_location_id) : null;
+    const senderAreaId = o.sender_area_id ? Number(o.sender_area_id) : null;
+    const baseClientNote = o.client_note ? String(o.client_note).trim() : '';
+    const combinedClientNote = senderBranchName
+      ? (baseClientNote
+          ? `[Sender Branch: ${senderBranchName}] ${baseClientNote}`
+          : `Sender Branch: ${senderBranchName}`
+        ).substring(0, 250)
+      : baseClientNote
+        ? baseClientNote.substring(0, 250)
+        : undefined;
+
     const payloadItem = {
       receiver_name: String(o.receiver_name).trim().substring(0, 100),
       receiver_contact: cleanPhone,
@@ -953,7 +974,7 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       height: o.height ? Number(o.height) : 0,
       order_type: orderType,
       order_reference_id: rawRef,
-      client_note: o.client_note ? String(o.client_note).substring(0, 250) : undefined,
+      client_note: combinedClientNote,
     };
 
     if (orderType === 'exchange_order') {
@@ -971,6 +992,9 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
     internalIdsMap.set(rawRef, {
       internalShipmentId: String(o.internal_shipment_id || o.id || rawRef),
       payloadItem,
+      senderLocationId,
+      senderAreaId,
+      senderBranchName: senderBranchName || null,
     });
   }
 
@@ -1029,10 +1053,14 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         INSERT INTO upaya_shipment_links (
           internal_shipment_id, order_reference_id, tracking_code, order_type,
           area_id, service_type_id, product_category_id, cod_amount,
+          sender_location_id, sender_area_id, sender_branch_name,
           current_status, is_final_status, last_synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unassigned-pickup', 0, datetime('now'))
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unassigned-pickup', 0, datetime('now'))
         ON CONFLICT(order_reference_id) DO UPDATE SET
           tracking_code = excluded.tracking_code,
+          sender_location_id = COALESCE(excluded.sender_location_id, upaya_shipment_links.sender_location_id),
+          sender_area_id = COALESCE(excluded.sender_area_id, upaya_shipment_links.sender_area_id),
+          sender_branch_name = COALESCE(excluded.sender_branch_name, upaya_shipment_links.sender_branch_name),
           current_status = 'unassigned-pickup',
           last_synced_at = datetime('now')
       `).bind(
@@ -1043,7 +1071,10 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         p.area_id,
         p.service_type_id,
         p.product_category_id,
-        p.cod_amount
+        p.cod_amount,
+        meta.senderLocationId,
+        meta.senderAreaId,
+        meta.senderBranchName
       ).run();
 
       try {
@@ -1077,6 +1108,7 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         trackingCode,
         currentStatus: 'unassigned-pickup',
         codAmount: p.cod_amount,
+        senderBranchName: meta.senderBranchName,
       });
     }
   }

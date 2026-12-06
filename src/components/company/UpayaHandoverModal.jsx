@@ -13,9 +13,11 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { upayaApi } from '../../integrations/upaya/upayaApi';
+import { useCompany } from '../../context/CompanyContext';
 import { UPAYA_SERVICE_TYPES, UPAYA_ORDER_TYPES } from '../../integrations/upaya/types';
 
 export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
+  const { findBranch } = useCompany() || {};
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [upayaConfig, setUpayaConfig] = useState(null);
 
@@ -39,6 +41,13 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [codAmount, setCodAmount] = useState(shipment?.cod_amount || 0);
   const [weight, setWeight] = useState(shipment?.weight_kg || shipment?.weight || 1);
   const [clientNote, setClientNote] = useState(shipment?.notes || '');
+
+  // Sender Branch Selection & Search (Upaya Branches)
+  const [senderSearch, setSenderSearch] = useState('');
+  const [filteredSenderHubs, setFilteredSenderHubs] = useState([]);
+  const [selectedSenderHub, setSelectedSenderHub] = useState(null);
+  const [senderDropdownOpen, setSenderDropdownOpen] = useState(false);
+  const senderSearchRef = useRef(null);
 
   // Destination Branch / Hub Selection & Search (Upaya Hubs Only)
   const [hubSearch, setHubSearch] = useState('');
@@ -67,56 +76,88 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successResult, setSuccessResult] = useState(null);
 
-  // Close dropdown on outside click
+  // Close dropdowns on outside click
   useEffect(() => {
     function handleClickOutside(event) {
       if (hubSearchRef.current && !hubSearchRef.current.contains(event.target)) {
         setDropdownOpen(false);
+      }
+      if (senderSearchRef.current && !senderSearchRef.current.contains(event.target)) {
+        setSenderDropdownOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Pre-load all 906 Upaya Destination Branches on modal mount
+  // Pre-load all Upaya Branches on modal mount and auto-match Sender & Destination branches
   useEffect(() => {
     setIsSearchingHub(true);
     upayaApi.getHubs('').then((res) => {
       const branches = res?.branches || res?.hubs || [];
       setAllHubs(branches);
       setFilteredHubs(branches);
+      setFilteredSenderHubs(branches);
 
-      // Auto-match delivery address OR destination branch name/district to an Upaya Destination Branch
-      const destBranchShort = String(shipment?.dest_branch_name || '')
-        .replace(/\s*\([^)]*\)\s*/g, '')
-        .replace(/\b(Sub-Metropolitan|Metropolitan|Rural Municipality|Municipality|Branch|Hub|City)\b/gi, '')
-        .trim();
-      const searchCandidates = [
-        destBranchShort,
-        String(shipment?.dest_branch_district || '').trim(),
-        String(shipment?.delivery_address || shipment?.receiver_address || shipment?.delivery_branch || '').trim(),
-      ].filter(Boolean);
+      const cleanBranchTitle = (name) =>
+        String(name || '')
+          .replace(/\s*\([^)]*\)\s*/g, '')
+          .replace(/\b(Sub-Metropolitan|Metropolitan|Rural Municipality|Municipality|Branch|Hub|City)\b/gi, '')
+          .trim();
 
-      if (searchCandidates.length > 0 && branches.length > 0) {
-        let matched = null;
-        for (const cand of searchCandidates) {
-          const lowerCand = cand.toLowerCase();
-          matched = branches.find((h) => {
-            const branchClean = (h.branch_name || h.hub_name || '').toLowerCase();
+      const findMatchingUpayaBranch = (candidates) => {
+        for (const cand of candidates) {
+          const lowerCand = String(cand || '').trim().toLowerCase();
+          if (!lowerCand) continue;
+          const exact = branches.find((h) => {
+            const b = (h.branch_name || h.hub_name || '').toLowerCase();
+            return b && (b === lowerCand || b.includes(lowerCand) || lowerCand.includes(b));
+          });
+          if (exact) return exact;
+          const fuzzy = branches.find((h) => {
             const hubClean = (h.parent_hub || h.hub_name || '').toLowerCase().replace(/ hub/g, '').trim();
             const areaClean = (h.area_name || '').toLowerCase();
             return (
-              (branchClean && (lowerCand.includes(branchClean) || branchClean.includes(lowerCand))) ||
               (hubClean && (lowerCand.includes(hubClean) || hubClean.includes(lowerCand))) ||
               (areaClean && (lowerCand.includes(areaClean) || areaClean.includes(lowerCand)))
             );
           });
-          if (matched) break;
+          if (fuzzy) return fuzzy;
         }
-        if (matched) {
-          setSelectedHub(matched);
-          setHubSearch(matched.branch_name || matched.hub_name);
-          handleEstimateRate(matched.location_id);
+        return null;
+      };
+
+      if (branches.length > 0) {
+        // 1. Auto-match Upaya Sender Branch from current/origin branch (fallback: Butwal)
+        const activeOriginObj =
+          (shipment?.current_branch_id && findBranch ? findBranch(shipment.current_branch_id) : null) ||
+          (shipment?.branch_id && findBranch ? findBranch(shipment.branch_id) : null);
+        const origBranchObj = shipment?.branch_id && findBranch ? findBranch(shipment.branch_id) : null;
+        const senderCandidates = [
+          cleanBranchTitle(shipment?.orig_branch_name || activeOriginObj?.name || origBranchObj?.name),
+          String(shipment?.orig_branch_district || activeOriginObj?.district || origBranchObj?.district || '').trim(),
+          String(shipment?.pickup_address || '').trim(),
+          'Butwal',
+        ].filter(Boolean);
+        const matchedSender = findMatchingUpayaBranch(senderCandidates);
+        if (matchedSender) {
+          setSelectedSenderHub(matchedSender);
+          setSenderSearch(matchedSender.branch_name || matchedSender.hub_name);
+        }
+
+        // 2. Auto-match Upaya Destination Branch from destination branch name/district or delivery address
+        const destBranchObj =
+          shipment?.destination_branch_id && findBranch ? findBranch(shipment.destination_branch_id) : null;
+        const destCandidates = [
+          cleanBranchTitle(shipment?.dest_branch_name || destBranchObj?.name),
+          String(shipment?.dest_branch_district || destBranchObj?.district || '').trim(),
+          String(shipment?.delivery_address || shipment?.receiver_address || shipment?.delivery_branch || '').trim(),
+        ].filter(Boolean);
+        const matchedDest = findMatchingUpayaBranch(destCandidates);
+        if (matchedDest) {
+          setSelectedHub(matchedDest);
+          setHubSearch(matchedDest.branch_name || matchedDest.hub_name);
+          handleEstimateRate(matchedDest.location_id);
         }
       }
     }).catch((err) => {
@@ -163,6 +204,38 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     }
     init();
   }, [shipment]);
+
+  // Search Upaya Sender Branches Autocomplete
+  const handleSenderSearchChange = (term) => {
+    setSenderSearch(term);
+    setSenderDropdownOpen(true);
+    const q = (term || '').trim().toLowerCase();
+    if (!q) {
+      setFilteredSenderHubs(allHubs);
+      return;
+    }
+    const filtered = allHubs.filter((h) =>
+      (h.branch_name && h.branch_name.toLowerCase().includes(q)) ||
+      (h.hub_name && h.hub_name.toLowerCase().includes(q)) ||
+      (h.parent_hub && h.parent_hub.toLowerCase().includes(q)) ||
+      (h.area_name && h.area_name.toLowerCase().includes(q)) ||
+      (h.search_title && h.search_title.toLowerCase().includes(q))
+    );
+    setFilteredSenderHubs(filtered);
+  };
+
+  const handleSelectSenderHub = (hub) => {
+    setSelectedSenderHub(hub);
+    setSenderSearch(hub.branch_name || hub.hub_name);
+    setSenderDropdownOpen(false);
+  };
+
+  const handleClearSenderHub = () => {
+    setSelectedSenderHub(null);
+    setSenderSearch('');
+    setFilteredSenderHubs(allHubs);
+    setSenderDropdownOpen(true);
+  };
 
   // Search Upaya Destination Branches Autocomplete
   const handleHubSearchChange = (term) => {
@@ -222,6 +295,11 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     e.preventDefault();
     setErrorMsg('');
 
+    if (!selectedSenderHub) {
+      setErrorMsg('Please search and select a valid Upaya sender branch/hub.');
+      return;
+    }
+
     if (!selectedHub) {
       setErrorMsg('Please search and select a valid Upaya destination branch/hub.');
       return;
@@ -248,6 +326,9 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       receiver_address: receiverAddress.trim(),
       receiver_landmark: receiverLandmark.trim() || undefined,
       area_id: selectedHub.area_id,
+      sender_location_id: selectedSenderHub.location_id,
+      sender_area_id: selectedSenderHub.area_id,
+      sender_branch_name: selectedSenderHub.branch_name || selectedSenderHub.hub_name,
       service_type_id: Number(serviceTypeId),
       product_category_id: Number(selectedCategoryId),
       product_price: Math.max(1, Number(productPrice)),
@@ -313,6 +394,12 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
               <span style={{ color: '#64748b', fontSize: '12px' }}>Order Reference:</span>{' '}
               <strong>{successResult.orders?.[0]?.orderReferenceId}</strong>
             </div>
+            {selectedSenderHub && (
+              <div style={{ marginBottom: '6px' }}>
+                <span style={{ color: '#64748b', fontSize: '12px' }}>Upaya Sender Branch:</span>{' '}
+                <strong>{selectedSenderHub.branch_name || selectedSenderHub.hub_name}</strong>
+              </div>
+            )}
             <div>
               <span style={{ color: '#64748b', fontSize: '12px' }}>Status:</span>{' '}
               <span style={{ background: '#fef3c7', color: '#b45309', padding: '2px 6px', borderRadius: '4px', fontSize: '11px', fontWeight: 700 }}>
@@ -354,6 +441,174 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
               <span>{errorMsg}</span>
             </div>
           )}
+
+          {/* Upaya Sender Branch Autocomplete Search (All Upaya Branches) */}
+          <div style={{ marginBottom: '14px', position: 'relative' }} ref={senderSearchRef}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '12.5px', color: '#1e293b' }}>
+                <span>Upaya Sender Branch</span>
+                <span style={{ color: '#dc2626' }}>*</span>
+                <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>
+                  ({allHubs.length || 907} Sender Branches available)
+                </span>
+              </label>
+              {selectedSenderHub ? (
+                <button
+                  type="button"
+                  onClick={handleClearSenderHub}
+                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11.5px', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline' }}
+                >
+                  Change Branch
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSenderDropdownOpen(!senderDropdownOpen);
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11.5px', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                >
+                  <span>Browse All Branches</span>
+                  <ChevronDown size={13} />
+                </button>
+              )}
+            </div>
+
+            <div style={{ position: 'relative' }}>
+              <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+              <input
+                type="text"
+                placeholder="Search and select Upaya Sender Branch (e.g., Butwal, Sandhikharka, Kathmandu Central, Pokhara)..."
+                value={senderSearch}
+                onChange={(e) => handleSenderSearchChange(e.target.value)}
+                onFocus={() => {
+                  setSenderDropdownOpen(true);
+                  if (filteredSenderHubs.length === 0) setFilteredSenderHubs(allHubs);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '9px 36px 9px 32px',
+                  borderRadius: '6px',
+                  border: selectedSenderHub ? '2px solid #16a34a' : '1px solid #cbd5e1',
+                  fontSize: '13px',
+                  background: selectedSenderHub ? '#f0fdf4' : '#ffffff',
+                }}
+              />
+
+              <div style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {isSearchingHub ? (
+                  <Loader2 size={15} className="animate-spin" color="#0284c7" />
+                ) : selectedSenderHub ? (
+                  <>
+                    <CheckCircle2 size={16} color="#16a34a" />
+                    <button
+                      type="button"
+                      onClick={handleClearSenderHub}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', alignItems: 'center', padding: '2px' }}
+                      title="Clear and pick another sender branch"
+                    >
+                      <X size={15} />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSenderDropdownOpen(!senderDropdownOpen)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex', alignItems: 'center', padding: '2px' }}
+                  >
+                    <ChevronDown size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {senderDropdownOpen && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  left: 0,
+                  right: 0,
+                  background: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '8px',
+                  boxShadow: '0 12px 28px rgba(0, 0, 0, 0.15)',
+                  zIndex: 1010,
+                  maxHeight: '250px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden',
+                  marginTop: '4px',
+                }}
+              >
+                <div style={{ padding: '6px 12px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                  <span>All Upaya Sender Branches ({filteredSenderHubs.length})</span>
+                  <span>Click to select</span>
+                </div>
+
+                <div style={{ overflowY: 'auto', flex: 1 }}>
+                  {filteredSenderHubs.length > 0 ? (
+                    filteredSenderHubs.map((hub) => {
+                      const isSel = selectedSenderHub?.location_id === hub.location_id;
+                      const displayName = hub.branch_name || hub.hub_name;
+                      return (
+                        <div
+                          key={hub.location_id}
+                          onClick={() => handleSelectSenderHub(hub)}
+                          style={{
+                            padding: '9px 12px',
+                            cursor: 'pointer',
+                            borderBottom: '1px solid #f1f5f9',
+                            fontSize: '12.5px',
+                            background: isSel ? '#f0fdf4' : '#ffffff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!isSel) e.currentTarget.style.background = '#f8fafc';
+                          }}
+                          onMouseLeave={(e) => {
+                            if (!isSel) e.currentTarget.style.background = '#ffffff';
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ width: '28px', height: '28px', borderRadius: '6px', background: isSel ? '#dcfce7' : '#fee2e2', color: isSel ? '#15803d' : '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                              <Send size={14} />
+                            </div>
+                            <div>
+                              <div style={{ fontWeight: 700, color: isSel ? '#15803d' : '#0f172a' }}>
+                                {displayName}
+                              </div>
+                              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '1px' }}>
+                                {hub.parent_hub && hub.parent_hub.toLowerCase() !== displayName.toLowerCase() && (
+                                  <span>Hub: <strong>{hub.parent_hub}</strong></span>
+                                )}
+                                {hub.area_name && hub.area_name.toLowerCase() !== displayName.toLowerCase() && (
+                                  <span>{hub.parent_hub && hub.parent_hub.toLowerCase() !== displayName.toLowerCase() ? ' · ' : ''}Area: {hub.area_name}</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <span style={{ fontSize: '11px', padding: '2px 7px', background: isSel ? '#dcfce7' : '#fee2e2', color: isSel ? '#15803d' : '#b91c1c', borderRadius: '4px', fontWeight: 600 }}>
+                              Branch #{hub.location_id}
+                            </span>
+                            <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>Area #{hub.area_id}</div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '12.5px' }}>
+                      No matching Upaya Sender Branch found for "{senderSearch}".
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Upaya Destination Branch Autocomplete Search (All 906 Branches) */}
           <div style={{ marginBottom: '14px', position: 'relative' }} ref={hubSearchRef}>
@@ -699,7 +954,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !selectedHub}
+              disabled={isSubmitting || !selectedHub || !selectedSenderHub}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -707,11 +962,11 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                 padding: '8px 20px',
                 borderRadius: '6px',
                 border: 'none',
-                background: isSubmitting || !selectedHub ? '#94a3b8' : '#dc2626',
+                background: isSubmitting || !selectedHub || !selectedSenderHub ? '#94a3b8' : '#dc2626',
                 color: '#ffffff',
                 fontSize: '12.5px',
                 fontWeight: 700,
-                cursor: isSubmitting || !selectedHub ? 'not-allowed' : 'pointer',
+                cursor: isSubmitting || !selectedHub || !selectedSenderHub ? 'not-allowed' : 'pointer',
               }}
             >
               {isSubmitting ? <Loader2 className="animate-spin" size={14} /> : <Truck size={14} />}
