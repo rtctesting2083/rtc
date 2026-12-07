@@ -306,15 +306,15 @@ export function CompanyOverviewPage() {
     { label: 'Failed / Returned', value: failedCount, color: '#ef4444' },
   ], [deliveredCount, outForDeliveryCount, arrivedDestinationCount, inTransitOnlyCount, atOriginHubCount, filteredShipments, failedCount]);
 
-  // 6-Category Shipment Status Breakdown Pipeline
+  // 6-Category Shipment Status Breakdown Pipeline (Unified RTC Brand Color Icons)
   const funnelStages = useMemo(() => [
     {
       num: '01',
       title: 'Total Booked',
       subtitle: `${filteredShipments.filter((s) => String(s.status || '').toLowerCase() === 'pending').length} pending pickup`,
       count: totalCount,
-      color: '#dc2626',
-      bgTint: '#fef2f2',
+      color: 'var(--admin-red, #dc2626)',
+      bgTint: 'var(--admin-red-light, #fef2f2)',
       icon: Package,
       pct: totalCount > 0 ? 100 : 0,
       route: '/company/shipments',
@@ -324,8 +324,8 @@ export function CompanyOverviewPage() {
       title: 'At Origin Hub',
       subtitle: 'Picked up / sorting',
       count: atOriginHubCount,
-      color: '#06b6d4',
-      bgTint: '#ecfeff',
+      color: 'var(--admin-red, #dc2626)',
+      bgTint: 'var(--admin-red-light, #fef2f2)',
       icon: Building2,
       pct: totalCount > 0 ? Math.round((atOriginHubCount / totalCount) * 100) : 0,
       route: '/company/shipments?status=picked_up',
@@ -335,8 +335,8 @@ export function CompanyOverviewPage() {
       title: 'In Transit',
       subtitle: 'Dispatched linehaul',
       count: inTransitOnlyCount,
-      color: '#3b82f6',
-      bgTint: '#eff6ff',
+      color: 'var(--admin-red, #dc2626)',
+      bgTint: 'var(--admin-red-light, #fef2f2)',
       icon: Truck,
       pct: totalCount > 0 ? Math.round((inTransitOnlyCount / totalCount) * 100) : 0,
       route: '/company/shipments?status=in_transit',
@@ -346,8 +346,8 @@ export function CompanyOverviewPage() {
       title: 'Arrived at Destination Branch',
       subtitle: 'Ready for rider dispatch',
       count: arrivedDestinationCount,
-      color: '#6366f1',
-      bgTint: '#eef2ff',
+      color: 'var(--admin-red, #dc2626)',
+      bgTint: 'var(--admin-red-light, #fef2f2)',
       icon: MapPin,
       pct: totalCount > 0 ? Math.round((arrivedDestinationCount / totalCount) * 100) : 0,
       route: '/company/shipments?status=received_at_branch',
@@ -357,8 +357,8 @@ export function CompanyOverviewPage() {
       title: 'Out for Delivery',
       subtitle: 'With delivery rider',
       count: outForDeliveryCount,
-      color: '#8b5cf6',
-      bgTint: '#f5f3ff',
+      color: 'var(--admin-red, #dc2626)',
+      bgTint: 'var(--admin-red-light, #fef2f2)',
       icon: Bike,
       pct: totalCount > 0 ? Math.round((outForDeliveryCount / totalCount) * 100) : 0,
       route: '/company/shipments?status=out_for_delivery',
@@ -368,8 +368,8 @@ export function CompanyOverviewPage() {
       title: 'Delivered',
       subtitle: 'Successfully completed',
       count: deliveredCount,
-      color: '#10b981',
-      bgTint: '#ecfdf5',
+      color: 'var(--admin-red, #dc2626)',
+      bgTint: 'var(--admin-red-light, #fef2f2)',
       icon: CheckCircle2,
       pct: totalCount > 0 ? Math.round((deliveredCount / totalCount) * 100) : 0,
       route: '/company/shipments?status=delivered',
@@ -529,9 +529,14 @@ export function CompanyOverviewPage() {
               <span className="exec-live-dot" />
               <span>Live Operations · 77 Districts Connected · Cloudflare D1 Persistent</span>
             </div>
-            <h1 className="exec-hero-title">
-              {greeting}, Super Administrator 👋
-            </h1>
+            <div className="exec-hero-title-row">
+              <span className="exec-hero-brand-icon" aria-hidden="true">
+                <ShieldCheck size={22} strokeWidth={2.3} />
+              </span>
+              <h1 className="exec-hero-title">
+                {greeting}, Super Administrator
+              </h1>
+            </div>
             <p className="exec-hero-subtitle">
               <span>{company?.name || 'R.T.C. Courier Pvt. Ltd.'} Enterprise Logistics Control Center</span>
               <span>•</span>
@@ -565,8 +570,8 @@ export function CompanyOverviewPage() {
               className="exec-btn exec-btn-primary"
               onClick={() => navigate('/company/orders/create')}
             >
-              <Plus size={16} strokeWidth={2.5} />
-              <span>+ Create Order</span>
+              <Plus size={16} strokeWidth={2.6} />
+              <span>Create Order</span>
             </button>
           </div>
         </div>
@@ -600,7 +605,7 @@ export function CompanyOverviewPage() {
 
         <div className="analytics-control-right">
           <span className="analytics-date-range-badge">
-            <Calendar size={13} />
+            <Calendar size={13} color="var(--admin-red, #dc2626)" />
             {timeRange === 'today'
               ? 'Showing orders placed today'
               : timeRange === 'week'
@@ -615,12 +620,12 @@ export function CompanyOverviewPage() {
         </div>
       </div>
 
-      {/* ── 3. Six High-Impact Executive KPI Cards ── */}
+      {/* ── 3. Six High-Impact Executive KPI Cards (RTC Brand Icon Styling) ── */}
       <div className="exec-kpi-grid">
         {/* KPI 1: Total Volume */}
         <div className="exec-kpi-card" onClick={() => navigate('/company/shipments')}>
           <div className="exec-kpi-top">
-            <div className="exec-kpi-icon-wrap exec-kpi-icon-red">
+            <div className="exec-kpi-icon-wrap exec-kpi-icon-brand">
               <Package size={22} strokeWidth={2.2} />
             </div>
             <span className="exec-kpi-trend up">
@@ -640,7 +645,7 @@ export function CompanyOverviewPage() {
         {/* KPI 2: Delivered & SLA */}
         <div className="exec-kpi-card" onClick={() => navigate('/company/shipments?status=delivered')}>
           <div className="exec-kpi-top">
-            <div className="exec-kpi-icon-wrap exec-kpi-icon-green">
+            <div className="exec-kpi-icon-wrap exec-kpi-icon-brand">
               <CheckCircle2 size={22} strokeWidth={2.2} />
             </div>
             <span className="exec-kpi-trend up">
@@ -648,19 +653,19 @@ export function CompanyOverviewPage() {
             </span>
           </div>
           <div className="exec-kpi-body">
-            <div className="exec-kpi-value" style={{ color: '#059669' }}>{deliveredCount}</div>
+            <div className="exec-kpi-value">{deliveredCount}</div>
             <div className="exec-kpi-label">Delivered Successfully</div>
           </div>
           <div className="exec-kpi-footer">
             <span>SLA Performance</span>
-            <strong style={{ color: '#059669' }}>{successRatePct}% on-time</strong>
+            <strong style={{ color: 'var(--admin-red, #dc2626)' }}>{successRatePct}% on-time</strong>
           </div>
         </div>
 
         {/* KPI 3: In Transit & Out for Delivery */}
         <div className="exec-kpi-card" onClick={() => navigate('/company/shipments?status=in_transit')}>
           <div className="exec-kpi-top">
-            <div className="exec-kpi-icon-wrap exec-kpi-icon-blue">
+            <div className="exec-kpi-icon-wrap exec-kpi-icon-brand">
               <Truck size={22} strokeWidth={2.2} />
             </div>
             <span className="exec-kpi-trend neutral">
@@ -668,7 +673,7 @@ export function CompanyOverviewPage() {
             </span>
           </div>
           <div className="exec-kpi-body">
-            <div className="exec-kpi-value" style={{ color: '#2563eb' }}>{inTransitCount}</div>
+            <div className="exec-kpi-value">{inTransitCount}</div>
             <div className="exec-kpi-label">In Transit &amp; On Road</div>
           </div>
           <div className="exec-kpi-footer">
@@ -680,7 +685,7 @@ export function CompanyOverviewPage() {
         {/* KPI 4: Pending Assignment */}
         <div className="exec-kpi-card" onClick={() => navigate('/company/shipments?status=pending')}>
           <div className="exec-kpi-top">
-            <div className="exec-kpi-icon-wrap exec-kpi-icon-amber">
+            <div className="exec-kpi-icon-wrap exec-kpi-icon-brand">
               <Clock size={22} strokeWidth={2.2} />
             </div>
             <span className="exec-kpi-trend down">
@@ -688,19 +693,19 @@ export function CompanyOverviewPage() {
             </span>
           </div>
           <div className="exec-kpi-body">
-            <div className="exec-kpi-value" style={{ color: '#d97706' }}>{pendingCount}</div>
+            <div className="exec-kpi-value" style={{ color: 'var(--admin-red, #dc2626)' }}>{pendingCount}</div>
             <div className="exec-kpi-label">Pending / Unassigned</div>
           </div>
           <div className="exec-kpi-footer">
             <span>Dispatch Queue</span>
-            <strong style={{ color: '#d97706' }}>Needs Rider</strong>
+            <strong style={{ color: 'var(--admin-red, #dc2626)' }}>Needs Rider</strong>
           </div>
         </div>
 
         {/* KPI 5: Delivery Revenue */}
         <div className="exec-kpi-card" onClick={() => navigate('/company/invoices')}>
           <div className="exec-kpi-top">
-            <div className="exec-kpi-icon-wrap exec-kpi-icon-purple">
+            <div className="exec-kpi-icon-wrap exec-kpi-icon-brand">
               <DollarSign size={22} strokeWidth={2.2} />
             </div>
             <span className="exec-kpi-trend up">
@@ -708,7 +713,7 @@ export function CompanyOverviewPage() {
             </span>
           </div>
           <div className="exec-kpi-body">
-            <div className="exec-kpi-value" style={{ color: '#7c3aed', fontSize: '20px' }}>
+            <div className="exec-kpi-value" style={{ fontSize: '21px' }}>
               NPR {deliveryRevenueCollected.toLocaleString()}
             </div>
             <div className="exec-kpi-label">Delivery Fee Revenue</div>
@@ -722,7 +727,7 @@ export function CompanyOverviewPage() {
         {/* KPI 6: COD Cash Handled */}
         <div className="exec-kpi-card" onClick={() => navigate('/company/cod-settlement')}>
           <div className="exec-kpi-top">
-            <div className="exec-kpi-icon-wrap exec-kpi-icon-teal">
+            <div className="exec-kpi-icon-wrap exec-kpi-icon-brand">
               <Banknote size={22} strokeWidth={2.2} />
             </div>
             <span className="exec-kpi-trend neutral">
@@ -730,7 +735,7 @@ export function CompanyOverviewPage() {
             </span>
           </div>
           <div className="exec-kpi-body">
-            <div className="exec-kpi-value" style={{ color: '#0d9488', fontSize: '20px' }}>
+            <div className="exec-kpi-value" style={{ fontSize: '21px' }}>
               NPR {codCollected.toLocaleString()}
             </div>
             <div className="exec-kpi-label">COD Cash Processed</div>
@@ -747,7 +752,8 @@ export function CompanyOverviewPage() {
         <div className="exec-card-header">
           <div className="exec-card-title-group">
             <h3 className="exec-card-title">
-              <Layers size={17} color="var(--admin-red, #dc2626)" /> Shipment Status Overview (Total Shipments by Stage)
+              <span className="exec-section-icon-pill"><Layers size={16} strokeWidth={2.2} /></span>
+              Shipment Status Overview (Total Shipments by Stage)
             </h3>
             <p className="exec-card-subtitle">
               Live count of shipments across Total Booked, Origin Hub, In Transit, Destination Branch, Out for Delivery, and Delivered
@@ -758,7 +764,7 @@ export function CompanyOverviewPage() {
               Total Booked: <b style={{ color: '#0f172a' }}>{totalCount}</b>
             </span>
             <span style={{ fontSize: '12px', color: '#64748b' }}>
-              Completion: <b style={{ color: '#10b981' }}>{successRatePct}%</b>
+              Completion: <b style={{ color: 'var(--admin-red, #dc2626)' }}>{successRatePct}%</b>
             </span>
           </div>
         </div>
@@ -774,17 +780,14 @@ export function CompanyOverviewPage() {
                 title={`View ${st.title} shipments`}
               >
                 <div className="pipeline-step-top">
-                  <span
-                    className="pipeline-step-icon-badge"
-                    style={{ background: st.bgTint, color: st.color }}
-                  >
-                    <StepIcon size={15} strokeWidth={2.2} />
+                  <span className="pipeline-step-icon-badge">
+                    <StepIcon size={16} strokeWidth={2.2} />
                   </span>
-                  <span className="pipeline-step-badge" style={{ color: st.color, background: st.bgTint }}>
+                  <span className="pipeline-step-badge" style={{ color: 'var(--admin-red, #dc2626)', background: 'var(--admin-red-light, #fef2f2)' }}>
                     {st.pct}%
                   </span>
                 </div>
-                <div className="pipeline-step-val" style={{ color: st.color }}>
+                <div className="pipeline-step-val" style={{ color: '#0f172a' }}>
                   {st.count}
                 </div>
                 <div className="pipeline-step-title">{st.title}</div>
@@ -792,7 +795,7 @@ export function CompanyOverviewPage() {
                 <div className="pipeline-step-progress-bar">
                   <div
                     className="pipeline-step-progress-fill"
-                    style={{ width: `${st.count > 0 ? Math.min(100, Math.max(8, st.pct)) : 0}%`, background: st.color }}
+                    style={{ width: `${st.count > 0 ? Math.min(100, Math.max(8, st.pct)) : 0}%`, background: 'var(--admin-red, #dc2626)' }}
                   />
                 </div>
               </div>
@@ -808,7 +811,8 @@ export function CompanyOverviewPage() {
           <div className="exec-card-header">
             <div className="exec-card-title-group">
               <h3 className="exec-card-title">
-                <Activity size={17} color="var(--admin-red, #dc2626)" /> Parcel Booking &amp; Delivery Trends
+                <span className="exec-section-icon-pill"><Activity size={16} strokeWidth={2.2} /></span>
+                Parcel Booking &amp; Delivery Trends
               </h3>
               <p className="exec-card-subtitle">
                 Volume progression vs successful deliveries over selected period
@@ -816,11 +820,11 @@ export function CompanyOverviewPage() {
             </div>
             <div className="chart-legend-row" style={{ margin: 0 }}>
               <div className="chart-legend-item">
-                <span className="chart-legend-swatch" style={{ background: '#3b82f6' }} />
+                <span className="chart-legend-swatch" style={{ background: 'var(--admin-red, #dc2626)' }} />
                 <span>Booked</span>
               </div>
               <div className="chart-legend-item">
-                <span className="chart-legend-swatch" style={{ background: '#10b981' }} />
+                <span className="chart-legend-swatch" style={{ background: '#1e293b' }} />
                 <span>Delivered</span>
               </div>
             </div>
@@ -884,7 +888,7 @@ export function CompanyOverviewPage() {
                         x={xCenter - 8}
                         y={172 - bookedHeight}
                         fontSize="8.5"
-                        fill="#2563eb"
+                        fill="#dc2626"
                         fontWeight="700"
                         textAnchor="middle"
                       >
@@ -909,7 +913,8 @@ export function CompanyOverviewPage() {
           <div className="exec-card-header">
             <div className="exec-card-title-group">
               <h3 className="exec-card-title">
-                <PieChart size={17} color="var(--admin-red, #dc2626)" /> Status Distribution
+                <span className="exec-section-icon-pill"><PieChart size={16} strokeWidth={2.2} /></span>
+                Status Distribution
               </h3>
               <p className="exec-card-subtitle">
                 Current parcel allocation by workflow state
@@ -952,7 +957,8 @@ export function CompanyOverviewPage() {
           <div className="exec-card-header">
             <div className="exec-card-title-group">
               <h3 className="exec-card-title">
-                <Building2 size={16} color="var(--admin-red, #dc2626)" /> Branch Leaderboard
+                <span className="exec-section-icon-pill"><Building2 size={15} strokeWidth={2.2} /></span>
+                Branch Leaderboard
               </h3>
               <p className="exec-card-subtitle">Top destination hubs by volume</p>
             </div>
@@ -971,7 +977,7 @@ export function CompanyOverviewPage() {
                 <div key={b.id} className="ranking-item">
                   <div className="ranking-top-row">
                     <span className="ranking-name">
-                      <MapPin size={12} color="#64748b" /> {b.name}
+                      <MapPin size={13} color="var(--admin-red, #dc2626)" /> {b.name}
                     </span>
                     <span className="ranking-metric">{b.count} parcels</span>
                   </div>
@@ -997,7 +1003,8 @@ export function CompanyOverviewPage() {
           <div className="exec-card-header">
             <div className="exec-card-title-group">
               <h3 className="exec-card-title">
-                <Bike size={16} color="var(--admin-red, #dc2626)" /> Live Fleet Status
+                <span className="exec-section-icon-pill"><Bike size={15} strokeWidth={2.2} /></span>
+                Live Fleet Status
               </h3>
               <p className="exec-card-subtitle">Couriers &amp; delivery agents</p>
             </div>
@@ -1011,8 +1018,8 @@ export function CompanyOverviewPage() {
 
           <div className="fleet-stats-matrix">
             <div className="fleet-stat-box">
-              <div className="fleet-stat-icon" style={{ background: '#ecfdf5', color: '#059669' }}>
-                <Bike size={18} />
+              <div className="fleet-stat-icon">
+                <Bike size={18} strokeWidth={2.2} />
               </div>
               <div className="fleet-stat-info">
                 <h5>{activeRiders}</h5>
@@ -1021,8 +1028,8 @@ export function CompanyOverviewPage() {
             </div>
 
             <div className="fleet-stat-box">
-              <div className="fleet-stat-icon" style={{ background: '#eff6ff', color: '#2563eb' }}>
-                <Truck size={18} />
+              <div className="fleet-stat-icon">
+                <Truck size={18} strokeWidth={2.2} />
               </div>
               <div className="fleet-stat-info">
                 <h5>{outForDeliveryCount}</h5>
@@ -1031,8 +1038,8 @@ export function CompanyOverviewPage() {
             </div>
 
             <div className="fleet-stat-box">
-              <div className="fleet-stat-icon" style={{ background: '#faf5ff', color: '#9333ea' }}>
-                <ShieldCheck size={18} />
+              <div className="fleet-stat-icon">
+                <ShieldCheck size={18} strokeWidth={2.2} />
               </div>
               <div className="fleet-stat-info">
                 <h5>100%</h5>
@@ -1041,8 +1048,8 @@ export function CompanyOverviewPage() {
             </div>
 
             <div className="fleet-stat-box">
-              <div className="fleet-stat-icon" style={{ background: '#f8fafc', color: '#475569' }}>
-                <Users size={18} />
+              <div className="fleet-stat-icon">
+                <Users size={18} strokeWidth={2.2} />
               </div>
               <div className="fleet-stat-info">
                 <h5>{totalRiders}</h5>
@@ -1053,9 +1060,9 @@ export function CompanyOverviewPage() {
 
           <button
             type="button"
-            className="exec-btn exec-btn-glass"
+            className="exec-btn exec-btn-brand-solid"
             onClick={() => navigate('/company/gps/live')}
-            style={{ width: '100%', justifyContent: 'center', background: '#0f172a', color: '#ffffff', marginTop: 'auto' }}
+            style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
           >
             <Navigation size={14} /> Open Live GPS Fleet Map
           </button>
@@ -1066,7 +1073,8 @@ export function CompanyOverviewPage() {
           <div className="exec-card-header">
             <div className="exec-card-title-group">
               <h3 className="exec-card-title">
-                <Users size={16} color="var(--admin-red, #dc2626)" /> Top Vendors
+                <span className="exec-section-icon-pill"><Users size={15} strokeWidth={2.2} /></span>
+                Top Vendors
               </h3>
               <p className="exec-card-subtitle">Highest volume merchant partners</p>
             </div>
@@ -1083,19 +1091,19 @@ export function CompanyOverviewPage() {
               <div key={v.name} className="ranking-item">
                 <div className="ranking-top-row">
                   <span className="ranking-name" style={{ maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <span style={{ width: '18px', height: '18px', borderRadius: '50%', background: '#fee2e2', color: '#dc2626', fontSize: '10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>
+                    <span style={{ width: '18px', height: '18px', borderRadius: '50%', background: 'var(--admin-red, #dc2626)', color: '#ffffff', fontSize: '10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, flexShrink: 0 }}>
                       {i + 1}
                     </span>
                     {v.name}
                   </span>
                   <span className="ranking-metric">
-                    {v.count} orders · <span style={{ color: '#059669', fontSize: '11.5px' }}>NPR {v.cod.toLocaleString()}</span>
+                    {v.count} orders · <span style={{ color: 'var(--admin-red, #dc2626)', fontSize: '11.5px' }}>NPR {v.cod.toLocaleString()}</span>
                   </span>
                 </div>
                 <div className="ranking-track">
                   <div
                     className="ranking-fill"
-                    style={{ width: `${Math.max(12, Math.round((v.count / Math.max(1, topVendors[0]?.count || 1)) * 100))}%`, background: '#3b82f6' }}
+                    style={{ width: `${Math.max(12, Math.round((v.count / Math.max(1, topVendors[0]?.count || 1)) * 100))}%`, background: 'var(--admin-red, #dc2626)' }}
                   />
                 </div>
               </div>
@@ -1114,7 +1122,8 @@ export function CompanyOverviewPage() {
         <div className="exec-card-header">
           <div className="exec-card-title-group">
             <h3 className="exec-card-title">
-              <AlertTriangle size={17} color="#d97706" /> Priority Action Center ({attentionList.length})
+              <span className="exec-section-icon-pill"><AlertTriangle size={16} strokeWidth={2.2} /></span>
+              Priority Action Center ({attentionList.length})
             </h3>
             <p className="exec-card-subtitle">
               Shipments requiring rider assignment, hub transfers, or exceptions handling
