@@ -619,6 +619,9 @@ export async function probeUpayaKeyOrigin(db, { baseUrl, apiKey, testLocationId 
       location_id: Number(testLocationId) || 792,
       service_type_id: 3,
       order_type: 'delivery_order',
+      length: null,
+      breadth: null,
+      height: null,
     }),
   });
   const text = await resp.text();
