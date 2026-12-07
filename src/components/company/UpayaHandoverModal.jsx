@@ -49,6 +49,10 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [senderDropdownOpen, setSenderDropdownOpen] = useState(false);
   const senderSearchRef = useRef(null);
 
+  // Branch-Specific Upaya Sender Accounts (Multi-Hub API Keys)
+  const [senderAccounts, setSenderAccounts] = useState([]);
+  const [allowFallbackSender, setAllowFallbackSender] = useState(false);
+
   // Destination Branch / Hub Selection & Search (Upaya Hubs Only)
   const [hubSearch, setHubSearch] = useState('');
   const [allHubs, setAllHubs] = useState([]);
@@ -157,7 +161,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
         if (matchedDest) {
           setSelectedHub(matchedDest);
           setHubSearch(matchedDest.branch_name || matchedDest.hub_name);
-          handleEstimateRate(matchedDest.location_id);
+          handleEstimateRate(matchedDest.location_id, matchedSender || null);
         }
       }
     }).catch((err) => {
@@ -167,13 +171,14 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     });
   }, [shipment]);
 
-  // Load initial settings & categories
+  // Load initial settings, categories & branch-specific Upaya sender accounts
   useEffect(() => {
     async function init() {
       try {
-        const [settingsRes, catRes] = await Promise.all([
+        const [settingsRes, catRes, senderAccRes] = await Promise.all([
           upayaApi.getSettings(),
           upayaApi.getCategories(),
+          upayaApi.getSenderAccounts().catch(() => ({ accounts: [] })),
         ]);
         if (settingsRes?.settings) {
           setUpayaConfig(settingsRes.settings);
@@ -181,6 +186,9 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
           if (settingsRes.settings.is_prepaid_account) {
             setCodAmount(0);
           }
+        }
+        if (Array.isArray(senderAccRes?.accounts)) {
+          setSenderAccounts(senderAccRes.accounts.filter((a) => a.is_active !== 0));
         }
         if (catRes?.categories) {
           setCategories(catRes.categories);
@@ -228,6 +236,10 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     setSelectedSenderHub(hub);
     setSenderSearch(hub.branch_name || hub.hub_name);
     setSenderDropdownOpen(false);
+    setAllowFallbackSender(false);
+    if (selectedHub?.location_id) {
+      handleEstimateRate(selectedHub.location_id, hub);
+    }
   };
 
   const handleClearSenderHub = () => {
@@ -235,6 +247,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     setSenderSearch('');
     setFilteredSenderHubs(allHubs);
     setSenderDropdownOpen(true);
+    setAllowFallbackSender(false);
   };
 
   // Search Upaya Destination Branches Autocomplete
@@ -271,8 +284,8 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
     setDropdownOpen(true);
   };
 
-  // Estimate Rate when Hub or Weight changes
-  const handleEstimateRate = async (locationId = selectedHub?.location_id) => {
+  // Estimate Rate when Hub, Sender Branch, or Weight changes
+  const handleEstimateRate = async (locationId = selectedHub?.location_id, senderOverride = selectedSenderHub) => {
     if (!locationId) return;
     setIsEstimating(true);
     try {
@@ -281,6 +294,8 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
         location_id: Number(locationId),
         service_type_id: Number(serviceTypeId),
         order_type: orderType,
+        sender_location_id: senderOverride?.location_id ? Number(senderOverride.location_id) : undefined,
+        sender_branch_name: senderOverride ? (senderOverride.branch_name || senderOverride.hub_name) : undefined,
       });
       setEstimatedRate(res?.data || res);
     } catch (err) {
@@ -289,6 +304,39 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       setIsEstimating(false);
     }
   };
+
+  // Determine which Upaya Account / Origin will actually be used for the chosen Sender Branch
+  const matchedSenderAccount = (() => {
+    if (!selectedSenderHub || !senderAccounts.length) return null;
+    const locId = Number(selectedSenderHub.location_id || 0);
+    const selName = String(selectedSenderHub.branch_name || selectedSenderHub.hub_name || '').trim().toLowerCase();
+    return (
+      senderAccounts.find((a) => Number(a.verified_from_location_id || 0) === locId || Number(a.location_id || 0) === locId) ||
+      senderAccounts.find((a) => {
+        const b = String(a.verified_from_branch_name || a.branch_name || '').trim().toLowerCase();
+        return b && selName && (b === selName || selName.includes(b) || b.includes(selName));
+      }) ||
+      null
+    );
+  })();
+
+  const defaultOriginLocationId = Number(upayaConfig?.default_from_location_id || (!estimatedRate?.usedBranchAccount ? estimatedRate?.fromLocationId : 0) || 0) || null;
+  const defaultOriginBranchName = upayaConfig?.default_from_branch_name || (!estimatedRate?.usedBranchAccount ? estimatedRate?.fromBranchName : '') || '';
+  const selectedSenderLocId = Number(selectedSenderHub?.location_id || 0) || null;
+  const selectedSenderName = selectedSenderHub ? (selectedSenderHub.branch_name || selectedSenderHub.hub_name) : '';
+
+  const effectiveOriginLocationId = matchedSenderAccount
+    ? Number(matchedSenderAccount.verified_from_location_id || matchedSenderAccount.location_id || 0) || null
+    : defaultOriginLocationId;
+  const effectiveOriginBranchName = matchedSenderAccount
+    ? (matchedSenderAccount.verified_from_branch_name || matchedSenderAccount.branch_name)
+    : defaultOriginBranchName;
+
+  const hasSenderOriginMismatch = Boolean(
+    selectedSenderLocId &&
+    effectiveOriginLocationId &&
+    selectedSenderLocId !== effectiveOriginLocationId
+  );
 
   // Submit Dispatch
   const handleSubmitDispatch = async (e) => {
@@ -329,6 +377,8 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       sender_location_id: selectedSenderHub.location_id,
       sender_area_id: selectedSenderHub.area_id,
       sender_branch_name: selectedSenderHub.branch_name || selectedSenderHub.hub_name,
+      sender_account_id: matchedSenderAccount?.id || undefined,
+      allow_fallback_sender_account: allowFallbackSender || undefined,
       service_type_id: Number(serviceTypeId),
       product_category_id: Number(selectedCategoryId),
       product_price: Math.max(1, Number(productPrice)),
@@ -500,7 +550,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                   <Loader2 size={15} className="animate-spin" color="#0284c7" />
                 ) : selectedSenderHub ? (
                   <>
-                    <CheckCircle2 size={16} color="#16a34a" />
+                    <CheckCircle2 size={16} color={hasSenderOriginMismatch ? '#d97706' : '#16a34a'} />
                     <button
                       type="button"
                       onClick={handleClearSenderHub}
@@ -521,6 +571,73 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                 )}
               </div>
             </div>
+
+            {/* Live Upaya Sender Account Routing Status / Mismatch Guard */}
+            {selectedSenderHub && !hasSenderOriginMismatch && effectiveOriginBranchName && (
+              <div
+                style={{
+                  marginTop: '6px',
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  color: '#166534',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                <ShieldCheck size={14} color="#16a34a" style={{ flexShrink: 0 }} />
+                <span>
+                  {matchedSenderAccount
+                    ? `Dedicated Upaya API Key matched: ${matchedSenderAccount.account_label || matchedSenderAccount.branch_name} (Upaya Origin: ${effectiveOriginBranchName})`
+                    : `Matched Default Upaya Account (Upaya Origin: ${effectiveOriginBranchName})`}
+                </span>
+              </div>
+            )}
+
+            {selectedSenderHub && hasSenderOriginMismatch && (
+              <div
+                style={{
+                  marginTop: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  background: '#fffbeb',
+                  border: '1px solid #f59e0b',
+                  color: '#92400e',
+                  fontSize: '12px',
+                  lineHeight: 1.45,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <AlertCircle size={16} color="#d97706" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#92400e', marginBottom: '3px' }}>
+                      Sender Branch API Key Required for "{selectedSenderName}"
+                    </div>
+                    <div>
+                      Upaya Client API v1 binds every order's Sender Branch to the API Key's Upaya account. Your current key belongs to{' '}
+                      <strong>{effectiveOriginBranchName}</strong> (Location #{effectiveOriginLocationId}), so Upaya would set{' '}
+                      <strong>Sender Branch = {effectiveOriginBranchName}</strong> instead of <strong>{selectedSenderName}</strong>.
+                    </div>
+                    <div style={{ marginTop: '5px', fontWeight: 600 }}>
+                      Fix permanently: Go to <strong>Upaya Integration → Configuration &amp; Keys → Branch-Specific Sender Accounts</strong> and add your{' '}
+                      <strong>{selectedSenderName}</strong> Upaya API Key.
+                    </div>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '8px', cursor: 'pointer', fontWeight: 600, color: '#78350f' }}>
+                      <input
+                        type="checkbox"
+                        checked={allowFallbackSender}
+                        onChange={(e) => setAllowFallbackSender(e.target.checked)}
+                      />
+                      <span>Proceed anyway using {effectiveOriginBranchName} Upaya Account</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {senderDropdownOpen && (
               <div
@@ -932,10 +1049,17 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
 
           {/* Rate Estimate Box */}
           {estimatedRate && (
-            <div style={{ padding: '10px 14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '12.5px', color: '#166534', fontWeight: 600 }}>
-                Estimated Upaya Delivery Tariff:
-              </span>
+            <div style={{ padding: '10px 14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+              <div>
+                <div style={{ fontSize: '12.5px', color: '#166534', fontWeight: 600 }}>
+                  Estimated Upaya Delivery Tariff:
+                </div>
+                {estimatedRate.fromBranchName && (
+                  <div style={{ fontSize: '11px', color: '#15803d', marginTop: '2px' }}>
+                    Route priced by Upaya: <strong>{estimatedRate.fromBranchName}</strong> → <strong>{selectedHub?.branch_name || selectedHub?.hub_name}</strong>
+                  </div>
+                )}
+              </div>
               <span style={{ fontSize: '14px', fontWeight: 800, color: '#15803d' }}>
                 NPR {estimatedRate.totalDeliveryCharge || 0}
               </span>
@@ -954,7 +1078,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !selectedHub || !selectedSenderHub}
+              disabled={isSubmitting || !selectedHub || !selectedSenderHub || (hasSenderOriginMismatch && !allowFallbackSender)}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -962,11 +1086,11 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
                 padding: '8px 20px',
                 borderRadius: '6px',
                 border: 'none',
-                background: isSubmitting || !selectedHub || !selectedSenderHub ? '#94a3b8' : '#dc2626',
+                background: isSubmitting || !selectedHub || !selectedSenderHub || (hasSenderOriginMismatch && !allowFallbackSender) ? '#94a3b8' : '#dc2626',
                 color: '#ffffff',
                 fontSize: '12.5px',
                 fontWeight: 700,
-                cursor: isSubmitting || !selectedHub || !selectedSenderHub ? 'not-allowed' : 'pointer',
+                cursor: isSubmitting || !selectedHub || !selectedSenderHub || (hasSenderOriginMismatch && !allowFallbackSender) ? 'not-allowed' : 'pointer',
               }}
             >
               {isSubmitting ? <Loader2 className="animate-spin" size={14} /> : <Truck size={14} />}

@@ -101,6 +101,27 @@ export const upayaApi = {
     }),
   getShipmentLinks: (trackingCode = '') =>
     fetchJson(`/links${trackingCode ? `?tracking_code=${encodeURIComponent(trackingCode)}` : ''}`),
+  unlinkShipmentForRedispatch: (trackingCode) =>
+    fetchJson(`/links/${encodeURIComponent(trackingCode)}`, {
+      method: 'DELETE',
+    }),
+
+  // 6b. Multi-Branch Upaya Sender Accounts (Per-Branch API Keys)
+  getSenderAccounts: (environment = '') =>
+    fetchJson(`/sender-accounts${environment ? `?environment=${encodeURIComponent(environment)}` : ''}`),
+  saveSenderAccount: (payload) =>
+    fetchJson('/sender-accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteSenderAccount: (id) =>
+    fetchJson(`/sender-accounts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  detectDefaultOrigin: () =>
+    fetchJson('/detect-default-origin', {
+      method: 'POST',
+    }),
 
   // 7. Audit Logs
   getLogs: ({ type = '', status = '', tracking_code = '', limit = 50, offset = 0 } = {}) => {

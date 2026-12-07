@@ -65,6 +65,21 @@ export function UpayaSettingsPage() {
   const [autoSyncOrderStatus, setAutoSyncOrderStatus] = useState(true);
   const [webhookSecretSlug, setWebhookSecretSlug] = useState('');
   const [lastReferenceSyncAt, setLastReferenceSyncAt] = useState(null);
+  const [defaultFromLocationId, setDefaultFromLocationId] = useState(null);
+  const [defaultFromBranchName, setDefaultFromBranchName] = useState('');
+  const [detectingOrigin, setDetectingOrigin] = useState(false);
+
+  // Branch-Specific Upaya Sender Accounts State
+  const [senderAccounts, setSenderAccounts] = useState([]);
+  const [senderAccBranchSearch, setSenderAccBranchSearch] = useState('');
+  const [senderAccLocationId, setSenderAccLocationId] = useState('');
+  const [senderAccBranchName, setSenderAccBranchName] = useState('');
+  const [senderAccHubName, setSenderAccHubName] = useState('');
+  const [senderAccApiKey, setSenderAccApiKey] = useState('');
+  const [senderAccLabel, setSenderAccLabel] = useState('');
+  const [senderAccPrepaid, setSenderAccPrepaid] = useState(false);
+  const [savingSenderAccount, setSavingSenderAccount] = useState(false);
+  const [unlinkingCode, setUnlinkingCode] = useState('');
 
   // Reference Cache State (Branches + Areas + Categories)
   const [isSyncingRef, setIsSyncingRef] = useState(false);
@@ -160,6 +175,8 @@ export function UpayaSettingsPage() {
         setAutoSyncOrderStatus(Boolean(s.auto_sync_order_status));
         setWebhookSecretSlug(s.webhook_secret_slug || '');
         setLastReferenceSyncAt(s.last_reference_sync_at || null);
+        setDefaultFromLocationId(s.default_from_location_id || null);
+        setDefaultFromBranchName(s.default_from_branch_name || '');
         if (s.cached_locations_count !== undefined) {
           setCachedLocationsCount(s.cached_locations_count);
         }
@@ -168,6 +185,110 @@ export function UpayaSettingsPage() {
       showToast('error', 'Failed to load Upaya settings: ' + err.message, 0);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const loadSenderAccounts = async (envOverride = '') => {
+    try {
+      const res = await upayaApi.getSenderAccounts(envOverride);
+      setSenderAccounts(Array.isArray(res?.accounts) ? res.accounts : []);
+    } catch (err) {
+      console.warn('Could not load Upaya sender accounts:', err);
+    }
+  };
+
+  const handleDetectDefaultOrigin = async () => {
+    setDetectingOrigin(true);
+    try {
+      const res = await upayaApi.detectDefaultOrigin();
+      if (res?.fromLocationId) {
+        setDefaultFromLocationId(res.fromLocationId);
+        setDefaultFromBranchName(res.fromBranchName || `Location #${res.fromLocationId}`);
+        showToast('success', `Verified Default API Key Origin: ${res.fromBranchName || `Location #${res.fromLocationId}`} (#${res.fromLocationId}).`);
+      }
+    } catch (err) {
+      showToast('error', err.message || 'Failed to detect default Upaya origin.', 0);
+    } finally {
+      setDetectingOrigin(false);
+    }
+  };
+
+  const handleSaveSenderAccount = async (e) => {
+    e.preventDefault();
+    if (!senderAccLocationId || !senderAccBranchName) {
+      showToast('error', 'Please select an Upaya Sender Branch first.', 0);
+      return;
+    }
+    if (!senderAccApiKey.trim()) {
+      showToast('error', 'Please enter the 32-character Upaya API Key for this Sender Branch.', 0);
+      return;
+    }
+    setSavingSenderAccount(true);
+    try {
+      const res = await upayaApi.saveSenderAccount({
+        environment,
+        location_id: Number(senderAccLocationId),
+        branch_name: senderAccBranchName,
+        hub_name: senderAccHubName,
+        account_label: senderAccLabel.trim() || `${senderAccBranchName} Upaya Account`,
+        api_key: senderAccApiKey.trim(),
+        is_prepaid_account: senderAccPrepaid,
+        is_active: true,
+      });
+      await loadSenderAccounts(environment);
+      setSenderAccLocationId('');
+      setSenderAccBranchName('');
+      setSenderAccHubName('');
+      setSenderAccBranchSearch('');
+      setSenderAccApiKey('');
+      setSenderAccLabel('');
+      setSenderAccPrepaid(false);
+      if (res?.verificationWarning) {
+        showToast('error', `Saved, but ${res.verificationWarning}`, 0);
+      } else {
+        showToast(
+          'success',
+          `Verified & saved Upaya Sender Account for ${senderAccBranchName} (Upaya Origin: ${res?.verifiedFromBranchName || senderAccBranchName} #${res?.verifiedFromLocationId || senderAccLocationId}).`
+        );
+      }
+    } catch (err) {
+      showToast('error', err.message || 'Failed to save Upaya Sender Account.', 0);
+    } finally {
+      setSavingSenderAccount(false);
+    }
+  };
+
+  const handleDeleteSenderAccount = async (acc) => {
+    if (!window.confirm(`Remove branch-specific Upaya API Key for "${acc.branch_name}"?`)) return;
+    try {
+      await upayaApi.deleteSenderAccount(acc.id);
+      await loadSenderAccounts(environment);
+      showToast('success', `Removed Upaya Sender Account for ${acc.branch_name}.`);
+    } catch (err) {
+      showToast('error', err.message || 'Failed to delete sender account.', 0);
+    }
+  };
+
+  const handleUnlinkForRedispatch = async (ord) => {
+    const code = ord.tracking_code;
+    if (!code) return;
+    const refLabel = String(ord.order_reference_id || '').replace(/_/g, '-');
+    if (
+      !window.confirm(
+        `Unlink Upaya waybill ${code} from ${refLabel} so it returns to "Pending Orders Ready for Upaya Handover"?\n\nImportant: Make sure ${code} is cancelled in Upaya Solution Portal first so Upaya does not attempt a duplicate pickup.`
+      )
+    ) {
+      return;
+    }
+    setUnlinkingCode(code);
+    try {
+      const res = await upayaApi.unlinkShipmentForRedispatch(code);
+      showToast('success', res?.message || `Unlinked ${code}. Ready for re-dispatch.`);
+      await loadOrders();
+    } catch (err) {
+      showToast('error', err.message || 'Could not unlink order.', 0);
+    } finally {
+      setUnlinkingCode('');
     }
   };
 
@@ -277,11 +398,18 @@ export function UpayaSettingsPage() {
 
   useEffect(() => {
     loadSettings();
+    loadSenderAccounts();
     loadCategories();
     loadBranches();
     loadOrders();
     loadCodSummary();
   }, []);
+
+  useEffect(() => {
+    if (environment) {
+      loadSenderAccounts(environment);
+    }
+  }, [environment]);
 
   useEffect(() => {
     if (activeTab === 'cache') {
@@ -1116,6 +1244,215 @@ export function UpayaSettingsPage() {
               </button>
             </div>
           </div>
+
+          {/* Card 3 (Full Width): Multi-Branch Upaya Sender Accounts (Per-Branch API Keys) */}
+          <div className="upaya-card" style={{ gridColumn: '1 / -1' }}>
+            <div className="upaya-card-header">
+              <div>
+                <h3 className="upaya-card-title">
+                  <MapPin size={18} color="#dc2626" />
+                  <span>Branch-Specific Upaya Sender Accounts ({environment})</span>
+                </h3>
+                <p className="upaya-card-desc">
+                  Upaya Client API v1 binds every order&apos;s <strong>Sender Branch</strong> (<code>clientHub</code> / <code>clientLocation</code>) to the Upaya account owning the <code>X-API-Key</code>. Add each origin branch&apos;s Upaya API Key (e.g., <strong>Kathmandu</strong>, <strong>Butwal</strong>, <strong>Pokhara</strong>) here so orders dispatched with that Sender Branch are created under the exact matching hub in the Upaya Solution Portal.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    padding: '5px 10px',
+                    borderRadius: '8px',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    color: '#334155',
+                    fontWeight: 600,
+                  }}
+                >
+                  Default Key Origin:{' '}
+                  <strong style={{ color: '#dc2626' }}>
+                    {defaultFromBranchName
+                      ? `${defaultFromBranchName} (#${defaultFromLocationId})`
+                      : 'Not verified yet'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDetectDefaultOrigin}
+                  disabled={detectingOrigin}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  <RefreshCw size={13} className={detectingOrigin ? 'animate-spin' : ''} />
+                  <span>{detectingOrigin ? 'Checking...' : 'Verify Default Origin'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Existing Configured Branch Sender Accounts */}
+            {senderAccounts.length > 0 && (
+              <div className="upaya-table-wrap" style={{ marginBottom: '16px' }}>
+                <table className="upaya-table">
+                  <thead>
+                    <tr>
+                      <th>Sender Branch</th>
+                      <th>Verified Upaya Origin</th>
+                      <th>Account Label</th>
+                      <th>API Key (Masked)</th>
+                      <th>Billing</th>
+                      <th style={{ textAlign: 'right' }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {senderAccounts.map((acc) => {
+                      const originMatches =
+                        !acc.verified_from_location_id ||
+                        Number(acc.verified_from_location_id) === Number(acc.location_id);
+                      return (
+                        <tr key={acc.id}>
+                          <td>
+                            <strong style={{ color: '#0f172a' }}>{acc.branch_name}</strong>
+                            <div style={{ fontSize: '11px', color: '#64748b' }}>Location #{acc.location_id}</div>
+                          </td>
+                          <td>
+                            <span
+                              className="upaya-pill"
+                              style={{
+                                background: originMatches ? '#dcfce7' : '#fef3c7',
+                                color: originMatches ? '#15803d' : '#92400e',
+                              }}
+                            >
+                              {acc.verified_from_branch_name || acc.branch_name}
+                              {acc.verified_from_location_id ? ` (#${acc.verified_from_location_id})` : ''}
+                            </span>
+                          </td>
+                          <td style={{ color: '#334155' }}>{acc.account_label || '—'}</td>
+                          <td style={{ fontFamily: 'monospace', fontSize: '12px', color: '#475569' }}>
+                            {acc.api_key}
+                          </td>
+                          <td>
+                            <span
+                              className="upaya-pill"
+                              style={{
+                                background: acc.is_prepaid_account ? '#fffbeb' : '#f1f5f9',
+                                color: acc.is_prepaid_account ? '#b45309' : '#334155',
+                              }}
+                            >
+                              {acc.is_prepaid_account ? 'Prepaid (COD 0)' : 'COD Enabled'}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSenderAccount(acc)}
+                              className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                              style={{ color: '#dc2626', borderColor: '#fecaca' }}
+                            >
+                              <X size={13} />
+                              <span>Remove</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Add / Update Branch Sender Account Form */}
+            <form
+              onSubmit={handleSaveSenderAccount}
+              style={{
+                padding: '14px 16px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '10px',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                gap: '12px',
+                alignItems: 'end',
+              }}
+            >
+              <div>
+                <label className="upaya-label">Upaya Sender Branch *</label>
+                <input
+                  type="text"
+                  className="upaya-input"
+                  placeholder="Type branch (e.g., Kathmandu, Pokhara, Butwal)..."
+                  value={senderAccBranchSearch}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSenderAccBranchSearch(val);
+                    const q = val.trim().toLowerCase();
+                    const exact = (branchesList || []).find(
+                      (b) => String(b.branch_name || b.hub_name || '').toLowerCase() === q
+                    );
+                    if (exact) {
+                      setSenderAccLocationId(String(exact.location_id));
+                      setSenderAccBranchName(exact.branch_name || exact.hub_name);
+                      setSenderAccHubName(exact.parent_hub || exact.hub_name || '');
+                    } else {
+                      setSenderAccLocationId('');
+                      setSenderAccBranchName('');
+                    }
+                  }}
+                  list="upaya-sender-branch-datalist"
+                />
+                <datalist id="upaya-sender-branch-datalist">
+                  {(branchesList || []).map((b) => (
+                    <option key={b.location_id} value={b.branch_name || b.hub_name} />
+                  ))}
+                </datalist>
+                {senderAccLocationId && (
+                  <div style={{ fontSize: '11px', color: '#15803d', fontWeight: 600, marginTop: '3px' }}>
+                    ✓ Selected: {senderAccBranchName} (Location #{senderAccLocationId})
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="upaya-label">{environment} Upaya API Key *</label>
+                <input
+                  type="password"
+                  className="upaya-input upaya-input-mono"
+                  placeholder="32-char X-API-Key from that branch's Upaya portal"
+                  value={senderAccApiKey}
+                  onChange={(e) => setSenderAccApiKey(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="upaya-label">Account Label (Optional)</label>
+                <input
+                  type="text"
+                  className="upaya-input"
+                  placeholder="e.g., RTC Kathmandu Hub Account"
+                  value={senderAccLabel}
+                  onChange={(e) => setSenderAccLabel(e.target.value)}
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={senderAccPrepaid}
+                    onChange={(e) => setSenderAccPrepaid(e.target.checked)}
+                  />
+                  <span>Prepaid Account (COD = 0)</span>
+                </label>
+                <button
+                  type="submit"
+                  disabled={savingSenderAccount}
+                  className="upaya-btn upaya-btn-primary upaya-btn-sm"
+                  style={{ justifyContent: 'center' }}
+                >
+                  {savingSenderAccount ? <RefreshCw size={13} className="animate-spin" /> : <Key size={13} />}
+                  <span>{savingSenderAccount ? 'Verifying with Upaya...' : 'Verify & Save Branch Key'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -1413,6 +1750,21 @@ export function UpayaSettingsPage() {
                 <tbody>
                   {filteredDispatchedOrders.map((ord) => {
                     const meta = getUpayaStatusMeta(ord.current_status);
+                    let parsedRaw = null;
+                    if (ord.raw_details_json) {
+                      try { parsedRaw = JSON.parse(ord.raw_details_json); } catch {}
+                    }
+                    const actualUpayaOrigin = parsedRaw?.clientLocation || parsedRaw?.clientHub || '';
+                    const selectedSender = ord.sender_branch_name || '';
+                    const originMismatched = Boolean(
+                      selectedSender &&
+                      actualUpayaOrigin &&
+                      !actualUpayaOrigin.toLowerCase().includes(selectedSender.toLowerCase()) &&
+                      !selectedSender.toLowerCase().includes(actualUpayaOrigin.toLowerCase())
+                    );
+                    const canUnlink = ['unassigned-pickup', 'cancelled', 'canceled', 'failed-pickup'].includes(
+                      String(ord.current_status || '').toLowerCase()
+                    );
                     return (
                       <tr key={ord.id}>
                         <td>
@@ -1437,6 +1789,16 @@ export function UpayaSettingsPage() {
                               </button>
                             )}
                           </div>
+                          {(selectedSender || actualUpayaOrigin) && (
+                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '3px', display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
+                              <span>Origin: <strong style={{ color: '#0f172a' }}>{actualUpayaOrigin || selectedSender}</strong></span>
+                              {originMismatched && (
+                                <span style={{ background: '#fef3c7', color: '#92400e', padding: '1px 5px', borderRadius: '4px', fontSize: '10px', fontWeight: 700 }}>
+                                  Selected: {selectedSender}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td>
                           <div style={{ fontWeight: 700, fontFamily: 'monospace', color: '#0f172a' }}>
@@ -1462,15 +1824,30 @@ export function UpayaSettingsPage() {
                           {ord.last_synced_at ? new Date(ord.last_synced_at).toLocaleString() : '—'}
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenTrack(ord.tracking_code)}
-                            disabled={!ord.tracking_code}
-                            className="upaya-btn upaya-btn-secondary upaya-btn-sm"
-                          >
-                            <Activity size={13} color="#dc2626" />
-                            <span>Live Track &amp; POD</span>
-                          </button>
+                          <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenTrack(ord.tracking_code)}
+                              disabled={!ord.tracking_code}
+                              className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                            >
+                              <Activity size={13} color="#dc2626" />
+                              <span>Live Track &amp; POD</span>
+                            </button>
+                            {canUnlink && ord.tracking_code && (
+                              <button
+                                type="button"
+                                onClick={() => handleUnlinkForRedispatch(ord)}
+                                disabled={unlinkingCode === ord.tracking_code}
+                                title="Unlink after cancelling in Upaya Portal to re-dispatch with corrected Sender Branch"
+                                className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                                style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                              >
+                                <RefreshCw size={12} className={unlinkingCode === ord.tracking_code ? 'animate-spin' : ''} />
+                                <span>Re-dispatch</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

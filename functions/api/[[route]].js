@@ -15689,6 +15689,50 @@ export async function onRequest(context) {
           const { results } = await db.prepare(query).bind(...params).all().catch(() => ({ results: [] }));
           return jsonResponse({ success: true, links: results || [] });
         }
+
+        // 15b. Unlink unassigned/cancelled Upaya order for re-dispatch: DELETE /api/admin/upaya/links/:trackingCode
+        if (path.startsWith('admin/upaya/links/') && (method === 'DELETE' || method === 'POST')) {
+          const code = decodeURIComponent(path.replace(/^admin\/upaya\/links\//, '').split('/')[0] || '');
+          try {
+            const res = await upaya.unlinkUpayaOrderForRedispatch(db, code);
+            return jsonResponse(res);
+          } catch (unlinkErr) {
+            return jsonResponse({ success: false, error: unlinkErr.message }, 400);
+          }
+        }
+
+        // 16. Multi-Branch Upaya Sender Accounts (Per-Branch API Keys & Origin Detection)
+        if (path === 'admin/upaya/sender-accounts' && method === 'GET') {
+          const envParam = url.searchParams.get('environment') || null;
+          const accounts = await upaya.listUpayaSenderAccounts(db, { environment: envParam, includeSecrets: false });
+          return jsonResponse({ success: true, accounts });
+        }
+
+        if (path === 'admin/upaya/sender-accounts' && (method === 'POST' || method === 'PUT')) {
+          try {
+            const body = await request.json();
+            const saved = await upaya.upsertUpayaSenderAccount(db, body);
+            return jsonResponse({ success: true, ...saved });
+          } catch (accErr) {
+            return jsonResponse({ success: false, error: accErr.message }, 400);
+          }
+        }
+
+        if (path.startsWith('admin/upaya/sender-accounts/') && method === 'DELETE') {
+          const accId = Number(path.split('/')[3] || 0);
+          if (!accId) return jsonResponse({ success: false, error: 'Sender account ID required' }, 400);
+          const delRes = await upaya.deleteUpayaSenderAccount(db, accId);
+          return jsonResponse({ success: true, ...delRes });
+        }
+
+        if (path === 'admin/upaya/detect-default-origin' && method === 'POST') {
+          try {
+            const detected = await upaya.detectDefaultUpayaOrigin(db, { force: true });
+            return jsonResponse({ success: true, ...detected });
+          } catch (detErr) {
+            return jsonResponse({ success: false, error: detErr.message }, 400);
+          }
+        }
       }
 
 // 14. Fallback for unrecognized API routes

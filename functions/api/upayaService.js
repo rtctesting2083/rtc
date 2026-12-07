@@ -339,10 +339,38 @@ export async function ensureUpayaTables(db) {
       )
     `).run();
 
-    // Idempotent column upgrades for existing upaya_shipment_links tables
+    // Idempotent column upgrades for existing upaya_shipment_links & settings tables
     await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_location_id INTEGER').run().catch(() => {});
     await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_area_id INTEGER').run().catch(() => {});
     await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_branch_name TEXT').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_shipment_links ADD COLUMN sender_account_id INTEGER').run().catch(() => {});
+    await db.prepare('ALTER TABLE integration_upaya_settings ADD COLUMN default_from_location_id INTEGER').run().catch(() => {});
+    await db.prepare('ALTER TABLE integration_upaya_settings ADD COLUMN default_from_branch_name TEXT').run().catch(() => {});
+
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS upaya_sender_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        environment TEXT NOT NULL DEFAULT 'PRODUCTION' CHECK (environment IN ('STAGING', 'PRODUCTION')),
+        location_id INTEGER NOT NULL,
+        branch_name TEXT NOT NULL,
+        hub_name TEXT,
+        account_label TEXT,
+        api_key TEXT NOT NULL,
+        verified_from_location_id INTEGER,
+        verified_from_branch_name TEXT,
+        is_prepaid_account INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_verified_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(environment, location_id)
+      )
+    `).run();
+
+    await db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_upaya_sender_accounts_env_loc
+      ON upaya_sender_accounts(environment, location_id, is_active)
+    `).run();
 
     await db.prepare(`
       CREATE TABLE IF NOT EXISTS upaya_api_and_webhook_logs (
@@ -423,6 +451,11 @@ export async function getUpayaSettings(db, includeSecrets = false) {
 
   const locCount = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_locations').first().catch(() => ({ cnt: 0 }));
   const catCount = await db.prepare('SELECT COUNT(*) as cnt FROM upaya_cached_categories').first().catch(() => ({ cnt: 0 }));
+  const senderAccountsCount = await db
+    .prepare('SELECT COUNT(*) as cnt FROM upaya_sender_accounts WHERE environment = ? AND is_active = 1')
+    .bind(row.environment || 'STAGING')
+    .first()
+    .catch(() => ({ cnt: 0 }));
 
   return {
     ...row,
@@ -432,6 +465,7 @@ export async function getUpayaSettings(db, includeSecrets = false) {
     has_production_key: Boolean(row.production_api_key && row.production_api_key.trim().length >= 24),
     cached_locations_count: locCount?.cnt || 0,
     cached_categories_count: catCount?.cnt || 0,
+    sender_accounts_count: senderAccountsCount?.cnt || 0,
   };
 }
 
@@ -530,14 +564,378 @@ export async function getActiveUpayaConfig(db) {
     isEnabled: Boolean(settings.is_enabled),
     isPrepaid: Boolean(settings.is_prepaid_account),
     defaultServiceTypeId: settings.default_service_type_id || 3,
+    defaultFromLocationId: settings.default_from_location_id ? Number(settings.default_from_location_id) : null,
+    defaultFromBranchName: settings.default_from_branch_name || null,
+  };
+}
+
+function maskApiKeyValue(key) {
+  if (!key) return '';
+  if (key.length <= 8) return '********';
+  return key.substring(0, 4) + '•'.repeat(Math.max(4, key.length - 8)) + key.substring(key.length - 4);
+}
+
+async function resolveBranchMetaByLocationId(db, locationId) {
+  if (!locationId) return null;
+  const locNum = Number(locationId);
+  if (!locNum) return null;
+  const cached = await db
+    .prepare('SELECT location_id, branch_name, hub_name FROM upaya_cached_branches WHERE location_id = ? LIMIT 1')
+    .bind(locNum)
+    .first()
+    .catch(() => null);
+  if (cached) {
+    return { locationId: cached.location_id, branchName: cached.branch_name, hubName: cached.hub_name || '' };
+  }
+  const locRow = await db
+    .prepare('SELECT location_id, location_name, hub_name FROM upaya_cached_locations WHERE location_id = ? LIMIT 1')
+    .bind(locNum)
+    .first()
+    .catch(() => null);
+  if (locRow) {
+    return { locationId: locRow.location_id, branchName: locRow.location_name, hubName: locRow.hub_name || '' };
+  }
+  return { locationId: locNum, branchName: `Location #${locNum}`, hubName: '' };
+}
+
+/**
+ * Read-only probe against Upaya POST /order-rates to verify what exact origin location (fromLocationId)
+ * an Upaya API Key belongs to on Upaya's server (creates ZERO orders).
+ */
+export async function probeUpayaKeyOrigin(db, { baseUrl, apiKey, testLocationId = 792 }) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) throw new Error('API key is required to verify Upaya sender origin.');
+  const url = `${String(baseUrl).replace(/\/+$/, '')}/order-rates`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'X-API-Key': cleanKey,
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 RTC-Courier/1.0',
+    },
+    body: JSON.stringify({
+      initial_weight: 1,
+      location_id: Number(testLocationId) || 792,
+      service_type_id: 3,
+      order_type: 'delivery_order',
+    }),
+  });
+  const text = await resp.text();
+  let parsed = {};
+  try { parsed = JSON.parse(text); } catch {}
+  if (!resp.ok) {
+    const detail = parsed?.errors?.[0]?.detail || parsed?.message || `Upaya HTTP ${resp.status}`;
+    throw new Error(`Upaya API Key verification failed: ${detail}`);
+  }
+  const fromLocId = Number(parsed?.data?.fromLocationId || 0) || null;
+  const meta = fromLocId ? await resolveBranchMetaByLocationId(db, fromLocId) : null;
+  return {
+    fromLocationId: fromLocId,
+    fromBranchName: meta?.branchName || (fromLocId ? `Location #${fromLocId}` : null),
+    fromHubName: meta?.hubName || '',
+  };
+}
+
+/**
+ * Detect & persist the origin branch of the primary global Upaya API key
+ */
+export async function detectDefaultUpayaOrigin(db, { force = false } = {}) {
+  const config = await getActiveUpayaConfig(db);
+  if (!force && config.defaultFromLocationId && config.defaultFromBranchName) {
+    return {
+      fromLocationId: config.defaultFromLocationId,
+      fromBranchName: config.defaultFromBranchName,
+      environment: config.environment,
+    };
+  }
+  const probed = await probeUpayaKeyOrigin(db, {
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+    testLocationId: 792,
+  });
+  if (probed.fromLocationId) {
+    await db.prepare(`
+      UPDATE integration_upaya_settings
+      SET default_from_location_id = ?, default_from_branch_name = ?, updated_at = datetime('now')
+      WHERE id = 1
+    `).bind(probed.fromLocationId, probed.fromBranchName).run().catch(() => {});
+  }
+  return {
+    ...probed,
+    environment: config.environment,
+  };
+}
+
+/**
+ * List branch-specific Upaya sender accounts (masked for browser safety)
+ */
+export async function listUpayaSenderAccounts(db, { environment = null, includeSecrets = false } = {}) {
+  await ensureUpayaTables(db);
+  const settings = await db.prepare('SELECT environment FROM integration_upaya_settings WHERE id = 1').first().catch(() => null);
+  const env = environment || settings?.environment || 'PRODUCTION';
+  const { results } = await db
+    .prepare('SELECT * FROM upaya_sender_accounts WHERE environment = ? ORDER BY branch_name ASC, id ASC')
+    .bind(env)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  return (results || []).map((row) => ({
+    ...row,
+    api_key: includeSecrets ? row.api_key : maskApiKeyValue(row.api_key),
+    has_api_key: Boolean(row.api_key && row.api_key.trim().length >= 24),
+  }));
+}
+
+/**
+ * Create or update a branch-specific Upaya Sender Account with live Upaya origin verification
+ */
+export async function upsertUpayaSenderAccount(db, body = {}) {
+  await ensureUpayaTables(db);
+  const baseConfig = await getActiveUpayaConfig(db).catch(() => null);
+  const settingsRow = await db.prepare('SELECT * FROM integration_upaya_settings WHERE id = 1').first();
+  const environment = body.environment === 'STAGING' ? 'STAGING' : (body.environment === 'PRODUCTION' ? 'PRODUCTION' : (settingsRow?.environment || 'PRODUCTION'));
+  const baseUrl = (environment === 'PRODUCTION'
+    ? (settingsRow?.production_base_url || 'https://portal-api.upaya.com.np/api/v1/client')
+    : (settingsRow?.staging_base_url || 'https://staging-api.upaya.com.np/api/v1/client')
+  ).replace(/\/+$/, '');
+
+  const locationId = Number(body.location_id || 0);
+  const branchName = String(body.branch_name || '').trim();
+  const hubName = String(body.hub_name || '').trim();
+  const accountLabel = String(body.account_label || `${branchName} Upaya Account`).trim();
+  const isPrepaid = body.is_prepaid_account ? 1 : 0;
+  const isActive = body.is_active === false || body.is_active === 0 ? 0 : 1;
+
+  if (!locationId || !branchName) {
+    throw new Error('Upaya Sender Branch (location_id and branch_name) is required.');
+  }
+
+  let existing = null;
+  if (body.id) {
+    existing = await db.prepare('SELECT * FROM upaya_sender_accounts WHERE id = ?').bind(Number(body.id)).first().catch(() => null);
+  }
+  if (!existing) {
+    existing = await db
+      .prepare('SELECT * FROM upaya_sender_accounts WHERE environment = ? AND location_id = ?')
+      .bind(environment, locationId)
+      .first()
+      .catch(() => null);
+  }
+
+  let finalApiKey = existing?.api_key || '';
+  if (body.api_key && !String(body.api_key).includes('•') && String(body.api_key).trim()) {
+    finalApiKey = String(body.api_key).trim();
+  }
+  if (!finalApiKey || finalApiKey.length < 16) {
+    throw new Error('A valid 32-character Upaya Client API Key is required for this Sender Branch.');
+  }
+
+  // Live read-only origin verification against Upaya
+  let verifiedFromLocationId = existing?.verified_from_location_id || null;
+  let verifiedFromBranchName = existing?.verified_from_branch_name || null;
+  let verificationWarning = null;
+  try {
+    const probed = await probeUpayaKeyOrigin(db, {
+      baseUrl,
+      apiKey: finalApiKey,
+      testLocationId: locationId === 792 ? 764 : 792,
+    });
+    verifiedFromLocationId = probed.fromLocationId;
+    verifiedFromBranchName = probed.fromBranchName;
+    if (verifiedFromLocationId && verifiedFromLocationId !== locationId) {
+      verificationWarning = `Note: Upaya reports this API Key's origin account is "${verifiedFromBranchName}" (Location #${verifiedFromLocationId}), not "${branchName}" (Location #${locationId}).`;
+    }
+  } catch (probeErr) {
+    throw new Error(probeErr.message);
+  }
+
+  if (existing) {
+    await db.prepare(`
+      UPDATE upaya_sender_accounts SET
+        environment = ?,
+        location_id = ?,
+        branch_name = ?,
+        hub_name = ?,
+        account_label = ?,
+        api_key = ?,
+        verified_from_location_id = ?,
+        verified_from_branch_name = ?,
+        is_prepaid_account = ?,
+        is_active = ?,
+        last_verified_at = datetime('now'),
+        updated_at = datetime('now')
+      WHERE id = ?
+    `).bind(
+      environment,
+      locationId,
+      branchName,
+      hubName || null,
+      accountLabel,
+      finalApiKey,
+      verifiedFromLocationId,
+      verifiedFromBranchName,
+      isPrepaid,
+      isActive,
+      existing.id
+    ).run();
+  } else {
+    await db.prepare(`
+      INSERT INTO upaya_sender_accounts (
+        environment, location_id, branch_name, hub_name, account_label,
+        api_key, verified_from_location_id, verified_from_branch_name,
+        is_prepaid_account, is_active, last_verified_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    `).bind(
+      environment,
+      locationId,
+      branchName,
+      hubName || null,
+      accountLabel,
+      finalApiKey,
+      verifiedFromLocationId,
+      verifiedFromBranchName,
+      isPrepaid,
+      isActive
+    ).run();
+  }
+
+  const saved = await db
+    .prepare('SELECT * FROM upaya_sender_accounts WHERE environment = ? AND location_id = ?')
+    .bind(environment, locationId)
+    .first();
+
+  return {
+    account: saved ? { ...saved, api_key: maskApiKeyValue(saved.api_key), has_api_key: true } : null,
+    verifiedFromLocationId,
+    verifiedFromBranchName,
+    verificationWarning,
+  };
+}
+
+/**
+ * Delete a branch-specific Upaya Sender Account
+ */
+export async function deleteUpayaSenderAccount(db, accountId) {
+  await ensureUpayaTables(db);
+  await db.prepare('DELETE FROM upaya_sender_accounts WHERE id = ?').bind(Number(accountId)).run();
+  return { deleted: true, id: Number(accountId) };
+}
+
+/**
+ * Resolve which Upaya API Key & Origin Account should be used for a given Sender Branch or Tracking Code
+ */
+export async function resolveUpayaConfigForSender(db, {
+  senderLocationId = null,
+  senderBranchName = '',
+  senderAccountId = null,
+  trackingCode = null,
+} = {}) {
+  const baseConfig = await getActiveUpayaConfig(db);
+  const env = baseConfig.environment;
+
+  let effectiveAccountId = senderAccountId ? Number(senderAccountId) : null;
+  let effectiveLocId = senderLocationId ? Number(senderLocationId) : null;
+  let effectiveBranchName = String(senderBranchName || '').trim();
+
+  if (trackingCode && !effectiveAccountId && !effectiveLocId) {
+    const linkRow = await db
+      .prepare('SELECT sender_account_id, sender_location_id, sender_branch_name FROM upaya_shipment_links WHERE tracking_code = ? LIMIT 1')
+      .bind(trackingCode)
+      .first()
+      .catch(() => null);
+    if (linkRow) {
+      if (linkRow.sender_account_id) effectiveAccountId = Number(linkRow.sender_account_id);
+      if (linkRow.sender_location_id) effectiveLocId = Number(linkRow.sender_location_id);
+      if (linkRow.sender_branch_name) effectiveBranchName = String(linkRow.sender_branch_name).trim();
+    }
+  }
+
+  let matchedAccount = null;
+  if (effectiveAccountId) {
+    matchedAccount = await db
+      .prepare('SELECT * FROM upaya_sender_accounts WHERE id = ? AND is_active = 1 LIMIT 1')
+      .bind(effectiveAccountId)
+      .first()
+      .catch(() => null);
+  }
+
+  if (!matchedAccount && effectiveLocId) {
+    matchedAccount = await db
+      .prepare(`
+        SELECT * FROM upaya_sender_accounts
+        WHERE environment = ? AND is_active = 1
+          AND (location_id = ? OR verified_from_location_id = ?)
+        ORDER BY CASE WHEN verified_from_location_id = ? THEN 0 ELSE 1 END, id ASC
+        LIMIT 1
+      `)
+      .bind(env, effectiveLocId, effectiveLocId, effectiveLocId)
+      .first()
+      .catch(() => null);
+  }
+
+  if (!matchedAccount && effectiveBranchName) {
+    const lowerName = effectiveBranchName.toLowerCase();
+    const { results } = await db
+      .prepare('SELECT * FROM upaya_sender_accounts WHERE environment = ? AND is_active = 1')
+      .bind(env)
+      .all()
+      .catch(() => ({ results: [] }));
+    matchedAccount = (results || []).find((acc) => {
+      const b = String(acc.branch_name || '').toLowerCase();
+      const vb = String(acc.verified_from_branch_name || '').toLowerCase();
+      const h = String(acc.hub_name || '').toLowerCase().replace(/ hub$/i, '').trim();
+      return (b && (b === lowerName || lowerName.includes(b) || b.includes(lowerName))) ||
+        (vb && (vb === lowerName || lowerName.includes(vb) || vb.includes(lowerName))) ||
+        (h && (h === lowerName || lowerName.includes(h)));
+    }) || null;
+  }
+
+  if (matchedAccount && matchedAccount.api_key) {
+    return {
+      ...baseConfig,
+      apiKey: matchedAccount.api_key.trim(),
+      isPrepaid: Boolean(matchedAccount.is_prepaid_account),
+      senderAccountId: matchedAccount.id,
+      resolvedFromLocationId: Number(matchedAccount.verified_from_location_id || matchedAccount.location_id) || null,
+      resolvedFromBranchName: matchedAccount.verified_from_branch_name || matchedAccount.branch_name,
+      isBranchSpecificAccount: true,
+      accountLabel: matchedAccount.account_label || matchedAccount.branch_name,
+    };
+  }
+
+  return {
+    ...baseConfig,
+    senderAccountId: null,
+    resolvedFromLocationId: baseConfig.defaultFromLocationId,
+    resolvedFromBranchName: baseConfig.defaultFromBranchName,
+    isBranchSpecificAccount: false,
+    accountLabel: baseConfig.defaultFromBranchName ? `Default (${baseConfig.defaultFromBranchName})` : 'Default Global Account',
   };
 }
 
 /**
  * Low-level HTTP executor against Upaya Client API
  */
-export async function callUpayaApi(db, { endpoint, method = 'GET', body = null, timeoutMs = 30000, trackingCode = null }) {
-  const config = await getActiveUpayaConfig(db);
+export async function callUpayaApi(db, {
+  endpoint,
+  method = 'GET',
+  body = null,
+  timeoutMs = 30000,
+  trackingCode = null,
+  apiKeyOverride = null,
+  senderLocationId = null,
+  senderBranchName = '',
+  senderAccountId = null,
+}) {
+  const config = apiKeyOverride
+    ? { ...(await getActiveUpayaConfig(db)), apiKey: String(apiKeyOverride).trim() }
+    : await resolveUpayaConfigForSender(db, {
+        senderLocationId,
+        senderBranchName,
+        senderAccountId,
+        trackingCode,
+      });
   const url = `${config.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
   const headers = {
@@ -848,9 +1246,24 @@ export async function syncUpayaReferences(db) {
 /**
  * 2. Rate Estimator: POST /order-rates
  */
-export async function estimateUpayaRate(db, { initial_weight, location_id, service_type_id, order_type = 'delivery_order', length = null, breadth = null, height = null }) {
+export async function estimateUpayaRate(db, {
+  initial_weight,
+  location_id,
+  service_type_id,
+  order_type = 'delivery_order',
+  length = null,
+  breadth = null,
+  height = null,
+  sender_location_id = null,
+  sender_branch_name = '',
+}) {
   if (!location_id) throw new Error('location_id is required for estimating Upaya rates.');
   if (!initial_weight || initial_weight <= 0) throw new Error('initial_weight must be greater than 0.');
+
+  const resolvedCfg = await resolveUpayaConfigForSender(db, {
+    senderLocationId: sender_location_id,
+    senderBranchName: sender_branch_name,
+  });
 
   const payload = {
     initial_weight: Number(initial_weight),
@@ -866,19 +1279,46 @@ export async function estimateUpayaRate(db, { initial_weight, location_id, servi
     endpoint: '/order-rates',
     method: 'POST',
     body: payload,
+    apiKeyOverride: resolvedCfg.apiKey,
   });
 
-  return res?.data || res;
+  const data = res?.data || res || {};
+  const actualFromLocId = Number(data.fromLocationId || 0) || null;
+  const fromMeta = actualFromLocId ? await resolveBranchMetaByLocationId(db, actualFromLocId) : null;
+
+  // Persist detected default account origin when using the default global key
+  if (!resolvedCfg.isBranchSpecificAccount && actualFromLocId) {
+    await db.prepare(`
+      UPDATE integration_upaya_settings
+      SET default_from_location_id = ?, default_from_branch_name = ?, updated_at = datetime('now')
+      WHERE id = 1
+    `).bind(actualFromLocId, fromMeta?.branchName || `Location #${actualFromLocId}`).run().catch(() => {});
+  }
+
+  const reqSenderLocId = sender_location_id ? Number(sender_location_id) : null;
+  const senderMismatch = Boolean(
+    reqSenderLocId && actualFromLocId && reqSenderLocId !== actualFromLocId
+  );
+
+  return {
+    ...data,
+    fromLocationId: actualFromLocId || data.fromLocationId,
+    fromBranchName: fromMeta?.branchName || resolvedCfg.resolvedFromBranchName || null,
+    usedBranchAccount: resolvedCfg.isBranchSpecificAccount,
+    accountLabel: resolvedCfg.accountLabel,
+    senderMismatch,
+  };
 }
 
 /**
  * Helper to check Upaya /order-lists for duplicate prevention on timeout or 500
  */
-async function findExistingUpayaOrder(db, referenceId) {
+async function findExistingUpayaOrder(db, referenceId, apiKeyOverride = null) {
   try {
     const res = await callUpayaApi(db, {
       endpoint: `/order-lists?keyword=${encodeURIComponent(referenceId)}`,
       method: 'GET',
+      apiKeyOverride,
     });
     const list = res?.data || [];
     if (Array.isArray(list) && list.length > 0) {
@@ -902,12 +1342,55 @@ async function findExistingUpayaOrder(db, referenceId) {
  */
 export async function dispatchOrdersToUpaya(db, rawOrders) {
   await ensureUpayaTables(db);
-  const config = await getActiveUpayaConfig(db);
-  const isPrepaid = config.isPrepaid;
-
   const ordersArray = Array.isArray(rawOrders) ? rawOrders : [rawOrders];
   if (ordersArray.length === 0) throw new Error('No orders provided for dispatch.');
   if (ordersArray.length > 100) throw new Error('Upaya accepts at most 100 orders per request.');
+
+  const firstOrder = ordersArray[0] || {};
+  const requestedSenderLocId = firstOrder.sender_location_id ? Number(firstOrder.sender_location_id) : null;
+  const requestedSenderBranchName = firstOrder.sender_branch_name ? String(firstOrder.sender_branch_name).trim() : '';
+  const allowFallbackSender = Boolean(firstOrder.allow_fallback_sender_account);
+
+  // Resolve exact Upaya Sender Account & API Key for the chosen Sender Branch
+  let config = await resolveUpayaConfigForSender(db, {
+    senderLocationId: requestedSenderLocId,
+    senderBranchName: requestedSenderBranchName,
+    senderAccountId: firstOrder.sender_account_id || null,
+  });
+
+  // If using the default global key and its Upaya origin hasn't been probed yet, detect it now (read-only)
+  if (!config.isBranchSpecificAccount && !config.resolvedFromLocationId && (requestedSenderLocId || requestedSenderBranchName)) {
+    try {
+      const detected = await detectDefaultUpayaOrigin(db, { force: true });
+      if (detected?.fromLocationId) {
+        config = {
+          ...config,
+          resolvedFromLocationId: detected.fromLocationId,
+          resolvedFromBranchName: detected.fromBranchName,
+        };
+      }
+    } catch (detectErr) {
+      console.warn('Could not auto-detect default Upaya origin:', detectErr.message);
+    }
+  }
+
+  // Strict Sender Branch Mismatch Guard: prevent silently creating Kathmandu orders under Butwal's Upaya account
+  if (
+    requestedSenderLocId &&
+    config.resolvedFromLocationId &&
+    Number(requestedSenderLocId) !== Number(config.resolvedFromLocationId) &&
+    !allowFallbackSender
+  ) {
+    const reqLabel = requestedSenderBranchName || `Location #${requestedSenderLocId}`;
+    const actualLabel = config.resolvedFromBranchName || `Location #${config.resolvedFromLocationId}`;
+    throw new Error(
+      `Sender Branch Mismatch: Upaya Client API v1 binds every order's Sender Branch to the API Key's account. ` +
+      `You selected Sender Branch "${reqLabel}", but no "${reqLabel}" Upaya API Key is configured (active key belongs to "${actualLabel}"). ` +
+      `Please add your "${reqLabel}" Upaya Client API Key in Upaya Settings → Configuration & Keys → Branch-Specific Sender Accounts so Upaya sets Sender Branch = "${reqLabel}".`
+    );
+  }
+
+  const isPrepaid = config.isPrepaid;
 
   const sanitizedOrders = [];
   const internalIdsMap = new Map();
@@ -1012,12 +1495,13 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       method: 'POST',
       body: { orders: sanitizedOrders },
       timeoutMs: 35000,
+      apiKeyOverride: config.apiKey,
     });
   } catch (err) {
     console.warn('POST /add-order failed or timed out. Initiating Duplicate Guard Check...', err.message);
 
     const firstRef = sanitizedOrders[0].order_reference_id;
-    const existingRemote = await findExistingUpayaOrder(db, firstRef);
+    const existingRemote = await findExistingUpayaOrder(db, firstRef, config.apiKey);
 
     if (existingRemote && existingRemote.trackingCode) {
       console.log(`Duplicate Guard: Found order ${firstRef} already created with trackingCode ${existingRemote.trackingCode}.`);
@@ -1035,6 +1519,7 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         method: 'POST',
         body: { orders: sanitizedOrders },
         timeoutMs: 35000,
+        apiKeyOverride: config.apiKey,
       });
     }
   }
@@ -1053,14 +1538,15 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         INSERT INTO upaya_shipment_links (
           internal_shipment_id, order_reference_id, tracking_code, order_type,
           area_id, service_type_id, product_category_id, cod_amount,
-          sender_location_id, sender_area_id, sender_branch_name,
+          sender_location_id, sender_area_id, sender_branch_name, sender_account_id,
           current_status, is_final_status, last_synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unassigned-pickup', 0, datetime('now'))
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unassigned-pickup', 0, datetime('now'))
         ON CONFLICT(order_reference_id) DO UPDATE SET
           tracking_code = excluded.tracking_code,
           sender_location_id = COALESCE(excluded.sender_location_id, upaya_shipment_links.sender_location_id),
           sender_area_id = COALESCE(excluded.sender_area_id, upaya_shipment_links.sender_area_id),
           sender_branch_name = COALESCE(excluded.sender_branch_name, upaya_shipment_links.sender_branch_name),
+          sender_account_id = COALESCE(excluded.sender_account_id, upaya_shipment_links.sender_account_id),
           current_status = 'unassigned-pickup',
           last_synced_at = datetime('now')
       `).bind(
@@ -1074,7 +1560,8 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
         p.cod_amount,
         meta.senderLocationId,
         meta.senderAreaId,
-        meta.senderBranchName
+        meta.senderBranchName,
+        config.senderAccountId || null
       ).run();
 
       try {
@@ -1994,20 +2481,96 @@ export async function addUpayaOrderComment(db, trackingCode, comment, { skipLoca
 }
 
 /**
- * 7. Set Webhook URL on Upaya: PUT /update-webhook
+ * 7. Set Webhook URL on Upaya: PUT /update-webhook (Primary + All Active Branch Sender Accounts)
  */
 export async function registerUpayaWebhookOnRemote(db, webhookUrl) {
   if (!webhookUrl || !webhookUrl.startsWith('https://')) {
     throw new Error('Valid HTTPS Webhook URL is required.');
   }
 
+  const baseConfig = await getActiveUpayaConfig(db);
   const res = await callUpayaApi(db, {
     endpoint: '/update-webhook',
     method: 'PUT',
     body: { webhook_url: webhookUrl },
+    apiKeyOverride: baseConfig.apiKey,
   });
 
-  return res;
+  // Also register webhook URL on all active branch-specific sender accounts
+  const branchAccounts = await listUpayaSenderAccounts(db, {
+    environment: baseConfig.environment,
+    includeSecrets: true,
+  });
+  const branchResults = [];
+  for (const acc of branchAccounts) {
+    if (!acc.is_active || !acc.api_key || acc.api_key.trim() === baseConfig.apiKey) continue;
+    try {
+      await callUpayaApi(db, {
+        endpoint: '/update-webhook',
+        method: 'PUT',
+        body: { webhook_url: webhookUrl },
+        apiKeyOverride: acc.api_key.trim(),
+      });
+      branchResults.push({ branch: acc.branch_name, ok: true });
+    } catch (bErr) {
+      branchResults.push({ branch: acc.branch_name, ok: false, error: bErr.message });
+    }
+  }
+
+  return {
+    ...(res || {}),
+    branchAccountsSynced: branchResults,
+  };
+}
+
+/**
+ * Unlink an unassigned-pickup or cancelled Upaya order so it can be re-dispatched
+ * (e.g., after cancelling a wrong-origin Upaya order in Upaya Solution Portal)
+ */
+export async function unlinkUpayaOrderForRedispatch(db, trackingCode) {
+  await ensureUpayaTables(db);
+  const code = String(trackingCode || '').trim();
+  if (!code) throw new Error('tracking_code is required.');
+
+  const link = await db
+    .prepare('SELECT * FROM upaya_shipment_links WHERE tracking_code = ? LIMIT 1')
+    .bind(code)
+    .first();
+  if (!link) throw new Error(`Upaya shipment link not found for ${code}.`);
+
+  const allowedStatuses = ['unassigned-pickup', 'cancelled', 'canceled', 'failed-pickup'];
+  const currSt = String(link.current_status || '').toLowerCase();
+  if (!allowedStatuses.includes(currSt)) {
+    throw new Error(
+      `Only orders in "unassigned-pickup" or "cancelled" status can be unlinked for re-dispatch (current status: "${link.current_status}").`
+    );
+  }
+
+  await db.prepare('DELETE FROM upaya_shipment_links WHERE id = ?').bind(link.id).run();
+
+  const refDash = String(link.order_reference_id || '').replace(/_/g, '-');
+  await db.prepare(`
+    UPDATE shipments SET
+      third_party_order_id = NULL,
+      third_party_courier_name = NULL,
+      updated_at = datetime('now')
+    WHERE third_party_order_id = ? OR tracking_number = ? OR id = ?
+  `).bind(code, refDash, link.internal_shipment_id).run().catch(() => {});
+
+  await db.prepare(`
+    UPDATE vendor_order SET
+      third_party_order_id = NULL,
+      third_party_courier_name = NULL,
+      updated_at = datetime('now')
+    WHERE third_party_order_id = ? OR tracking_number = ? OR tracking_number = ? OR id = ?
+  `).bind(code, link.order_reference_id, refDash, link.internal_shipment_id).run().catch(() => {});
+
+  return {
+    success: true,
+    unlinkedTrackingCode: code,
+    orderReferenceId: link.order_reference_id,
+    message: `Unlinked ${code}. Order ${refDash || link.order_reference_id} is now back in Pending Orders Ready for Upaya Handover.`,
+  };
 }
 
 /**
