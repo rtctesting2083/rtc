@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Percent,
   Sliders,
   Save,
   RotateCw,
@@ -15,17 +14,135 @@ import {
   Landmark,
   Calculator,
   RefreshCw,
-  Info,
-  DollarSign,
   ArrowRight,
-  Sparkles,
-  GitBranch,
-  Layers,
-  HelpCircle,
+  Globe,
+  Map,
 } from 'lucide-react';
 import { useCompany } from '../../../context/CompanyContext';
 import { d1Api } from '../../../utils/d1Api';
 import { SearchableBranchFilter } from '../../../components/common/SearchableBranchFilter';
+
+const TIER_ITEMS = [
+  {
+    key: 'centralOfficeShare',
+    group: 'Central Office',
+    label: 'R.T.C. Central Office Share (HQ Cut)',
+    simLabel: 'R.T.C. Central Office Share (HQ Cut)',
+    color: '#475569',
+    bg: '#f8fafc',
+    border: '#cbd5e1',
+    icon: ShieldCheck,
+  },
+  {
+    key: 'destProvinceHubShare',
+    group: 'Province Hub Tier',
+    label: 'Destination Province Hub Share (Delivery Hub)',
+    simLabel: 'Destination Province Hub (Delivery Hub)',
+    color: '#7c3aed',
+    bg: '#f5f3ff',
+    border: '#ddd6fe',
+    icon: Globe,
+  },
+  {
+    key: 'originProvinceHubShare',
+    group: 'Province Hub Tier',
+    label: 'Origin Province Hub Share (Booking / Pickup Hub)',
+    simLabel: 'Origin Province Hub (Booking / Pickup Hub)',
+    color: '#6366f1',
+    bg: '#eef2ff',
+    border: '#c7d2fe',
+    icon: Globe,
+  },
+  {
+    key: 'destDistrictHubShare',
+    group: 'District Hub Tier',
+    label: 'Destination District Hub Share (Delivery Hub)',
+    simLabel: 'Destination District Hub (Delivery Hub)',
+    color: '#0d9488',
+    bg: '#f0fdfa',
+    border: '#99f6e4',
+    icon: Landmark,
+  },
+  {
+    key: 'originDistrictHubShare',
+    group: 'District Hub Tier',
+    label: 'Origin District Hub Share (Booking / Pickup Hub)',
+    simLabel: 'Origin District Hub (Booking / Pickup Hub)',
+    color: '#0284c7',
+    bg: '#f0f9ff',
+    border: '#bae6fd',
+    icon: Landmark,
+  },
+  {
+    key: 'destMunicipalityBranchShare',
+    group: 'Municipality Branch Tier',
+    label: 'Destination Municipality Branch Share (Delivery Hub)',
+    simLabel: 'Destination Municipality Branch (Delivery Hub)',
+    color: '#059669',
+    bg: '#ecfdf5',
+    border: '#a7f3d0',
+    icon: Building,
+  },
+  {
+    key: 'originMunicipalityBranchShare',
+    group: 'Municipality Branch Tier',
+    label: 'Origin Municipality Branch Share (Booking / Pickup Hub)',
+    simLabel: 'Origin Municipality Branch (Booking / Pickup Hub)',
+    color: '#2563eb',
+    bg: '#eff6ff',
+    border: '#bfdbfe',
+    icon: Building2,
+  },
+  {
+    key: 'destWardBranchShare',
+    group: 'Ward Branch Tier',
+    label: 'Destination Ward Branch Share (Delivery Hub)',
+    simLabel: 'Destination Ward Branch (Delivery Hub)',
+    color: '#db2777',
+    bg: '#fdf2f8',
+    border: '#fbcfe8',
+    icon: MapPin,
+  },
+  {
+    key: 'originWardBranchShare',
+    group: 'Ward Branch Tier',
+    label: 'Origin Ward Branch Share (Booking / Pickup Hub)',
+    simLabel: 'Origin Ward Branch (Booking / Pickup Hub)',
+    color: '#e11d48',
+    bg: '#fff1f2',
+    border: '#fecdd3',
+    icon: Map,
+  },
+  {
+    key: 'deliveryRiderShare',
+    group: 'Rider Tier',
+    label: 'Delivery Rider Share (Commission-based Rider)',
+    simLabel: 'Delivery Rider Share (Commission-based)',
+    color: '#16a34a',
+    bg: '#f0fdf4',
+    border: '#bbf7d0',
+    icon: Bike,
+  },
+  {
+    key: 'pickupRiderShare',
+    group: 'Rider Tier',
+    label: 'Pickup Rider Share (Booking / First-mile Courier)',
+    simLabel: 'Pickup Rider Share (First-mile Courier)',
+    color: '#d97706',
+    bg: '#fffbeb',
+    border: '#fde68a',
+    icon: Bike,
+  },
+];
+
+const TIER_GROUPS = [
+  { id: 'Central Office', title: 'Central Office', keys: ['centralOfficeShare'] },
+  { id: 'Province Hub Tier', title: 'Province Hub Tier', keys: ['destProvinceHubShare', 'originProvinceHubShare'] },
+  { id: 'District Hub Tier', title: 'District Hub Tier', keys: ['destDistrictHubShare', 'originDistrictHubShare'] },
+  { id: 'Municipality Branch Tier', title: 'Municipality Branch Tier', keys: ['destMunicipalityBranchShare', 'originMunicipalityBranchShare'] },
+  { id: 'Ward Branch Tier', title: 'Ward Branch Tier', keys: ['destWardBranchShare', 'originWardBranchShare'] },
+  { id: 'Rider Tier', title: 'Rider Tier', keys: ['deliveryRiderShare', 'pickupRiderShare'] },
+];
 
 export function CommissionDistributionSettingsPage() {
   const { company, branches = [] } = useCompany();
@@ -35,38 +152,44 @@ export function CommissionDistributionSettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [feedback, setFeedback] = useState(null);
-  const [activeTab, setActiveTab] = useState('settings'); // 'settings' | 'rules'
   const [existingRules, setExistingRules] = useState([]);
 
   // Form State - Rule Metadata
   const [ruleId, setRuleId] = useState(1);
   const [ruleName, setRuleName] = useState('Default Global Commission Split');
-  const [scopeType, setScopeType] = useState('GLOBAL'); // 'GLOBAL' | 'OWNED_BRANCH' | 'FRANCHISE_BRANCH' | 'SPECIFIC_BRANCH'
+  const [scopeType, setScopeType] = useState('GLOBAL');
   const [branchId, setBranchId] = useState('');
   const [isEnabled, setIsEnabled] = useState(true);
   const [calcMode, setCalcMode] = useState('PERCENTAGE'); // 'PERCENTAGE' | 'FIXED_AMOUNT'
 
-  // Core Revenue Sharing Shares (Must sum to 100% in PERCENTAGE mode)
-  const [centralOfficeShare, setCentralOfficeShare] = useState(20);
-  const [originBranchShare, setOriginBranchShare] = useState(25);
-  const [destinationBranchShare, setDestinationBranchShare] = useState(25);
-  const [deliveryRiderShare, setDeliveryRiderShare] = useState(30);
-  const [pickupRiderShare, setPickupRiderShare] = useState(0);
-
-  // Hierarchy Multi-Tier Hub Rates
-  const [provinceRate, setProvinceRate] = useState(10);
-  const [districtRate, setDistrictRate] = useState(10);
-  const [municipalityRate, setMunicipalityRate] = useState(15);
-  const [wardRate, setWardRate] = useState(15);
+  // 11-Tier Core Revenue Sharing Shares (Must sum to 100% in PERCENTAGE mode)
+  const [shares, setShares] = useState({
+    centralOfficeShare: 20,
+    destProvinceHubShare: 5,
+    originProvinceHubShare: 5,
+    destDistrictHubShare: 5,
+    originDistrictHubShare: 5,
+    destMunicipalityBranchShare: 10,
+    originMunicipalityBranchShare: 10,
+    destWardBranchShare: 5,
+    originWardBranchShare: 5,
+    deliveryRiderShare: 25,
+    pickupRiderShare: 5,
+  });
 
   // Operational & Leakage Prevention Settings
-  const [salaryRiderRouting, setSalaryRiderRouting] = useState('CENTRAL_OFFICE'); // 'CENTRAL_OFFICE' | 'BRANCH'
+  const [salaryRiderRouting, setSalaryRiderRouting] = useState('CENTRAL_OFFICE');
   const [autoCredit, setAutoCredit] = useState(true);
   const [allowRiderOverride, setAllowRiderOverride] = useState(true);
   const [minPayout, setMinPayout] = useState(500);
 
   // Calculator Simulator State
   const [sampleDeliveryFee, setSampleDeliveryFee] = useState(180);
+
+  const updateShare = (key, rawVal) => {
+    const num = Math.max(0, parseFloat(rawVal) || 0);
+    setShares((prev) => ({ ...prev, [key]: num }));
+  };
 
   // Load Settings from Cloudflare D1
   const loadSettings = async () => {
@@ -82,19 +205,35 @@ export function CommissionDistributionSettingsPage() {
         setBranchId(s.branch_id ? String(s.branch_id) : '');
         setIsEnabled(Boolean(s.is_enabled));
         setCalcMode(s.calculation_mode === 'FIXED_AMOUNT' || s.calc_mode === 'FLAT' ? 'FIXED_AMOUNT' : 'PERCENTAGE');
-        
-        // Core shares
-        setCentralOfficeShare(s.central_office_share !== undefined ? Number(s.central_office_share) : (Number(s.company_retention_rate) || 20));
-        setOriginBranchShare(s.origin_branch_share !== undefined ? Number(s.origin_branch_share) : 25);
-        setDestinationBranchShare(s.destination_branch_share !== undefined ? Number(s.destination_branch_share) : 25);
-        setDeliveryRiderShare(s.delivery_rider_share !== undefined ? Number(s.delivery_rider_share) : (Number(s.rider_rate) || 30));
-        setPickupRiderShare(s.pickup_rider_share !== undefined ? Number(s.pickup_rider_share) : 0);
 
-        // Hierarchy rates
-        setProvinceRate(Number(s.province_hub_rate) || 10);
-        setDistrictRate(Number(s.district_hub_rate) || 10);
-        setMunicipalityRate(Number(s.municipality_branch_rate) || 15);
-        setWardRate(Number(s.ward_branch_rate) || 15);
+        const hasGranular =
+          s.dest_province_hub_share !== undefined &&
+          s.dest_province_hub_share !== null;
+
+        setShares({
+          centralOfficeShare:
+            s.central_office_share !== undefined
+              ? Number(s.central_office_share)
+              : Number(s.company_retention_rate) || 20,
+          destProvinceHubShare: hasGranular ? Number(s.dest_province_hub_share || 0) : 0,
+          originProvinceHubShare: hasGranular ? Number(s.origin_province_hub_share || 0) : 0,
+          destDistrictHubShare: hasGranular ? Number(s.dest_district_hub_share || 0) : 0,
+          originDistrictHubShare: hasGranular ? Number(s.origin_district_hub_share || 0) : 0,
+          destMunicipalityBranchShare: hasGranular
+            ? Number(s.dest_municipality_branch_share || 0)
+            : Number(s.destination_branch_share || 0),
+          originMunicipalityBranchShare: hasGranular
+            ? Number(s.origin_municipality_branch_share || 0)
+            : Number(s.origin_branch_share || 0),
+          destWardBranchShare: hasGranular ? Number(s.dest_ward_branch_share || 0) : 0,
+          originWardBranchShare: hasGranular ? Number(s.origin_ward_branch_share || 0) : 0,
+          deliveryRiderShare:
+            s.delivery_rider_share !== undefined
+              ? Number(s.delivery_rider_share)
+              : Number(s.rider_rate) || 30,
+          pickupRiderShare:
+            s.pickup_rider_share !== undefined ? Number(s.pickup_rider_share) : 0,
+        });
 
         setSalaryRiderRouting(s.salary_rider_routing || 'CENTRAL_OFFICE');
         setAutoCredit(s.auto_credit_on_delivered !== undefined ? Boolean(s.auto_credit_on_delivered) : true);
@@ -115,100 +254,82 @@ export function CommissionDistributionSettingsPage() {
     loadSettings();
   }, [companyId]);
 
-  // Total Allocated Core Shares
+  // Total Allocated Core Shares (sum of all 11 items)
   const totalCoreAllocated = useMemo(() => {
-    const sum = (
-      Number(centralOfficeShare || 0) +
-      Number(originBranchShare || 0) +
-      Number(destinationBranchShare || 0) +
-      Number(deliveryRiderShare || 0) +
-      Number(pickupRiderShare || 0)
-    );
+    const sum = Object.values(shares).reduce((acc, v) => acc + Number(v || 0), 0);
     return Math.round(sum * 100) / 100;
-  }, [centralOfficeShare, originBranchShare, destinationBranchShare, deliveryRiderShare, pickupRiderShare]);
+  }, [shares]);
 
   const isCoreBalanced = useMemo(() => {
     if (calcMode === 'FIXED_AMOUNT') return true;
     return Math.abs(totalCoreAllocated - 100) <= 0.05;
   }, [calcMode, totalCoreAllocated]);
 
-  // Total Hierarchy Tier Shares
-  const totalHierarchyAllocated = useMemo(() => {
-    return (
-      Number(provinceRate || 0) +
-      Number(districtRate || 0) +
-      Number(municipalityRate || 0) +
-      Number(wardRate || 0) +
-      Number(deliveryRiderShare || 0)
-    );
-  }, [provinceRate, districtRate, municipalityRate, wardRate, deliveryRiderShare]);
+  // Aggregate subtotals for display & backwards-compatible payload
+  const subtotals = useMemo(() => {
+    const destNetwork =
+      Number(shares.destProvinceHubShare || 0) +
+      Number(shares.destDistrictHubShare || 0) +
+      Number(shares.destMunicipalityBranchShare || 0) +
+      Number(shares.destWardBranchShare || 0);
+    const originNetwork =
+      Number(shares.originProvinceHubShare || 0) +
+      Number(shares.originDistrictHubShare || 0) +
+      Number(shares.originMunicipalityBranchShare || 0) +
+      Number(shares.originWardBranchShare || 0);
+    const ridersTotal =
+      Number(shares.deliveryRiderShare || 0) + Number(shares.pickupRiderShare || 0);
+    return {
+      destNetwork: Math.round(destNetwork * 100) / 100,
+      originNetwork: Math.round(originNetwork * 100) / 100,
+      ridersTotal: Math.round(ridersTotal * 100) / 100,
+    };
+  }, [shares]);
 
-  // Live Simulation Breakdown
+  // Live Simulation Breakdown for all 11 tiers
   const simulation = useMemo(() => {
     const fee = Math.max(0, Number(sampleDeliveryFee) || 0);
-    if (calcMode === 'PERCENTAGE') {
-      const coAmt = Math.round((fee * (centralOfficeShare / 100)) * 100) / 100;
-      const origAmt = Math.round((fee * (originBranchShare / 100)) * 100) / 100;
-      const destAmt = Math.round((fee * (destinationBranchShare / 100)) * 100) / 100;
-      const delRiderAmt = Math.round((fee * (deliveryRiderShare / 100)) * 100) / 100;
-      const pickRiderAmt = Math.round((fee * (pickupRiderShare / 100)) * 100) / 100;
-      
-      // If rider is salaried, unallocated share rerouted
-      const reroutedDestAmt = salaryRiderRouting === 'BRANCH' ? destAmt + delRiderAmt : destAmt;
-      const reroutedHqAmt = salaryRiderRouting === 'CENTRAL_OFFICE' ? coAmt + delRiderAmt : coAmt;
+    const calcAmt = (val) =>
+      calcMode === 'PERCENTAGE'
+        ? Math.round(fee * (Number(val || 0) / 100) * 100) / 100
+        : Math.round(Number(val || 0) * 100) / 100;
 
-      // Granular hierarchy hubs
-      const provAmt = Math.round((fee * (provinceRate / 100)) * 100) / 100;
-      const distAmt = Math.round((fee * (districtRate / 100)) * 100) / 100;
-      const muniAmt = Math.round((fee * (municipalityRate / 100)) * 100) / 100;
-      const wardAmt = Math.round((fee * (wardRate / 100)) * 100) / 100;
+    const amounts = {};
+    let total = 0;
+    TIER_ITEMS.forEach((item) => {
+      const a = calcAmt(shares[item.key]);
+      amounts[item.key] = a;
+      total += a;
+    });
 
-      return {
-        coAmt,
-        origAmt,
-        destAmt,
-        delRiderAmt,
-        pickRiderAmt,
-        reroutedDestAmt,
-        reroutedHqAmt,
-        provAmt,
-        distAmt,
-        muniAmt,
-        wardAmt,
-        total: coAmt + origAmt + destAmt + delRiderAmt + pickRiderAmt,
-      };
-    } else {
-      const coAmt = Number(centralOfficeShare) || 0;
-      const origAmt = Number(originBranchShare) || 0;
-      const destAmt = Number(destinationBranchShare) || 0;
-      const delRiderAmt = Number(deliveryRiderShare) || 0;
-      const pickRiderAmt = Number(pickupRiderShare) || 0;
-      return {
-        coAmt,
-        origAmt,
-        destAmt,
-        delRiderAmt,
-        pickRiderAmt,
-        reroutedDestAmt: destAmt + delRiderAmt,
-        reroutedHqAmt: coAmt + delRiderAmt,
-        provAmt: Number(provinceRate) || 0,
-        distAmt: Number(districtRate) || 0,
-        muniAmt: Number(municipalityRate) || 0,
-        wardAmt: Number(wardRate) || 0,
-        total: coAmt + origAmt + destAmt + delRiderAmt + pickRiderAmt,
-      };
-    }
-  }, [
-    sampleDeliveryFee, calcMode, centralOfficeShare, originBranchShare, destinationBranchShare,
-    deliveryRiderShare, pickupRiderShare, salaryRiderRouting, provinceRate, districtRate, municipalityRate, wardRate
-  ]);
+    const delRiderAmt = amounts.deliveryRiderShare || 0;
+    const reroutedHqAmt = Math.round(((amounts.centralOfficeShare || 0) + delRiderAmt) * 100) / 100;
+    const destTotalAmt = Math.round(
+      ((amounts.destProvinceHubShare || 0) +
+        (amounts.destDistrictHubShare || 0) +
+        (amounts.destMunicipalityBranchShare || 0) +
+        (amounts.destWardBranchShare || 0)) *
+        100
+    ) / 100;
+    const reroutedDestAmt = Math.round((destTotalAmt + delRiderAmt) * 100) / 100;
 
-  // Auto-Balance Central Office share to make total 100%
+    return {
+      amounts,
+      total: Math.round(total * 100) / 100,
+      reroutedHqAmt,
+      destTotalAmt,
+      reroutedDestAmt,
+    };
+  }, [sampleDeliveryFee, calcMode, shares]);
+
+  // Auto-Balance Central Office share to make all 11 items sum to 100%
   const handleAutoBalance = () => {
     if (calcMode !== 'PERCENTAGE') return;
-    const otherShares = Number(originBranchShare || 0) + Number(destinationBranchShare || 0) + Number(deliveryRiderShare || 0) + Number(pickupRiderShare || 0);
-    const needed = Math.max(0, Math.round((100 - otherShares) * 100) / 100);
-    setCentralOfficeShare(needed);
+    const otherTen = Object.entries(shares)
+      .filter(([k]) => k !== 'centralOfficeShare')
+      .reduce((acc, [, v]) => acc + Number(v || 0), 0);
+    const needed = Math.max(0, Math.round((100 - otherTen) * 100) / 100);
+    setShares((prev) => ({ ...prev, centralOfficeShare: needed }));
   };
 
   // Save Settings to D1
@@ -220,7 +341,7 @@ export function CommissionDistributionSettingsPage() {
     if (calcMode === 'PERCENTAGE' && !isCoreBalanced) {
       setFeedback({
         type: 'error',
-        message: `Total Core Commission Allocation is ${totalCoreAllocated}%. It must sum to exactly 100%. Click "Auto-Balance HQ Share" or adjust the sliders before saving.`,
+        message: `Total Core Delivery Charge Allocation is ${totalCoreAllocated}%. All 11 shares must sum to exactly 100%. Click "Auto-Balance HQ Share" or adjust the sliders before saving.`,
       });
       setIsSaving(false);
       return;
@@ -235,17 +356,26 @@ export function CommissionDistributionSettingsPage() {
         branch_id: scopeType === 'SPECIFIC_BRANCH' && branchId ? Number(branchId) : null,
         calculation_mode: calcMode,
         calc_mode: calcMode === 'FIXED_AMOUNT' ? 'FLAT' : 'PERCENTAGE',
-        central_office_share: Number(centralOfficeShare),
-        origin_branch_share: Number(originBranchShare),
-        destination_branch_share: Number(destinationBranchShare),
-        delivery_rider_share: Number(deliveryRiderShare),
-        pickup_rider_share: Number(pickupRiderShare),
-        province_hub_rate: Number(provinceRate),
-        district_hub_rate: Number(districtRate),
-        municipality_branch_rate: Number(municipalityRate),
-        ward_branch_rate: Number(wardRate),
-        rider_rate: Number(deliveryRiderShare),
-        company_retention_rate: Number(centralOfficeShare),
+        central_office_share: Number(shares.centralOfficeShare),
+        dest_province_hub_share: Number(shares.destProvinceHubShare),
+        origin_province_hub_share: Number(shares.originProvinceHubShare),
+        dest_district_hub_share: Number(shares.destDistrictHubShare),
+        origin_district_hub_share: Number(shares.originDistrictHubShare),
+        dest_municipality_branch_share: Number(shares.destMunicipalityBranchShare),
+        origin_municipality_branch_share: Number(shares.originMunicipalityBranchShare),
+        dest_ward_branch_share: Number(shares.destWardBranchShare),
+        origin_ward_branch_share: Number(shares.originWardBranchShare),
+        delivery_rider_share: Number(shares.deliveryRiderShare),
+        pickup_rider_share: Number(shares.pickupRiderShare),
+        // Derived legacy aggregates for full compatibility
+        destination_branch_share: subtotals.destNetwork,
+        origin_branch_share: subtotals.originNetwork,
+        province_hub_rate: Math.round((Number(shares.destProvinceHubShare) + Number(shares.originProvinceHubShare)) * 100) / 100,
+        district_hub_rate: Math.round((Number(shares.destDistrictHubShare) + Number(shares.originDistrictHubShare)) * 100) / 100,
+        municipality_branch_rate: Math.round((Number(shares.destMunicipalityBranchShare) + Number(shares.originMunicipalityBranchShare)) * 100) / 100,
+        ward_branch_rate: Math.round((Number(shares.destWardBranchShare) + Number(shares.originWardBranchShare)) * 100) / 100,
+        rider_rate: Number(shares.deliveryRiderShare),
+        company_retention_rate: Number(shares.centralOfficeShare),
         salary_rider_routing: salaryRiderRouting,
         auto_credit_on_delivered: autoCredit ? 1 : 0,
         allow_rider_override: allowRiderOverride ? 1 : 0,
@@ -258,7 +388,7 @@ export function CommissionDistributionSettingsPage() {
       if (res && res.success) {
         setFeedback({
           type: 'success',
-          message: '✓ Delivery Charge Commission Distribution Settings saved successfully to Cloudflare D1!',
+          message: '✓ 11-Tier Delivery Charge Commission Distribution Settings saved successfully to Cloudflare D1!',
         });
         await loadSettings();
       } else {
@@ -295,8 +425,16 @@ export function CommissionDistributionSettingsPage() {
     }
   };
 
+  const itemByKey = useMemo(() => {
+    const map = {};
+    TIER_ITEMS.forEach((it) => {
+      map[it.key] = it;
+    });
+    return map;
+  }, []);
+
   return (
-    <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '16px 20px 48px' }}>
+    <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '16px 20px 48px' }}>
       {/* ── Page Header ── */}
       <div
         style={{
@@ -320,13 +458,14 @@ export function CommissionDistributionSettingsPage() {
                 alignItems: 'center',
                 justifyContent: 'center',
                 boxShadow: '0 4px 14px rgba(220,38,38,0.4)',
+                flexShrink: 0,
               }}
             >
               <Coins size={28} color="#ffffff" />
             </div>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 800, letterSpacing: '-0.02em' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 800, letterSpacing: '-0.02em', color: '#ffffff' }}>
                   Delivery Charge Commission Distribution Setting
                 </h1>
                 <span
@@ -344,8 +483,8 @@ export function CommissionDistributionSettingsPage() {
                   {isEnabled ? '● Active Engine' : '○ Engine Disabled'}
                 </span>
               </div>
-              <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#94a3b8' }}>
-                Automated Revenue Share &amp; Multi-Tier Earning Ledger across Central Office, Hubs/Branches, and Commission Riders (Cloudflare D1).
+              <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#cbd5e1' }}>
+                Automated 11-Tier Revenue Share across Central HQ, Province/District/Municipality/Ward Hubs &amp; Branches, and Riders (Cloudflare D1).
               </p>
             </div>
           </div>
@@ -430,8 +569,7 @@ export function CommissionDistributionSettingsPage() {
 
       {/* ── Main Form & Live Preview Split ── */}
       <form onSubmit={handleSave}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(520px, 1fr))', gap: '24px', marginBottom: '24px' }}>
-          
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(480px, 1fr))', gap: '24px', marginBottom: '24px', alignItems: 'start' }}>
           {/* ════════ COLUMN 1: Settings Form ════════ */}
           <div
             style={{
@@ -491,8 +629,8 @@ export function CommissionDistributionSettingsPage() {
             </div>
 
             {/* Scope & Target Rule Card */}
-            <div style={{ background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', marginBottom: '12px' }}>
+            <div style={{ background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '18px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', marginBottom: scopeType === 'SPECIFIC_BRANCH' ? '12px' : '0' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
                     Rule Name
@@ -578,7 +716,7 @@ export function CommissionDistributionSettingsPage() {
                   Automatically calculate and record revenue shares into D1 ledger whenever an order is marked DELIVERED.
                 </span>
               </div>
-              <label style={{ position: 'relative', display: 'inline-block', width: '44px', height: '24px', cursor: 'pointer' }}>
+              <label style={{ position: 'relative', display: 'inline-block', width: '44px', height: '24px', cursor: 'pointer', flexShrink: 0 }}>
                 <input
                   type="checkbox"
                   checked={isEnabled}
@@ -588,7 +726,10 @@ export function CommissionDistributionSettingsPage() {
                 <span
                   style={{
                     position: 'absolute',
-                    top: 0, left: 0, right: 0, bottom: 0,
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
                     backgroundColor: isEnabled ? '#16a34a' : '#cbd5e1',
                     borderRadius: '24px',
                     transition: '0.2s',
@@ -597,7 +738,8 @@ export function CommissionDistributionSettingsPage() {
                   <span
                     style={{
                       position: 'absolute',
-                      height: '18px', width: '18px',
+                      height: '18px',
+                      width: '18px',
                       left: isEnabled ? '22px' : '3px',
                       bottom: '3px',
                       backgroundColor: 'white',
@@ -609,15 +751,15 @@ export function CommissionDistributionSettingsPage() {
               </label>
             </div>
 
-            {/* ════ SECTION 1: Core Revenue Sharing Distribution ════ */}
+            {/* ════ SECTION 1: 11-Tier Core Delivery Charge Allocation (100% Split) ════ */}
             <div style={{ marginBottom: '22px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+                  <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
                     1. Core Delivery Charge Allocation ({calcMode === 'PERCENTAGE' ? '100% Split' : 'Fixed NPR'})
                   </h3>
                   <span style={{ fontSize: '12px', color: '#64748b' }}>
-                    Exact division of delivery fee collected from merchants/customers.
+                    Exact 11-tier division across Central Office, Province/District/Municipality/Ward Hubs &amp; Branches, and Riders.
                   </span>
                 </div>
                 {calcMode === 'PERCENTAGE' && !isCoreBalanced && (
@@ -629,7 +771,7 @@ export function CommissionDistributionSettingsPage() {
                       color: '#1d4ed8',
                       border: '1px solid #bfdbfe',
                       borderRadius: '6px',
-                      padding: '4px 10px',
+                      padding: '5px 10px',
                       fontSize: '11.5px',
                       fontWeight: 700,
                       cursor: 'pointer',
@@ -640,236 +782,114 @@ export function CommissionDistributionSettingsPage() {
                 )}
               </div>
 
-              {/* 5 Core Share Sliders / Number Inputs */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {/* 1. Central Office Share */}
-                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <ShieldCheck size={16} color="#475569" />
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
-                        R.T.C. Central Office Share (HQ Cut)
-                      </span>
+              {/* Grouped 11-Tier Controls in Exact Requested Order */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {TIER_GROUPS.map((group) => (
+                  <div
+                    key={group.id}
+                    style={{
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                        color: '#64748b',
+                        paddingLeft: '2px',
+                      }}
+                    >
+                      {group.title}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max={calcMode === 'PERCENTAGE' ? 100 : 500}
-                        step="0.5"
-                        value={centralOfficeShare}
-                        onChange={(e) => setCentralOfficeShare(parseFloat(e.target.value) || 0)}
-                        style={{
-                          width: '74px',
-                          padding: '4px 8px',
-                          borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          textAlign: 'right',
-                        }}
-                      />
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>
-                        {calcMode === 'PERCENTAGE' ? '%' : 'NPR'}
-                      </span>
-                    </div>
-                  </div>
-                  {calcMode === 'PERCENTAGE' && (
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="0.5"
-                      value={centralOfficeShare}
-                      onChange={(e) => setCentralOfficeShare(parseFloat(e.target.value) || 0)}
-                      style={{ width: '100%', accentColor: '#475569' }}
-                    />
-                  )}
-                </div>
 
-                {/* 2. Destination Branch Share */}
-                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Building size={16} color="#0d9488" />
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
-                        Destination Hub / Branch Share (Delivery Hub)
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max={calcMode === 'PERCENTAGE' ? 100 : 500}
-                        step="0.5"
-                        value={destinationBranchShare}
-                        onChange={(e) => setDestinationBranchShare(parseFloat(e.target.value) || 0)}
-                        style={{
-                          width: '74px',
-                          padding: '4px 8px',
-                          borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          textAlign: 'right',
-                        }}
-                      />
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>
-                        {calcMode === 'PERCENTAGE' ? '%' : 'NPR'}
-                      </span>
-                    </div>
+                    {group.keys.map((key) => {
+                      const item = itemByKey[key];
+                      const IconComp = item.icon;
+                      const value = shares[key];
+                      return (
+                        <div
+                          key={key}
+                          style={{
+                            background: '#f8fafc',
+                            padding: '10px 12px',
+                            borderRadius: '9px',
+                            border: '1px solid #e2e8f0',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: calcMode === 'PERCENTAGE' ? '6px' : '0' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                              <IconComp size={16} color={item.color} style={{ flexShrink: 0 }} />
+                              <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#1e293b' }}>
+                                {item.label}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max={calcMode === 'PERCENTAGE' ? 100 : 500}
+                                step="0.5"
+                                value={value}
+                                onChange={(e) => updateShare(key, e.target.value)}
+                                style={{
+                                  width: '72px',
+                                  padding: '4px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #cbd5e1',
+                                  fontSize: '13px',
+                                  fontWeight: 700,
+                                  textAlign: 'right',
+                                  background: '#ffffff',
+                                }}
+                              />
+                              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', minWidth: '24px' }}>
+                                {calcMode === 'PERCENTAGE' ? '%' : 'NPR'}
+                              </span>
+                            </div>
+                          </div>
+                          {calcMode === 'PERCENTAGE' && (
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              step="0.5"
+                              value={value}
+                              onChange={(e) => updateShare(key, e.target.value)}
+                              style={{ width: '100%', accentColor: item.color }}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {calcMode === 'PERCENTAGE' && (
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="0.5"
-                      value={destinationBranchShare}
-                      onChange={(e) => setDestinationBranchShare(parseFloat(e.target.value) || 0)}
-                      style={{ width: '100%', accentColor: '#0d9488' }}
-                    />
-                  )}
-                </div>
-
-                {/* 3. Origin Branch Share */}
-                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Building2 size={16} color="#0284c7" />
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
-                        Origin Branch Share (Booking / Pickup Hub)
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max={calcMode === 'PERCENTAGE' ? 100 : 500}
-                        step="0.5"
-                        value={originBranchShare}
-                        onChange={(e) => setOriginBranchShare(parseFloat(e.target.value) || 0)}
-                        style={{
-                          width: '74px',
-                          padding: '4px 8px',
-                          borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          textAlign: 'right',
-                        }}
-                      />
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>
-                        {calcMode === 'PERCENTAGE' ? '%' : 'NPR'}
-                      </span>
-                    </div>
-                  </div>
-                  {calcMode === 'PERCENTAGE' && (
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="0.5"
-                      value={originBranchShare}
-                      onChange={(e) => setOriginBranchShare(parseFloat(e.target.value) || 0)}
-                      style={{ width: '100%', accentColor: '#0284c7' }}
-                    />
-                  )}
-                </div>
-
-                {/* 4. Delivery Rider Share */}
-                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Bike size={16} color="#16a34a" />
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
-                        Delivery Rider Share (Commission-based Rider)
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max={calcMode === 'PERCENTAGE' ? 100 : 500}
-                        step="0.5"
-                        value={deliveryRiderShare}
-                        onChange={(e) => setDeliveryRiderShare(parseFloat(e.target.value) || 0)}
-                        style={{
-                          width: '74px',
-                          padding: '4px 8px',
-                          borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          textAlign: 'right',
-                        }}
-                      />
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>
-                        {calcMode === 'PERCENTAGE' ? '%' : 'NPR'}
-                      </span>
-                    </div>
-                  </div>
-                  {calcMode === 'PERCENTAGE' && (
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="0.5"
-                      value={deliveryRiderShare}
-                      onChange={(e) => setDeliveryRiderShare(parseFloat(e.target.value) || 0)}
-                      style={{ width: '100%', accentColor: '#16a34a' }}
-                    />
-                  )}
-                </div>
-
-                {/* 5. Pickup Rider Share (Optional) */}
-                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Bike size={16} color="#f59e0b" />
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
-                        Pickup Rider Share (Booking / First-mile Courier)
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max={calcMode === 'PERCENTAGE' ? 100 : 500}
-                        step="0.5"
-                        value={pickupRiderShare}
-                        onChange={(e) => setPickupRiderShare(parseFloat(e.target.value) || 0)}
-                        style={{
-                          width: '74px',
-                          padding: '4px 8px',
-                          borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          textAlign: 'right',
-                        }}
-                      />
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>
-                        {calcMode === 'PERCENTAGE' ? '%' : 'NPR'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                ))}
               </div>
 
               {/* ── Live Total Allocation Bar ── */}
               <div
                 style={{
                   marginTop: '16px',
-                  padding: '12px 16px',
+                  padding: '13px 16px',
                   borderRadius: '10px',
                   background: isCoreBalanced ? '#f0fdf4' : '#fef2f2',
                   border: `1.5px solid ${isCoreBalanced ? '#86efac' : '#fca5a5'}`,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
                   <span style={{ fontSize: '13px', fontWeight: 800, color: isCoreBalanced ? '#166534' : '#991b1b' }}>
-                    {isCoreBalanced ? '✓ Total Allocation: 100% (Balanced)' : `⚠️ Total Allocation: ${totalCoreAllocated}% (${(totalCoreAllocated - 100).toFixed(1)}% discrepancy)`}
+                    {calcMode === 'FIXED_AMOUNT'
+                      ? `Total Fixed Allocation: NPR ${totalCoreAllocated.toFixed(2)}`
+                      : isCoreBalanced
+                      ? '✓ Total Allocation: 100% (Balanced across 11 tiers)'
+                      : `⚠️ Total Allocation: ${totalCoreAllocated}% (${(totalCoreAllocated - 100) > 0 ? '+' : ''}${(totalCoreAllocated - 100).toFixed(1)}% discrepancy)`}
                   </span>
                   {calcMode === 'PERCENTAGE' && (
                     <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
@@ -879,14 +899,27 @@ export function CommissionDistributionSettingsPage() {
                 </div>
 
                 {calcMode === 'PERCENTAGE' && (
-                  <div style={{ height: '14px', borderRadius: '7px', display: 'flex', overflow: 'hidden', background: '#e2e8f0' }}>
-                    <div style={{ width: `${centralOfficeShare}%`, background: '#475569' }} title={`Central HQ: ${centralOfficeShare}%`} />
-                    <div style={{ width: `${destinationBranchShare}%`, background: '#0d9488' }} title={`Destination Branch: ${destinationBranchShare}%`} />
-                    <div style={{ width: `${originBranchShare}%`, background: '#0284c7' }} title={`Origin Branch: ${originBranchShare}%`} />
-                    <div style={{ width: `${deliveryRiderShare}%`, background: '#16a34a' }} title={`Delivery Rider: ${deliveryRiderShare}%`} />
-                    <div style={{ width: `${pickupRiderShare}%`, background: '#f59e0b' }} title={`Pickup Rider: ${pickupRiderShare}%`} />
+                  <div style={{ height: '14px', borderRadius: '7px', display: 'flex', overflow: 'hidden', background: '#e2e8f0', marginBottom: '8px' }}>
+                    {TIER_ITEMS.map((item) => {
+                      const pct = Number(shares[item.key] || 0);
+                      if (pct <= 0) return null;
+                      return (
+                        <div
+                          key={item.key}
+                          style={{ width: `${pct}%`, background: item.color }}
+                          title={`${item.label}: ${pct}%`}
+                        />
+                      );
+                    })}
                   </div>
                 )}
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '11.5px', fontWeight: 600, color: '#475569' }}>
+                  <span>HQ: <b>{shares.centralOfficeShare}{calcMode === 'PERCENTAGE' ? '%' : ' NPR'}</b></span>
+                  <span>Destination Hubs/Branches: <b>{subtotals.destNetwork}{calcMode === 'PERCENTAGE' ? '%' : ' NPR'}</b></span>
+                  <span>Origin Hubs/Branches: <b>{subtotals.originNetwork}{calcMode === 'PERCENTAGE' ? '%' : ' NPR'}</b></span>
+                  <span>Riders: <b>{subtotals.ridersTotal}{calcMode === 'PERCENTAGE' ? '%' : ' NPR'}</b></span>
+                </div>
               </div>
             </div>
 
@@ -899,7 +932,7 @@ export function CommissionDistributionSettingsPage() {
                 </h3>
               </div>
               <p style={{ margin: '0 0 12px', fontSize: '12px', color: '#64748b' }}>
-                When a parcel is delivered by a <b>SALARY</b> rider (who does not receive per-parcel commissions), where should their {deliveryRiderShare}% rider share be automatically routed?
+                When a parcel is delivered by a <b>SALARY</b> rider (who does not receive per-parcel commissions), where should their {shares.deliveryRiderShare}{calcMode === 'PERCENTAGE' ? '%' : ' NPR'} Delivery Rider Share be automatically routed?
               </p>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
@@ -1001,14 +1034,14 @@ export function CommissionDistributionSettingsPage() {
                   justifyContent: 'center',
                   gap: '8px',
                   width: '100%',
-                  background: (calcMode === 'PERCENTAGE' && !isCoreBalanced) ? '#94a3b8' : 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
+                  background: calcMode === 'PERCENTAGE' && !isCoreBalanced ? '#94a3b8' : 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
                   color: '#ffffff',
                   border: 'none',
                   padding: '13px 20px',
                   borderRadius: '10px',
                   fontSize: '14.5px',
                   fontWeight: 800,
-                  cursor: (isSaving || (calcMode === 'PERCENTAGE' && !isCoreBalanced)) ? 'not-allowed' : 'pointer',
+                  cursor: isSaving || (calcMode === 'PERCENTAGE' && !isCoreBalanced) ? 'not-allowed' : 'pointer',
                   boxShadow: '0 3px 10px rgba(220,38,38,0.25)',
                 }}
               >
@@ -1019,8 +1052,7 @@ export function CommissionDistributionSettingsPage() {
           </div>
 
           {/* ════════ COLUMN 2: Live Simulator & Preview ════════ */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', position: 'sticky', top: '16px' }}>
             {/* Live Commission Simulator Card */}
             <div
               style={{
@@ -1031,22 +1063,22 @@ export function CommissionDistributionSettingsPage() {
                 boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
                 <Calculator size={20} color="#dc2626" />
                 <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
                   Live Commission Preview Simulator
                 </h2>
               </div>
-              <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#64748b' }}>
-                Test your revenue split rules in real time. Enter a delivery fee collected from merchants/customers to preview the exact NPR breakdown:
+              <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#64748b' }}>
+                Test your 11-tier revenue split rules in real time. Enter a delivery fee collected from merchants/customers:
               </p>
 
               {/* Sample Fee Input Box */}
-              <div style={{ background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+              <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>
                   Sample Delivery Charge (NPR)
                 </label>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <input
                     type="number"
                     min="10"
@@ -1055,23 +1087,23 @@ export function CommissionDistributionSettingsPage() {
                     onChange={(e) => setSampleDeliveryFee(parseFloat(e.target.value) || 0)}
                     style={{
                       flex: 1,
-                      minWidth: '120px',
-                      padding: '10px 14px',
+                      minWidth: '110px',
+                      padding: '8px 12px',
                       borderRadius: '8px',
                       border: '2px solid #dc2626',
-                      fontSize: '18px',
+                      fontSize: '17px',
                       fontWeight: 800,
                       color: '#0f172a',
                     }}
                   />
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
                     {[120, 150, 180, 200, 300].map((preset) => (
                       <button
                         key={preset}
                         type="button"
                         onClick={() => setSampleDeliveryFee(preset)}
                         style={{
-                          padding: '6px 12px',
+                          padding: '6px 10px',
                           borderRadius: '8px',
                           border: '1px solid #cbd5e1',
                           background: sampleDeliveryFee === preset ? '#dc2626' : '#ffffff',
@@ -1088,101 +1120,76 @@ export function CommissionDistributionSettingsPage() {
                 </div>
               </div>
 
-              {/* Exact Breakdown Result Rows */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {/* 1. Central HQ */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <ShieldCheck size={18} color="#475569" />
-                    <div>
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>R.T.C. Central HQ Net</span>
-                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>
-                        HQ cut ({centralOfficeShare}%) {salaryRiderRouting === 'CENTRAL_OFFICE' ? '• Receives salary rider share' : ''}
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                      NPR {simulation.coAmt.toFixed(2)}
-                    </div>
-                    {salaryRiderRouting === 'CENTRAL_OFFICE' && (
-                      <span style={{ fontSize: '11px', color: '#16a34a', fontWeight: 600 }}>
-                        (Rs. {simulation.reroutedHqAmt.toFixed(2)} if salary rider)
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Destination Branch */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: '#f0fdfa', borderRadius: '10px', border: '1px solid #99f6e4' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Building size={18} color="#0d9488" />
-                    <div>
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f766e' }}>Destination Hub / Branch</span>
-                      <span style={{ fontSize: '11px', color: '#115e59', display: 'block' }}>
-                        Delivery hub share ({destinationBranchShare}%) {salaryRiderRouting === 'BRANCH' ? '• Receives salary rider share' : ''}
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f766e' }}>
-                      NPR {simulation.destAmt.toFixed(2)}
-                    </div>
-                    {salaryRiderRouting === 'BRANCH' && (
-                      <span style={{ fontSize: '11px', color: '#0284c7', fontWeight: 600 }}>
-                        (Rs. {simulation.reroutedDestAmt.toFixed(2)} if salary rider)
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 3. Origin Branch */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: '#f0f9ff', borderRadius: '10px', border: '1px solid #bae6fd' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Building2 size={18} color="#0284c7" />
-                    <div>
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#0369a1' }}>Origin Hub / Branch</span>
-                      <span style={{ fontSize: '11px', color: '#0284c7', display: 'block' }}>
-                        Booking / Pickup hub cut ({originBranchShare}%)
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#0369a1' }}>
-                    NPR {simulation.origAmt.toFixed(2)}
-                  </div>
-                </div>
-
-                {/* 4. Delivering Rider */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: '#f0fdf4', borderRadius: '10px', border: '1px solid #bbf7d0' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Bike size={18} color="#16a34a" />
-                    <div>
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#166534' }}>Delivering Rider Earning</span>
-                      <span style={{ fontSize: '11px', color: '#15803d', display: 'block' }}>
-                        Commission courier payout ({deliveryRiderShare}%)
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#15803d' }}>
-                    NPR {simulation.delRiderAmt.toFixed(2)}
-                  </div>
-                </div>
-
-                {/* Optional Pickup Rider */}
-                {pickupRiderShare > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: '#fffbeb', borderRadius: '10px', border: '1px solid #fde68a' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Bike size={16} color="#d97706" />
-                      <div>
-                        <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#92400e' }}>Pickup Rider Cut</span>
-                        <span style={{ fontSize: '11px', color: '#b45309', display: 'block' }}>Booking rider ({pickupRiderShare}%)</span>
+              {/* Exact 11-Tier Breakdown Result Rows */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {TIER_ITEMS.map((item) => {
+                  const IconComp = item.icon;
+                  const shareVal = Number(shares[item.key] || 0);
+                  const amt = Number(simulation.amounts[item.key] || 0);
+                  const isHq = item.key === 'centralOfficeShare';
+                  return (
+                    <div
+                      key={item.key}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 13px',
+                        background: item.bg,
+                        borderRadius: '10px',
+                        border: `1px solid ${item.border}`,
+                        opacity: shareVal > 0 ? 1 : 0.7,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                        <IconComp size={16} color={item.color} style={{ flexShrink: 0 }} />
+                        <div style={{ minWidth: 0 }}>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', display: 'block' }}>
+                            {item.simLabel}
+                          </span>
+                          <span style={{ fontSize: '11px', color: '#475569', display: 'block' }}>
+                            {calcMode === 'PERCENTAGE' ? `${shareVal}% share` : `Fixed NPR ${shareVal}`}
+                            {isHq && salaryRiderRouting === 'CENTRAL_OFFICE' ? ' • Receives salary rider share' : ''}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '10px' }}>
+                        <div style={{ fontSize: '14.5px', fontWeight: 800, color: item.color }}>
+                          NPR {amt.toFixed(2)}
+                        </div>
+                        {isHq && salaryRiderRouting === 'CENTRAL_OFFICE' && Number(shares.deliveryRiderShare || 0) > 0 && (
+                          <span style={{ fontSize: '10.5px', color: '#16a34a', fontWeight: 600 }}>
+                            (Rs. {simulation.reroutedHqAmt.toFixed(2)} if salary rider)
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#92400e' }}>
-                      NPR {simulation.pickRiderAmt.toFixed(2)}
+                  );
+                })}
+
+                {/* Total Distributed Footer Row */}
+                <div
+                  style={{
+                    marginTop: '6px',
+                    padding: '11px 14px',
+                    borderRadius: '10px',
+                    background: '#0f172a',
+                    color: '#ffffff',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 800 }}>Total Distributed (11 Tiers)</div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      {calcMode === 'PERCENTAGE' ? `${totalCoreAllocated}% of NPR ${Number(sampleDeliveryFee || 0).toFixed(2)}` : 'Fixed sum per delivered parcel'}
                     </div>
                   </div>
-                )}
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#4ade80' }}>
+                    NPR {simulation.total.toFixed(2)}
+                  </div>
+                </div>
               </div>
             </div>
 

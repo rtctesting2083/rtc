@@ -317,8 +317,16 @@ export async function onRequest(context) {
             central_office_share REAL NOT NULL DEFAULT 20.0,
             origin_branch_share REAL NOT NULL DEFAULT 25.0,
             destination_branch_share REAL NOT NULL DEFAULT 25.0,
-            pickup_rider_share REAL NOT NULL DEFAULT 0.0,
-            delivery_rider_share REAL NOT NULL DEFAULT 30.0,
+            dest_province_hub_share REAL DEFAULT 5.0,
+            origin_province_hub_share REAL DEFAULT 5.0,
+            dest_district_hub_share REAL DEFAULT 5.0,
+            origin_district_hub_share REAL DEFAULT 5.0,
+            dest_municipality_branch_share REAL DEFAULT 10.0,
+            origin_municipality_branch_share REAL DEFAULT 10.0,
+            dest_ward_branch_share REAL DEFAULT 5.0,
+            origin_ward_branch_share REAL DEFAULT 5.0,
+            pickup_rider_share REAL NOT NULL DEFAULT 5.0,
+            delivery_rider_share REAL NOT NULL DEFAULT 25.0,
             province_hub_rate REAL NOT NULL DEFAULT 10.0,
             district_hub_rate REAL NOT NULL DEFAULT 10.0,
             municipality_branch_rate REAL NOT NULL DEFAULT 15.0,
@@ -350,9 +358,39 @@ export async function onRequest(context) {
         if (!colNames.has('destination_branch_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN destination_branch_share REAL DEFAULT 25.0").run().catch(() => {});
         if (!colNames.has('pickup_rider_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN pickup_rider_share REAL DEFAULT 0.0").run().catch(() => {});
         if (!colNames.has('delivery_rider_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN delivery_rider_share REAL DEFAULT 30.0").run().catch(() => {});
+        if (!colNames.has('dest_province_hub_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN dest_province_hub_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('origin_province_hub_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN origin_province_hub_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('dest_district_hub_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN dest_district_hub_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('origin_district_hub_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN origin_district_hub_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('dest_municipality_branch_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN dest_municipality_branch_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('origin_municipality_branch_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN origin_municipality_branch_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('dest_ward_branch_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN dest_ward_branch_share REAL DEFAULT NULL").run().catch(() => {});
+        if (!colNames.has('origin_ward_branch_share')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN origin_ward_branch_share REAL DEFAULT NULL").run().catch(() => {});
         if (!colNames.has('salary_rider_routing')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN salary_rider_routing TEXT DEFAULT 'CENTRAL_OFFICE'").run().catch(() => {});
         if (!colNames.has('is_active')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN is_active INTEGER DEFAULT 1").run().catch(() => {});
         if (!colNames.has('updated_by')) await dbInstance.prepare("ALTER TABLE commission_distribution_settings ADD COLUMN updated_by TEXT DEFAULT 'ADMIN'").run().catch(() => {});
+
+        // Backfill newly added 8-tier hub/branch share columns on existing rows without breaking 100% balance
+        await dbInstance.prepare(`
+          UPDATE commission_distribution_settings
+          SET
+            dest_province_hub_share = COALESCE(dest_province_hub_share, 0.0),
+            origin_province_hub_share = COALESCE(origin_province_hub_share, 0.0),
+            dest_district_hub_share = COALESCE(dest_district_hub_share, 0.0),
+            origin_district_hub_share = COALESCE(origin_district_hub_share, 0.0),
+            dest_municipality_branch_share = COALESCE(dest_municipality_branch_share, destination_branch_share, 0.0),
+            origin_municipality_branch_share = COALESCE(origin_municipality_branch_share, origin_branch_share, 0.0),
+            dest_ward_branch_share = COALESCE(dest_ward_branch_share, 0.0),
+            origin_ward_branch_share = COALESCE(origin_ward_branch_share, 0.0)
+          WHERE dest_province_hub_share IS NULL
+             OR origin_province_hub_share IS NULL
+             OR dest_district_hub_share IS NULL
+             OR origin_district_hub_share IS NULL
+             OR dest_municipality_branch_share IS NULL
+             OR origin_municipality_branch_share IS NULL
+             OR dest_ward_branch_share IS NULL
+             OR origin_ward_branch_share IS NULL
+        `).run().catch(() => {});
 
         // Seed default rule if table is empty
         const existing = await dbInstance.prepare("SELECT id FROM commission_distribution_settings WHERE id = 1").first().catch(() => null);
@@ -360,13 +398,23 @@ export async function onRequest(context) {
           await dbInstance.prepare(`
             INSERT OR IGNORE INTO commission_distribution_settings (
               id, company_id, rule_name, scope_type, branch_id, calculation_mode,
-              central_office_share, origin_branch_share, destination_branch_share, pickup_rider_share, delivery_rider_share,
+              central_office_share, origin_branch_share, destination_branch_share,
+              dest_province_hub_share, origin_province_hub_share,
+              dest_district_hub_share, origin_district_hub_share,
+              dest_municipality_branch_share, origin_municipality_branch_share,
+              dest_ward_branch_share, origin_ward_branch_share,
+              pickup_rider_share, delivery_rider_share,
               province_hub_rate, district_hub_rate, municipality_branch_rate, ward_branch_rate, rider_rate, company_retention_rate,
               salary_rider_routing, auto_credit_on_delivered, allow_rider_override, min_payout_amount, is_enabled, is_active, updated_by
             ) VALUES (
               1, 1, 'Default Global Commission Split', 'GLOBAL', NULL, 'PERCENTAGE',
-              20.0, 25.0, 25.0, 0.0, 30.0,
-              10.0, 10.0, 15.0, 15.0, 30.0, 20.0,
+              20.0, 25.0, 25.0,
+              5.0, 5.0,
+              5.0, 5.0,
+              10.0, 10.0,
+              5.0, 5.0,
+              5.0, 25.0,
+              10.0, 10.0, 20.0, 10.0, 25.0, 20.0,
               'CENTRAL_OFFICE', 1, 1, 500.0, 1, 1, 'SYSTEM'
             )
           `).run().catch(() => {});
@@ -400,6 +448,14 @@ export async function onRequest(context) {
             municipality_branch_amount REAL NOT NULL DEFAULT 0.0,
             ward_branch_id INTEGER,
             ward_branch_amount REAL NOT NULL DEFAULT 0.0,
+            dest_province_hub_amount REAL NOT NULL DEFAULT 0.0,
+            origin_province_hub_amount REAL NOT NULL DEFAULT 0.0,
+            dest_district_hub_amount REAL NOT NULL DEFAULT 0.0,
+            origin_district_hub_amount REAL NOT NULL DEFAULT 0.0,
+            dest_municipality_branch_amount REAL NOT NULL DEFAULT 0.0,
+            origin_municipality_branch_amount REAL NOT NULL DEFAULT 0.0,
+            dest_ward_branch_amount REAL NOT NULL DEFAULT 0.0,
+            origin_ward_branch_amount REAL NOT NULL DEFAULT 0.0,
             rider_unallocated_rerouted_to TEXT,
             breakdown_json TEXT,
             settlement_status TEXT NOT NULL DEFAULT 'SETTLED',
@@ -407,6 +463,17 @@ export async function onRequest(context) {
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
           )
         `).run();
+
+        const ledgerCols = await dbInstance.prepare("PRAGMA table_info(shipment_commission_ledger)").all().catch(() => ({ results: [] }));
+        const ledgerColNames = new Set((ledgerCols.results || []).map(c => c.name));
+        if (!ledgerColNames.has('dest_province_hub_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN dest_province_hub_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('origin_province_hub_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN origin_province_hub_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('dest_district_hub_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN dest_district_hub_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('origin_district_hub_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN origin_district_hub_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('dest_municipality_branch_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN dest_municipality_branch_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('origin_municipality_branch_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN origin_municipality_branch_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('dest_ward_branch_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN dest_ward_branch_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
+        if (!ledgerColNames.has('origin_ward_branch_amount')) await dbInstance.prepare("ALTER TABLE shipment_commission_ledger ADD COLUMN origin_ward_branch_amount REAL NOT NULL DEFAULT 0.0").run().catch(() => {});
 
         // 3. Multi-tier Wallets
         await dbInstance.prepare(`
@@ -666,55 +733,77 @@ export async function onRequest(context) {
         effectiveRiderShare = Number(deliveryRider.commission_rate);
       }
 
-      // 5. Calculate Revenue Sharing Amounts
+      // 5. Calculate 11-Tier Revenue Sharing Amounts
       const calcMode = rule.calculation_mode === 'FIXED_AMOUNT' ? 'FIXED_AMOUNT' : 'PERCENTAGE';
+      const destProvShare = Number(rule.dest_province_hub_share ?? 0);
+      const origProvShare = Number(rule.origin_province_hub_share ?? 0);
+      const destDistShare = Number(rule.dest_district_hub_share ?? 0);
+      const origDistShare = Number(rule.origin_district_hub_share ?? 0);
+      const destMuniShare = rule.dest_municipality_branch_share !== undefined && rule.dest_municipality_branch_share !== null
+        ? Number(rule.dest_municipality_branch_share)
+        : Number(rule.destination_branch_share || 0);
+      const origMuniShare = rule.origin_municipality_branch_share !== undefined && rule.origin_municipality_branch_share !== null
+        ? Number(rule.origin_municipality_branch_share)
+        : Number(rule.origin_branch_share || 0);
+      const destWardShare = Number(rule.dest_ward_branch_share ?? 0);
+      const origWardShare = Number(rule.origin_ward_branch_share ?? 0);
+      const pickupRiderShareVal = Number(rule.pickup_rider_share || 0);
+
       let centralOfficeAmount = 0;
+      let destProvinceHubAmount = 0;
+      let originProvinceHubAmount = 0;
+      let destDistrictHubAmount = 0;
+      let originDistrictHubAmount = 0;
+      let destMunicipalityBranchAmount = 0;
+      let originMunicipalityBranchAmount = 0;
+      let destWardBranchAmount = 0;
+      let originWardBranchAmount = 0;
       let originBranchAmount = 0;
       let destinationBranchAmount = 0;
       let pickupRiderAmount = 0;
       let deliveryRiderAmount = 0;
       let reroutedTo = null;
 
-      if (calcMode === 'PERCENTAGE') {
-        originBranchAmount = Math.round((totalDeliveryFee * (Number(rule.origin_branch_share || 0) / 100)) * 100) / 100;
-        destinationBranchAmount = Math.round((totalDeliveryFee * (Number(rule.destination_branch_share || 0) / 100)) * 100) / 100;
-        pickupRiderAmount = Math.round((totalDeliveryFee * (Number(rule.pickup_rider_share || 0) / 100)) * 100) / 100;
+      const calcTierAmt = (val) =>
+        calcMode === 'PERCENTAGE'
+          ? Math.round((totalDeliveryFee * (val / 100)) * 100) / 100
+          : Math.min(totalDeliveryFee, Math.max(0, val));
 
-        if (isCommissionRider) {
-          deliveryRiderAmount = Math.round((totalDeliveryFee * (effectiveRiderShare / 100)) * 100) / 100;
-        } else {
-          deliveryRiderAmount = 0;
-          const unallocatedRiderAmt = Math.round((totalDeliveryFee * (effectiveRiderShare / 100)) * 100) / 100;
-          reroutedTo = rule.salary_rider_routing === 'BRANCH' ? 'BRANCH' : 'CENTRAL_OFFICE';
-          if (reroutedTo === 'BRANCH') {
-            destinationBranchAmount = Math.round((destinationBranchAmount + unallocatedRiderAmt) * 100) / 100;
-          }
-        }
+      destProvinceHubAmount = calcTierAmt(destProvShare);
+      originProvinceHubAmount = calcTierAmt(origProvShare);
+      destDistrictHubAmount = calcTierAmt(destDistShare);
+      originDistrictHubAmount = calcTierAmt(origDistShare);
+      destMunicipalityBranchAmount = calcTierAmt(destMuniShare);
+      originMunicipalityBranchAmount = calcTierAmt(origMuniShare);
+      destWardBranchAmount = calcTierAmt(destWardShare);
+      originWardBranchAmount = calcTierAmt(origWardShare);
+      pickupRiderAmount = calcTierAmt(pickupRiderShareVal);
 
-        // Central Office takes remaining so 100% is exact
-        centralOfficeAmount = Math.max(0, Math.round((totalDeliveryFee - (originBranchAmount + destinationBranchAmount + pickupRiderAmount + deliveryRiderAmount)) * 100) / 100);
+      destinationBranchAmount = Math.round((destProvinceHubAmount + destDistrictHubAmount + destMunicipalityBranchAmount + destWardBranchAmount) * 100) / 100;
+      originBranchAmount = Math.round((originProvinceHubAmount + originDistrictHubAmount + originMunicipalityBranchAmount + originWardBranchAmount) * 100) / 100;
+
+      if (isCommissionRider) {
+        deliveryRiderAmount = calcTierAmt(effectiveRiderShare);
       } else {
-        // FIXED_AMOUNT mode
-        originBranchAmount = Math.min(totalDeliveryFee, Number(rule.origin_branch_share || 0));
-        destinationBranchAmount = Math.min(totalDeliveryFee, Number(rule.destination_branch_share || 0));
-        pickupRiderAmount = Math.min(totalDeliveryFee, Number(rule.pickup_rider_share || 0));
-        if (isCommissionRider) {
-          deliveryRiderAmount = Math.min(totalDeliveryFee, effectiveRiderShare);
-        } else {
-          deliveryRiderAmount = 0;
-          reroutedTo = rule.salary_rider_routing === 'BRANCH' ? 'BRANCH' : 'CENTRAL_OFFICE';
-          if (reroutedTo === 'BRANCH') {
-            destinationBranchAmount = destinationBranchAmount + effectiveRiderShare;
-          }
+        deliveryRiderAmount = 0;
+        const unallocatedRiderAmt = calcTierAmt(effectiveRiderShare);
+        reroutedTo = rule.salary_rider_routing === 'BRANCH' ? 'BRANCH' : 'CENTRAL_OFFICE';
+        if (reroutedTo === 'BRANCH') {
+          destinationBranchAmount = Math.round((destinationBranchAmount + unallocatedRiderAmt) * 100) / 100;
         }
-        centralOfficeAmount = Math.max(0, Math.round((totalDeliveryFee - (originBranchAmount + destinationBranchAmount + pickupRiderAmount + deliveryRiderAmount)) * 100) / 100);
       }
 
-      // Hierarchy tier calculations (Province / District / Municipality / Ward)
-      const provAmount = Math.round((totalDeliveryFee * (Number(rule.province_hub_rate || 10) / 100)) * 100) / 100;
-      const distAmount = Math.round((totalDeliveryFee * (Number(rule.district_hub_rate || 10) / 100)) * 100) / 100;
-      const muniAmount = Math.round((totalDeliveryFee * (Number(rule.municipality_branch_rate || 15) / 100)) * 100) / 100;
-      const wardAmount = Math.round((totalDeliveryFee * (Number(rule.ward_branch_rate || 15) / 100)) * 100) / 100;
+      // Central Office takes remaining so 100% is exact
+      centralOfficeAmount = Math.max(
+        0,
+        Math.round((totalDeliveryFee - (originBranchAmount + destinationBranchAmount + pickupRiderAmount + deliveryRiderAmount)) * 100) / 100
+      );
+
+      // Combined tier totals for legacy hierarchy reporting columns
+      const provAmount = Math.round((destProvinceHubAmount + originProvinceHubAmount) * 100) / 100;
+      const distAmount = Math.round((destDistrictHubAmount + originDistrictHubAmount) * 100) / 100;
+      const muniAmount = Math.round((destMunicipalityBranchAmount + originMunicipalityBranchAmount) * 100) / 100;
+      const wardAmount = Math.round((destWardBranchAmount + originWardBranchAmount) * 100) / 100;
 
       const breakdown = {
         calculation_mode: calcMode,
@@ -723,12 +812,28 @@ export async function onRequest(context) {
         total_delivery_charge: totalDeliveryFee,
         shares_percentage: {
           central_office: Number(rule.central_office_share),
-          origin_branch: Number(rule.origin_branch_share),
-          destination_branch: Number(rule.destination_branch_share),
-          pickup_rider: Number(rule.pickup_rider_share),
+          dest_province_hub: destProvShare,
+          origin_province_hub: origProvShare,
+          dest_district_hub: destDistShare,
+          origin_district_hub: origDistShare,
+          dest_municipality_branch: destMuniShare,
+          origin_municipality_branch: origMuniShare,
+          dest_ward_branch: destWardShare,
+          origin_ward_branch: origWardShare,
+          origin_branch: Math.round((origProvShare + origDistShare + origMuniShare + origWardShare) * 100) / 100,
+          destination_branch: Math.round((destProvShare + destDistShare + destMuniShare + destWardShare) * 100) / 100,
           delivery_rider: effectiveRiderShare,
+          pickup_rider: pickupRiderShareVal,
         },
         hierarchy_tier_amounts: {
+          dest_province_hub: destProvinceHubAmount,
+          origin_province_hub: originProvinceHubAmount,
+          dest_district_hub: destDistrictHubAmount,
+          origin_district_hub: originDistrictHubAmount,
+          dest_municipality_branch: destMunicipalityBranchAmount,
+          origin_municipality_branch: originMunicipalityBranchAmount,
+          dest_ward_branch: destWardBranchAmount,
+          origin_ward_branch: originWardBranchAmount,
           province_hub: provAmount,
           district_hub: distAmount,
           municipality_branch: muniAmount,
@@ -763,12 +868,20 @@ export async function onRequest(context) {
             district_hub_id, district_hub_amount,
             municipality_branch_id, municipality_branch_amount,
             ward_branch_id, ward_branch_amount,
+            dest_province_hub_amount, origin_province_hub_amount,
+            dest_district_hub_amount, origin_district_hub_amount,
+            dest_municipality_branch_amount, origin_municipality_branch_amount,
+            dest_ward_branch_amount, origin_ward_branch_amount,
             rider_unallocated_rerouted_to, breakdown_json, settlement_status,
             calculated_at, updated_at
           ) VALUES (
             ?, ?, ?, ?,
             ?, ?, ?,
             ?, ?, ?,
+            ?, ?,
+            ?, ?,
+            ?, ?,
+            ?, ?,
             ?, ?,
             ?, ?,
             ?, ?,
@@ -802,6 +915,14 @@ export async function onRequest(context) {
             municipality_branch_amount = excluded.municipality_branch_amount,
             ward_branch_id = excluded.ward_branch_id,
             ward_branch_amount = excluded.ward_branch_amount,
+            dest_province_hub_amount = excluded.dest_province_hub_amount,
+            origin_province_hub_amount = excluded.origin_province_hub_amount,
+            dest_district_hub_amount = excluded.dest_district_hub_amount,
+            origin_district_hub_amount = excluded.origin_district_hub_amount,
+            dest_municipality_branch_amount = excluded.dest_municipality_branch_amount,
+            origin_municipality_branch_amount = excluded.origin_municipality_branch_amount,
+            dest_ward_branch_amount = excluded.dest_ward_branch_amount,
+            origin_ward_branch_amount = excluded.origin_ward_branch_amount,
             rider_unallocated_rerouted_to = excluded.rider_unallocated_rerouted_to,
             breakdown_json = excluded.breakdown_json,
             settlement_status = excluded.settlement_status,
@@ -817,6 +938,10 @@ export async function onRequest(context) {
           destBranchId, distAmount,
           destBranchId, muniAmount,
           destBranchId, wardAmount,
+          destProvinceHubAmount, originProvinceHubAmount,
+          destDistrictHubAmount, originDistrictHubAmount,
+          destMunicipalityBranchAmount, originMunicipalityBranchAmount,
+          destWardBranchAmount, originWardBranchAmount,
           reroutedTo, JSON.stringify(breakdown),
           nowIso, nowIso
         )
@@ -14883,24 +15008,61 @@ export async function onRequest(context) {
           ORDER BY cds.id ASC
         `).bind(companyId).all().catch(() => ({ results: [] }));
 
+        const normalizeCommissionRule = (row) => {
+          if (!row) return null;
+          const destProv = Number(row.dest_province_hub_share ?? 0);
+          const origProv = Number(row.origin_province_hub_share ?? 0);
+          const destDist = Number(row.dest_district_hub_share ?? 0);
+          const origDist = Number(row.origin_district_hub_share ?? 0);
+          const destMuni = row.dest_municipality_branch_share !== undefined && row.dest_municipality_branch_share !== null
+            ? Number(row.dest_municipality_branch_share)
+            : Number(row.destination_branch_share ?? 0);
+          const origMuni = row.origin_municipality_branch_share !== undefined && row.origin_municipality_branch_share !== null
+            ? Number(row.origin_municipality_branch_share)
+            : Number(row.origin_branch_share ?? 0);
+          const destWard = Number(row.dest_ward_branch_share ?? 0);
+          const origWard = Number(row.origin_ward_branch_share ?? 0);
+          return {
+            ...row,
+            dest_province_hub_share: destProv,
+            origin_province_hub_share: origProv,
+            dest_district_hub_share: destDist,
+            origin_district_hub_share: origDist,
+            dest_municipality_branch_share: destMuni,
+            origin_municipality_branch_share: origMuni,
+            dest_ward_branch_share: destWard,
+            origin_ward_branch_share: origWard,
+            destination_branch_share: Math.round((destProv + destDist + destMuni + destWard) * 100) / 100,
+            origin_branch_share: Math.round((origProv + origDist + origMuni + origWard) * 100) / 100,
+          };
+        };
+
         return jsonResponse({
           success: true,
-          settings: activeRule || {
+          settings: normalizeCommissionRule(activeRule) || {
             id: 1,
             company_id: companyId,
             rule_name: 'Default Global Commission Split',
             scope_type: 'GLOBAL',
             calculation_mode: 'PERCENTAGE',
             central_office_share: 20.0,
+            dest_province_hub_share: 5.0,
+            origin_province_hub_share: 5.0,
+            dest_district_hub_share: 5.0,
+            origin_district_hub_share: 5.0,
+            dest_municipality_branch_share: 10.0,
+            origin_municipality_branch_share: 10.0,
+            dest_ward_branch_share: 5.0,
+            origin_ward_branch_share: 5.0,
             origin_branch_share: 25.0,
             destination_branch_share: 25.0,
-            pickup_rider_share: 0.0,
-            delivery_rider_share: 30.0,
+            delivery_rider_share: 25.0,
+            pickup_rider_share: 5.0,
             province_hub_rate: 10.0,
             district_hub_rate: 10.0,
-            municipality_branch_rate: 15.0,
-            ward_branch_rate: 15.0,
-            rider_rate: 30.0,
+            municipality_branch_rate: 20.0,
+            ward_branch_rate: 10.0,
+            rider_rate: 25.0,
             company_retention_rate: 20.0,
             salary_rider_routing: 'CENTRAL_OFFICE',
             auto_credit_on_delivered: 1,
@@ -14909,7 +15071,7 @@ export async function onRequest(context) {
             is_enabled: 1,
             is_active: 1,
           },
-          rules: allRules || [],
+          rules: (allRules || []).map(normalizeCommissionRule),
         });
       }
 
@@ -14931,51 +15093,77 @@ export async function onRequest(context) {
           ? 'FIXED_AMOUNT'
           : 'PERCENTAGE';
 
-        // Rates
+        // 11-Tier Core Delivery Charge Allocation Shares
         const central_office_share = body.central_office_share !== undefined
           ? parseFloat(body.central_office_share) || 0
           : (body.company_retention_rate !== undefined ? parseFloat(body.company_retention_rate) || 0 : 20.0);
-        const origin_branch_share = body.origin_branch_share !== undefined
-          ? parseFloat(body.origin_branch_share) || 0
-          : 25.0;
-        const destination_branch_share = body.destination_branch_share !== undefined
-          ? parseFloat(body.destination_branch_share) || 0
-          : 25.0;
+
+        const hasGranularTiers = [
+          'dest_province_hub_share',
+          'origin_province_hub_share',
+          'dest_district_hub_share',
+          'origin_district_hub_share',
+          'dest_municipality_branch_share',
+          'origin_municipality_branch_share',
+          'dest_ward_branch_share',
+          'origin_ward_branch_share',
+        ].some((k) => body[k] !== undefined);
+
+        const dest_province_hub_share = hasGranularTiers ? (parseFloat(body.dest_province_hub_share) || 0) : 0;
+        const origin_province_hub_share = hasGranularTiers ? (parseFloat(body.origin_province_hub_share) || 0) : 0;
+        const dest_district_hub_share = hasGranularTiers ? (parseFloat(body.dest_district_hub_share) || 0) : 0;
+        const origin_district_hub_share = hasGranularTiers ? (parseFloat(body.origin_district_hub_share) || 0) : 0;
+        const dest_municipality_branch_share = hasGranularTiers
+          ? (parseFloat(body.dest_municipality_branch_share) || 0)
+          : (body.destination_branch_share !== undefined ? parseFloat(body.destination_branch_share) || 0 : 25.0);
+        const origin_municipality_branch_share = hasGranularTiers
+          ? (parseFloat(body.origin_municipality_branch_share) || 0)
+          : (body.origin_branch_share !== undefined ? parseFloat(body.origin_branch_share) || 0 : 25.0);
+        const dest_ward_branch_share = hasGranularTiers ? (parseFloat(body.dest_ward_branch_share) || 0) : 0;
+        const origin_ward_branch_share = hasGranularTiers ? (parseFloat(body.origin_ward_branch_share) || 0) : 0;
+
+        const delivery_rider_share = body.delivery_rider_share !== undefined
+          ? parseFloat(body.delivery_rider_share) || 0
+          : (body.rider_rate !== undefined ? parseFloat(body.rider_rate) || 0 : 25.0);
         const pickup_rider_share = body.pickup_rider_share !== undefined
           ? parseFloat(body.pickup_rider_share) || 0
           : 0.0;
-        const delivery_rider_share = body.delivery_rider_share !== undefined
-          ? parseFloat(body.delivery_rider_share) || 0
-          : (body.rider_rate !== undefined ? parseFloat(body.rider_rate) || 0 : 30.0);
 
-        // Hierarchy Rates
-        const province_hub_rate = parseFloat(body.province_hub_rate !== undefined ? body.province_hub_rate : 10.0) || 0;
-        const district_hub_rate = parseFloat(body.district_hub_rate !== undefined ? body.district_hub_rate : 10.0) || 0;
-        const municipality_branch_rate = parseFloat(body.municipality_branch_rate !== undefined ? body.municipality_branch_rate : 15.0) || 0;
-        const ward_branch_rate = parseFloat(body.ward_branch_rate !== undefined ? body.ward_branch_rate : 15.0) || 0;
-        const rider_rate = parseFloat(body.rider_rate !== undefined ? body.rider_rate : delivery_rider_share) || 0;
+        // Derived aggregate columns for backwards compatibility across wallets & reports
+        const destination_branch_share = Math.round((dest_province_hub_share + dest_district_hub_share + dest_municipality_branch_share + dest_ward_branch_share) * 100) / 100;
+        const origin_branch_share = Math.round((origin_province_hub_share + origin_district_hub_share + origin_municipality_branch_share + origin_ward_branch_share) * 100) / 100;
+        const province_hub_rate = Math.round((dest_province_hub_share + origin_province_hub_share) * 100) / 100;
+        const district_hub_rate = Math.round((dest_district_hub_share + origin_district_hub_share) * 100) / 100;
+        const municipality_branch_rate = Math.round((dest_municipality_branch_share + origin_municipality_branch_share) * 100) / 100;
+        const ward_branch_rate = Math.round((dest_ward_branch_share + origin_ward_branch_share) * 100) / 100;
+        const rider_rate = delivery_rider_share;
+        const company_retention_rate = central_office_share;
 
-        const totalHierarchy = province_hub_rate + district_hub_rate + municipality_branch_rate + ward_branch_rate + rider_rate;
-        const company_retention_rate = calculation_mode === 'PERCENTAGE'
-          ? Math.max(0, Math.round((100 - totalHierarchy) * 100) / 100)
-          : Math.max(0, parseFloat(body.company_retention_rate) || 0);
+        const allElevenShares = [
+          central_office_share,
+          dest_province_hub_share,
+          origin_province_hub_share,
+          dest_district_hub_share,
+          origin_district_hub_share,
+          dest_municipality_branch_share,
+          origin_municipality_branch_share,
+          dest_ward_branch_share,
+          origin_ward_branch_share,
+          delivery_rider_share,
+          pickup_rider_share,
+        ];
 
         // Strict Validation
+        if (allElevenShares.some((v) => v < 0)) {
+          return jsonResponse({ error: 'All commission share values must be non-negative numbers.' }, 400);
+        }
+
         if (calculation_mode === 'PERCENTAGE') {
-          const coreSum = central_office_share + origin_branch_share + destination_branch_share + pickup_rider_share + delivery_rider_share;
-          if (body.central_office_share !== undefined && Math.abs(coreSum - 100) > 0.05) {
+          const coreSum = Math.round(allElevenShares.reduce((acc, v) => acc + v, 0) * 100) / 100;
+          if (Math.abs(coreSum - 100) > 0.05) {
             return jsonResponse({
-              error: `Core shares must equal exactly 100%. Current sum: ${coreSum.toFixed(2)}%`,
+              error: `Total 11-tier Core Delivery Charge Allocation must equal exactly 100%. Current sum: ${coreSum.toFixed(2)}%`,
             }, 400);
-          }
-          if (totalHierarchy > 100.05) {
-            return jsonResponse({
-              error: `Total tier commission percentages (${totalHierarchy.toFixed(2)}%) exceed 100%. Please adjust so sum is 100% or less.`,
-            }, 400);
-          }
-        } else {
-          if (central_office_share < 0 || origin_branch_share < 0 || destination_branch_share < 0 || delivery_rider_share < 0) {
-            return jsonResponse({ error: 'Commission amounts must be non-negative numbers.' }, 400);
           }
         }
 
@@ -14993,13 +15181,23 @@ export async function onRequest(context) {
         await db.prepare(`
           INSERT INTO commission_distribution_settings (
             id, company_id, rule_name, scope_type, branch_id, calculation_mode,
-            central_office_share, origin_branch_share, destination_branch_share, pickup_rider_share, delivery_rider_share,
+            central_office_share, origin_branch_share, destination_branch_share,
+            dest_province_hub_share, origin_province_hub_share,
+            dest_district_hub_share, origin_district_hub_share,
+            dest_municipality_branch_share, origin_municipality_branch_share,
+            dest_ward_branch_share, origin_ward_branch_share,
+            pickup_rider_share, delivery_rider_share,
             province_hub_rate, district_hub_rate, municipality_branch_rate, ward_branch_rate, rider_rate, company_retention_rate,
             salary_rider_routing, auto_credit_on_delivered, allow_rider_override, min_payout_amount, is_enabled, is_active, updated_by,
             updated_at
           ) VALUES (
             ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?,
+            ?, ?, ?,
+            ?, ?,
+            ?, ?,
+            ?, ?,
+            ?, ?,
+            ?, ?,
             ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?,
             ?
@@ -15012,6 +15210,14 @@ export async function onRequest(context) {
             central_office_share = excluded.central_office_share,
             origin_branch_share = excluded.origin_branch_share,
             destination_branch_share = excluded.destination_branch_share,
+            dest_province_hub_share = excluded.dest_province_hub_share,
+            origin_province_hub_share = excluded.origin_province_hub_share,
+            dest_district_hub_share = excluded.dest_district_hub_share,
+            origin_district_hub_share = excluded.origin_district_hub_share,
+            dest_municipality_branch_share = excluded.dest_municipality_branch_share,
+            origin_municipality_branch_share = excluded.origin_municipality_branch_share,
+            dest_ward_branch_share = excluded.dest_ward_branch_share,
+            origin_ward_branch_share = excluded.origin_ward_branch_share,
             pickup_rider_share = excluded.pickup_rider_share,
             delivery_rider_share = excluded.delivery_rider_share,
             province_hub_rate = excluded.province_hub_rate,
@@ -15030,7 +15236,12 @@ export async function onRequest(context) {
             updated_at = excluded.updated_at
         `).bind(
           ruleId, companyId, rule_name, scope_type, branch_id, calculation_mode,
-          central_office_share, origin_branch_share, destination_branch_share, pickup_rider_share, delivery_rider_share,
+          central_office_share, origin_branch_share, destination_branch_share,
+          dest_province_hub_share, origin_province_hub_share,
+          dest_district_hub_share, origin_district_hub_share,
+          dest_municipality_branch_share, origin_municipality_branch_share,
+          dest_ward_branch_share, origin_ward_branch_share,
+          pickup_rider_share, delivery_rider_share,
           province_hub_rate, district_hub_rate, municipality_branch_rate, ward_branch_rate, rider_rate, company_retention_rate,
           salary_rider_routing, auto_credit_on_delivered, allow_rider_override, min_payout_amount, is_enabled, is_active, updated_by,
           nowIso
