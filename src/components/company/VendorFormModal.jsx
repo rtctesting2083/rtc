@@ -11,6 +11,7 @@ export function VendorFormModal({
   initialVendor = null,
   defaultBranchId = null,
   lockedBranch = false,
+  actorPortal = 'admin',
   onDone = null,
   onClose = null,
   isRegistration = false,
@@ -131,7 +132,13 @@ export function VendorFormModal({
       verified: isAutoVerified,
       verification_status: isAutoVerified ? 'verified' : 'unverified',
       status: isAutoVerified ? 'active' : 'unverified',
+      ...(actorPortal ? { actor_portal: actorPortal } : {}),
     };
+
+    if (isEditing && actorPortal === 'branch' && (initialVendor?.verified === true || initialVendor?.verified === 1) && initialVendor?.verification_status === 'verified') {
+      setError('This vendor account has been verified by Admin and cannot be edited directly by the branch. Please submit an Edit Request to Admin.');
+      return;
+    }
 
     setSaving(true);
     try {

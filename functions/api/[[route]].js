@@ -2772,6 +2772,23 @@ export async function onRequest(context) {
         }
         const current = (await db.prepare('SELECT * FROM vendors WHERE id = ?').bind(vendorId).first()) || {};
 
+        // Server-side guard: branches cannot directly edit a vendor once verified by Admin
+        const actorPortal = String(body.actor_portal || request.headers.get('X-RTC-Portal') || '').trim().toLowerCase();
+        const isCurrentVerified =
+          Number(current.verified) === 1 &&
+          String(current.verification_status || '').trim().toLowerCase() === 'verified';
+        if (actorPortal === 'branch' && isCurrentVerified) {
+          return jsonResponse(
+            {
+              success: false,
+              locked: true,
+              error:
+                'This vendor account has been verified by Admin and cannot be edited directly by the branch. Please submit an Edit Request to Admin instead.',
+            },
+            403
+          );
+        }
+
         const verified = body.verified !== undefined ? (body.verified ? 1 : 0) : (current.verified ?? 1);
         const verification_status = body.verification_status !== undefined ? body.verification_status : (current.verification_status || (verified ? 'verified' : 'pending'));
         const status = body.status !== undefined ? body.status : (verified ? 'active' : (current.status || 'pending_verification'));
@@ -2926,6 +2943,299 @@ export async function onRequest(context) {
             account_number: acNumber,
           },
           message: 'Vendor updated successfully in D1 database',
+        });
+      }
+    }
+
+    // 4.A2 Vendor Edit Requests (Branch -> Admin Approval Workflow for Verified Vendors)
+    if (path === 'vendor-edit-requests' || path.startsWith('vendor-edit-requests/')) {
+      const ensureVendorEditRequestsTable = async () => {
+        await db.prepare(`
+          CREATE TABLE IF NOT EXISTS vendor_edit_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL DEFAULT 1,
+            vendor_id INTEGER NOT NULL,
+            vendor_name TEXT NOT NULL,
+            vendor_code TEXT,
+            branch_id INTEGER NOT NULL,
+            branch_name TEXT NOT NULL,
+            requested_by TEXT,
+            reason TEXT NOT NULL,
+            proposed_changes_json TEXT NOT NULL,
+            current_snapshot_json TEXT,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+            admin_remarks TEXT,
+            reviewed_by TEXT,
+            reviewed_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )
+        `).run().catch(() => {});
+        await db.prepare(
+          'CREATE INDEX IF NOT EXISTS idx_vendor_edit_requests_company_status ON vendor_edit_requests(company_id, status, id DESC)'
+        ).run().catch(() => {});
+        await db.prepare(
+          'CREATE INDEX IF NOT EXISTS idx_vendor_edit_requests_vendor_status ON vendor_edit_requests(vendor_id, status)'
+        ).run().catch(() => {});
+      };
+
+      await ensureVendorEditRequestsTable();
+
+      const formatEditRequestRow = (r) => {
+        let proposed_changes = {};
+        let current_snapshot = {};
+        try { proposed_changes = r.proposed_changes_json ? JSON.parse(r.proposed_changes_json) : {}; } catch {}
+        try { current_snapshot = r.current_snapshot_json ? JSON.parse(r.current_snapshot_json) : {}; } catch {}
+        return {
+          ...r,
+          proposed_changes,
+          current_snapshot,
+        };
+      };
+
+      // GET /api/vendor-edit-requests?company_id=1&branch_id=...&vendor_id=...&status=...
+      if (method === 'GET' && path === 'vendor-edit-requests') {
+        const companyId = Number(url.searchParams.get('company_id') || 1);
+        const branchIdParam = url.searchParams.get('branch_id');
+        const vendorIdParam = url.searchParams.get('vendor_id');
+        const statusParam = (url.searchParams.get('status') || '').trim().toLowerCase();
+
+        let sql = 'SELECT * FROM vendor_edit_requests WHERE company_id = ?';
+        const params = [companyId];
+        if (branchIdParam) {
+          sql += ' AND branch_id = ?';
+          params.push(Number(branchIdParam));
+        }
+        if (vendorIdParam) {
+          sql += ' AND vendor_id = ?';
+          params.push(Number(vendorIdParam));
+        }
+        if (statusParam && statusParam !== 'all') {
+          sql += ' AND status = ?';
+          params.push(statusParam);
+        }
+        sql += " ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 200";
+
+        const { results } = await db.prepare(sql).bind(...params).all().catch(() => ({ results: [] }));
+        const formatted = (results || []).map(formatEditRequestRow);
+        const pendingCount = formatted.filter((r) => r.status === 'pending').length;
+
+        return jsonResponse({
+          success: true,
+          requests: formatted,
+          pending_count: pendingCount,
+        });
+      }
+
+      // POST /api/vendor-edit-requests (Branch submits edit request to Admin)
+      if (method === 'POST' && path === 'vendor-edit-requests') {
+        const body = await request.json().catch(() => ({}));
+        const companyId = Number(body.company_id || 1);
+        const vendorId = Number(body.vendor_id || 0);
+        const branchId = Number(body.branch_id || 0);
+        const reason = String(body.reason || '').trim();
+        const requestedBy = String(body.requested_by || '').trim() || 'Branch User';
+        const proposedChanges = body.proposed_changes && typeof body.proposed_changes === 'object' ? body.proposed_changes : {};
+
+        if (!vendorId || !branchId) {
+          return jsonResponse({ success: false, error: 'vendor_id and branch_id are required.' }, 400);
+        }
+        if (!reason) {
+          return jsonResponse({ success: false, error: 'Please provide a reason for requesting this edit.' }, 400);
+        }
+        if (Object.keys(proposedChanges).length === 0) {
+          return jsonResponse({ success: false, error: 'Please modify at least one vendor field before submitting an edit request.' }, 400);
+        }
+
+        const vendorRow = await db.prepare('SELECT * FROM vendors WHERE id = ? LIMIT 1').bind(vendorId).first();
+        if (!vendorRow) {
+          return jsonResponse({ success: false, error: 'Vendor account not found.' }, 404);
+        }
+
+        const branchRow = await db.prepare('SELECT id, name FROM branches WHERE id = ? LIMIT 1').bind(branchId).first().catch(() => null);
+        const branchName = String(body.branch_name || branchRow?.name || `Branch #${branchId}`).trim();
+
+        const existingPending = await db
+          .prepare("SELECT id FROM vendor_edit_requests WHERE vendor_id = ? AND branch_id = ? AND status = 'pending' LIMIT 1")
+          .bind(vendorId, branchId)
+          .first()
+          .catch(() => null);
+        if (existingPending) {
+          return jsonResponse(
+            {
+              success: false,
+              error: 'An edit request for this vendor is already pending Admin review. Please wait for Admin approval or rejection before submitting another.',
+            },
+            409
+          );
+        }
+
+        const currentSnapshot = {
+          name: vendorRow.name || '',
+          trade_name: vendorRow.trade_name || vendorRow.name || '',
+          contact_person: vendorRow.contact_person || '',
+          phone: vendorRow.phone || '',
+          phone2: vendorRow.phone2 || '',
+          email: vendorRow.email || '',
+          vendor_type: vendorRow.vendor_type || '',
+          vendor_category: vendorRow.vendor_category || '',
+          pan_vat_number: vendorRow.pan_vat_number || '',
+          is_vat_registered: Boolean(vendorRow.is_vat_registered),
+          cod_payout_schedule: vendorRow.cod_payout_schedule || 'WEEKLY',
+          province: vendorRow.province || '',
+          district: vendorRow.district || '',
+          municipality: vendorRow.municipality || '',
+          ward: vendorRow.ward || '',
+          tole: vendorRow.tole || '',
+          bank_name: vendorRow.bank_name || '',
+          bank_branch: vendorRow.bank_branch || '',
+          account_holder_name: vendorRow.account_holder_name || '',
+          account_number: vendorRow.account_number || '',
+        };
+
+        const ins = await db.prepare(`
+          INSERT INTO vendor_edit_requests (
+            company_id, vendor_id, vendor_name, vendor_code,
+            branch_id, branch_name, requested_by, reason,
+            proposed_changes_json, current_snapshot_json, status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+        `).bind(
+          companyId,
+          vendorId,
+          vendorRow.name || `Vendor #${vendorId}`,
+          vendorRow.vendor_id || vendorRow.vendor_code || `VND-${vendorId}`,
+          branchId,
+          branchName,
+          requestedBy,
+          reason,
+          JSON.stringify(proposedChanges),
+          JSON.stringify(currentSnapshot)
+        ).run();
+
+        const created = await db.prepare('SELECT * FROM vendor_edit_requests WHERE id = ?').bind(ins.meta.last_row_id).first();
+        return jsonResponse({
+          success: true,
+          request: created ? formatEditRequestRow(created) : null,
+          message: 'Edit request submitted to Admin for approval.',
+        }, 201);
+      }
+
+      // PUT or POST /api/vendor-edit-requests/:id/review (Admin approves or rejects)
+      const reviewMatch = path.match(/^vendor-edit-requests\/(\d+)\/review$/);
+      if (reviewMatch && (method === 'PUT' || method === 'POST' || method === 'PATCH')) {
+        const reqId = Number(reviewMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        const action = String(body.action || '').trim().toLowerCase();
+        const adminRemarks = String(body.admin_remarks || '').trim();
+        const reviewedBy = String(body.reviewed_by || 'Super Administrator').trim();
+
+        if (!['approve', 'reject'].includes(action)) {
+          return jsonResponse({ success: false, error: 'action must be "approve" or "reject".' }, 400);
+        }
+
+        const reqRow = await db.prepare('SELECT * FROM vendor_edit_requests WHERE id = ? LIMIT 1').bind(reqId).first();
+        if (!reqRow) {
+          return jsonResponse({ success: false, error: 'Edit request not found.' }, 404);
+        }
+        if (reqRow.status !== 'pending') {
+          return jsonResponse({ success: false, error: `Request has already been ${reqRow.status}.` }, 400);
+        }
+
+        if (action === 'approve') {
+          const vendorRow = await db.prepare('SELECT * FROM vendors WHERE id = ? LIMIT 1').bind(reqRow.vendor_id).first();
+          if (!vendorRow) {
+            return jsonResponse({ success: false, error: 'Target vendor no longer exists.' }, 404);
+          }
+
+          let changes = {};
+          try { changes = reqRow.proposed_changes_json ? JSON.parse(reqRow.proposed_changes_json) : {}; } catch {}
+
+          // Check duplicate phone if phone is being changed
+          if (changes.phone && String(changes.phone).trim() !== String(vendorRow.phone || '').trim()) {
+            const dupPhone = await db
+              .prepare('SELECT id FROM vendors WHERE phone = ? AND id != ? LIMIT 1')
+              .bind(String(changes.phone).trim(), vendorRow.id)
+              .first()
+              .catch(() => null);
+            if (dupPhone) {
+              return jsonResponse({ success: false, error: `Phone number ${changes.phone} is already registered to another vendor.` }, 409);
+            }
+          }
+
+          const nextName = changes.name !== undefined ? String(changes.name).trim() : (vendorRow.name || '');
+          const nextTradeName = changes.trade_name !== undefined ? String(changes.trade_name).trim() : (vendorRow.trade_name || nextName);
+          const nextContact = changes.contact_person !== undefined ? String(changes.contact_person).trim() : (vendorRow.contact_person || '');
+          const nextPhone = changes.phone !== undefined ? String(changes.phone).trim() : (vendorRow.phone || '');
+          const nextPhone2 = changes.phone2 !== undefined ? String(changes.phone2).trim() : (vendorRow.phone2 || '');
+          const nextEmail = changes.email !== undefined ? String(changes.email).trim() : (vendorRow.email || '');
+          const nextPassword = changes.password && String(changes.password).trim() ? String(changes.password).trim() : (vendorRow.password || '');
+          const nextVendorType = changes.vendor_type !== undefined ? String(changes.vendor_type).trim() : (vendorRow.vendor_type || 'E-Commerce / Online Store');
+          const nextVendorCategory = changes.vendor_category !== undefined ? String(changes.vendor_category).trim() : (vendorRow.vendor_category || 'General Merchandise');
+          const nextPanVat = changes.pan_vat_number !== undefined ? String(changes.pan_vat_number).trim() : (vendorRow.pan_vat_number || '');
+          const nextIsVat = changes.is_vat_registered !== undefined ? (changes.is_vat_registered ? 1 : 0) : (vendorRow.is_vat_registered ?? 0);
+          const nextCodPayout = changes.cod_payout_schedule !== undefined ? String(changes.cod_payout_schedule).trim() : (vendorRow.cod_payout_schedule || 'WEEKLY');
+
+          const nextProvince = changes.province !== undefined ? String(changes.province).trim() : (vendorRow.province || '');
+          const nextDistrict = changes.district !== undefined ? String(changes.district).trim() : (vendorRow.district || '');
+          const nextMunicipality = changes.municipality !== undefined ? String(changes.municipality).trim() : (vendorRow.municipality || '');
+          const nextWard = changes.ward !== undefined ? String(changes.ward).trim() : (vendorRow.ward || '');
+          const nextTole = changes.tole !== undefined ? String(changes.tole).trim() : (vendorRow.tole || '');
+
+          const nextBankName = changes.bank_name !== undefined ? String(changes.bank_name).trim() : (vendorRow.bank_name || '');
+          const nextBankBranch = changes.bank_branch !== undefined ? String(changes.bank_branch).trim() : (vendorRow.bank_branch || '');
+          const nextAcHolder = changes.account_holder_name !== undefined ? String(changes.account_holder_name).trim() : (vendorRow.account_holder_name || '');
+          const nextAcNumber = changes.account_number !== undefined ? String(changes.account_number).trim() : (vendorRow.account_number || '');
+
+          await db.batch([
+            db.prepare(`
+              UPDATE vendors SET
+                name = ?, trade_name = ?, contact_person = ?,
+                phone = ?, phone2 = ?, email = ?, password = ?,
+                vendor_type = ?, vendor_category = ?,
+                pan_vat_number = ?, is_vat_registered = ?, cod_payout_schedule = ?,
+                province = ?, district = ?, municipality = ?, ward = ?, tole = ?,
+                bank_name = ?, bank_branch = ?, account_holder_name = ?, bank_account_holder = ?, account_number = ?,
+                updated_at = datetime('now')
+              WHERE id = ?
+            `).bind(
+              nextName, nextTradeName, nextContact,
+              nextPhone, nextPhone2, nextEmail, nextPassword,
+              nextVendorType, nextVendorCategory,
+              nextPanVat, nextIsVat, nextCodPayout,
+              nextProvince, nextDistrict, nextMunicipality, nextWard, nextTole,
+              nextBankName, nextBankBranch, nextAcHolder, nextAcHolder, nextAcNumber,
+              vendorRow.id
+            ),
+            db.prepare(`
+              UPDATE vendor_edit_requests SET
+                status = 'approved',
+                admin_remarks = ?,
+                reviewed_by = ?,
+                reviewed_at = datetime('now'),
+                updated_at = datetime('now')
+              WHERE id = ?
+            `).bind(adminRemarks || 'Approved and applied by Admin.', reviewedBy, reqId),
+          ]);
+        } else {
+          await db.prepare(`
+            UPDATE vendor_edit_requests SET
+              status = 'rejected',
+              admin_remarks = ?,
+              reviewed_by = ?,
+              reviewed_at = datetime('now'),
+              updated_at = datetime('now')
+            WHERE id = ?
+          `).bind(adminRemarks || 'Rejected by Admin.', reviewedBy, reqId).run();
+        }
+
+        const updatedReq = await db.prepare('SELECT * FROM vendor_edit_requests WHERE id = ?').bind(reqId).first();
+        return jsonResponse({
+          success: true,
+          vendor_updated: action === 'approve',
+          request: updatedReq ? formatEditRequestRow(updatedReq) : null,
+          message: action === 'approve'
+            ? 'Edit request approved and vendor account updated in Cloudflare D1.'
+            : 'Edit request rejected.',
         });
       }
     }

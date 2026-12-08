@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   Store,
@@ -15,21 +15,52 @@ import {
   FileCheck2,
   Building2,
   User,
+  Lock,
+  Send,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { VendorFormModal } from '../../components/company/VendorFormModal';
-import { addressSummary, initialsFor } from '../../utils/helpers';
+import { BranchVendorEditRequestModal } from '../../components/company/VendorEditRequestModals';
+import { d1Api } from '../../utils/d1Api';
+import { addressSummary, initialsFor, fmtDate } from '../../utils/helpers';
 import { VENDOR_DOCUMENTS } from '../../utils/constants';
 import './BranchDirectoryPages.css';
 
 export function BranchVendorsPage() {
-  const { currentBranch } = useOutletContext();
-  const { customers = [] } = useCompany();
-  const { openModal } = useModal();
+  const { currentBranch, staffUser } = useOutletContext();
+  const { company, customers = [] } = useCompany();
+  const { openModal, closeModal } = useModal();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'verified' | 'pending' | 'rejected'
+  const [editRequests, setEditRequests] = useState([]);
+  const [toastMsg, setToastMsg] = useState('');
+
+  const loadEditRequests = useCallback(async () => {
+    if (!currentBranch?.id) return;
+    const res = await d1Api.getVendorEditRequests({
+      companyId: Number(company?.id || 1),
+      branchId: Number(currentBranch.id),
+    });
+    if (res?.success && Array.isArray(res.requests)) {
+      setEditRequests(res.requests);
+    }
+  }, [company?.id, currentBranch?.id]);
+
+  useEffect(() => {
+    loadEditRequests();
+  }, [loadEditRequests]);
+
+  const pendingRequestByVendorId = useMemo(() => {
+    const map = new Map();
+    (editRequests || []).forEach((r) => {
+      if (r.status === 'pending' && !map.has(Number(r.vendor_id))) {
+        map.set(Number(r.vendor_id), r);
+      }
+    });
+    return map;
+  }, [editRequests]);
 
   const branchVendors = useMemo(
     () => (customers || []).filter((c) => Number(c.branch_id) === Number(currentBranch.id)),
@@ -76,15 +107,42 @@ export function BranchVendorsPage() {
   const handleOpenAdd = () => {
     openModal(
       `Register Vendor (${currentBranch.name})`,
-      <VendorFormModal defaultBranchId={currentBranch.id} lockedBranch={true} />,
+      <VendorFormModal defaultBranchId={currentBranch.id} lockedBranch={true} actorPortal="branch" />,
       'wide'
     );
   };
 
   const handleOpenEdit = (customer) => {
+    const isVerified = Boolean(customer.verified) && customer.verification_status === 'verified';
+    if (isVerified) {
+      handleOpenRequestEdit(customer);
+      return;
+    }
     openModal(
       `Edit Vendor — ${customer.name}`,
-      <VendorFormModal initialVendor={customer} defaultBranchId={currentBranch.id} lockedBranch={true} />,
+      <VendorFormModal initialVendor={customer} defaultBranchId={currentBranch.id} lockedBranch={true} actorPortal="branch" />,
+      'wide'
+    );
+  };
+
+  const handleOpenRequestEdit = (customer) => {
+    const existingPending = pendingRequestByVendorId.get(Number(customer.id)) || null;
+    openModal(
+      existingPending
+        ? `Pending Edit Request — ${customer.name}`
+        : `Request Vendor Edit to Admin — ${customer.name}`,
+      <BranchVendorEditRequestModal
+        vendor={customer}
+        currentBranch={currentBranch}
+        requestedBy={staffUser?.name || currentBranch.name}
+        existingPendingRequest={existingPending}
+        onSubmitted={() => {
+          loadEditRequests();
+          setToastMsg(`Edit request for "${customer.name}" has been sent to Admin for approval.`);
+          setTimeout(() => setToastMsg(''), 5000);
+        }}
+        onClose={closeModal}
+      />,
       'wide'
     );
   };
@@ -143,6 +201,32 @@ export function BranchVendorsPage() {
       </div>
 
       {/* 3 Metric Cards */}
+      {toastMsg && (
+        <div
+          style={{
+            padding: '11px 16px',
+            borderRadius: '10px',
+            background: '#f0fdf4',
+            border: '1px solid #86efac',
+            color: '#15803d',
+            fontSize: '13px',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+            <CheckCircle2 size={16} />
+            {toastMsg}
+          </span>
+          <button type="button" onClick={() => setToastMsg('')} style={{ background: 'none', border: 'none', color: '#15803d', cursor: 'pointer' }}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       <div className="bd-stats-grid">
         <div className="bd-stat-card slate">
           <div>
@@ -285,6 +369,8 @@ export function BranchVendorsPage() {
                 <tbody>
                   {filteredVendors.map((c) => {
                     const docCount = Object.keys(c.documents || {}).filter((k) => c.documents[k]?.file).length;
+                    const isVerified = Boolean(c.verified) && c.verification_status === 'verified';
+                    const pendingReq = pendingRequestByVendorId.get(Number(c.id)) || null;
                     return (
                       <tr key={c.id}>
                         <td>
@@ -326,9 +412,32 @@ export function BranchVendorsPage() {
                             <button type="button" className="bd-btn" onClick={() => handleOpenView(c)}>
                               <Eye size={13} /> View
                             </button>
-                            <button type="button" className="bd-btn primary-soft" onClick={() => handleOpenEdit(c)}>
-                              <Edit3 size={13} /> Edit
-                            </button>
+                            {isVerified ? (
+                              pendingReq ? (
+                                <button
+                                  type="button"
+                                  className="bd-btn"
+                                  onClick={() => handleOpenRequestEdit(c)}
+                                  title="Edit request awaiting Admin approval"
+                                  style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#b45309' }}
+                                >
+                                  <Clock size={13} /> Edit Pending
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="bd-btn primary-soft"
+                                  onClick={() => handleOpenRequestEdit(c)}
+                                  title="Verified vendor is locked from direct edit — send edit request to Admin"
+                                >
+                                  <Send size={12} /> Request Edit
+                                </button>
+                              )
+                            ) : (
+                              <button type="button" className="bd-btn primary-soft" onClick={() => handleOpenEdit(c)}>
+                                <Edit3 size={13} /> Edit
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -342,6 +451,8 @@ export function BranchVendorsPage() {
             <div className="bd-mobile-cards">
               {filteredVendors.map((c) => {
                 const docCount = Object.keys(c.documents || {}).filter((k) => c.documents[k]?.file).length;
+                const isVerified = Boolean(c.verified) && c.verification_status === 'verified';
+                const pendingReq = pendingRequestByVendorId.get(Number(c.id)) || null;
                 return (
                   <div className="bd-mcard" key={`mv-${c.id}`}>
                     <div className="bd-mcard-top">
@@ -383,9 +494,30 @@ export function BranchVendorsPage() {
                       <button type="button" className="bd-btn" onClick={() => handleOpenView(c)}>
                         <Eye size={14} /> Profile
                       </button>
-                      <button type="button" className="bd-btn primary-soft" onClick={() => handleOpenEdit(c)}>
-                        <Edit3 size={14} /> Edit
-                      </button>
+                      {isVerified ? (
+                        pendingReq ? (
+                          <button
+                            type="button"
+                            className="bd-btn"
+                            onClick={() => handleOpenRequestEdit(c)}
+                            style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#b45309' }}
+                          >
+                            <Clock size={14} /> Edit Pending
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="bd-btn primary-soft"
+                            onClick={() => handleOpenRequestEdit(c)}
+                          >
+                            <Send size={13} /> Request Edit
+                          </button>
+                        )
+                      ) : (
+                        <button type="button" className="bd-btn primary-soft" onClick={() => handleOpenEdit(c)}>
+                          <Edit3 size={14} /> Edit
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -394,6 +526,59 @@ export function BranchVendorsPage() {
           </>
         )}
       </div>
+
+      {/* Submitted Edit Requests History (Visible when branch has submitted any requests) */}
+      {editRequests.length > 0 && (
+        <div className="bd-panel" style={{ padding: '16px 20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '14px', color: '#0f172a' }}>
+              <Lock size={15} color="#dc2626" />
+              <span>Vendor Edit Requests Sent to Admin ({editRequests.length})</span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {editRequests.slice(0, 10).map((r) => (
+              <div
+                key={r.id}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  fontSize: '12.5px',
+                }}
+              >
+                <div>
+                  <strong style={{ color: '#0f172a' }}>{r.vendor_name}</strong>{' '}
+                  <span style={{ color: '#64748b', fontSize: '11.5px' }}>({Object.keys(r.proposed_changes || {}).length} field(s))</span>
+                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                    Reason: {r.reason}
+                  </div>
+                  {r.admin_remarks && (
+                    <div style={{ fontSize: '11.5px', color: r.status === 'approved' ? '#15803d' : '#b91c1c', marginTop: '2px', fontWeight: 600 }}>
+                      Admin: {r.admin_remarks}
+                    </div>
+                  )}
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <span
+                    className={`bd-badge ${r.status === 'approved' ? 'verified' : r.status === 'rejected' ? 'rejected' : 'pending'}`}
+                    style={{ textTransform: 'capitalize' }}
+                  >
+                    {r.status}
+                  </span>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '3px' }}>{fmtDate(r.created_at)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,11 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { VendorFormModal } from '../../components/company/VendorFormModal';
+import { AdminVendorEditRequestsModal } from '../../components/company/VendorEditRequestModals';
 import { DocumentPreviewModal } from '../../components/common/DocumentPreviewModal';
 import { DatabaseDocumentsModal } from '../../components/company/DatabaseDocumentsModal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
+import { d1Api } from '../../utils/d1Api';
 import { addressSummary, isVendorVerified } from '../../utils/helpers';
 import { VENDOR_DOCUMENTS } from '../../utils/constants';
 import {
@@ -31,17 +34,56 @@ import {
   Building2,
   Package,
   Trash2,
+  FileEdit,
 } from 'lucide-react';
 import { ConfirmSoftDeleteModal } from '../../components/common/ConfirmSoftDeleteModal';
 
 export function CompanyCustomersPage() {
   const navigate = useNavigate();
-  const { customers = [], branches = [], vendorTypes = [], vendorCategories = [], findBranch, updateCustomer, verifyVendor, softDeleteCustomer, refreshData } = useCompany();
+  const { session } = useAuth() || {};
+  const { company, customers = [], branches = [], vendorTypes = [], vendorCategories = [], findBranch, updateCustomer, verifyVendor, softDeleteCustomer, refreshData } = useCompany();
   const { openModal, closeModal } = useModal();
 
   const [refreshing, setRefreshing] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const [verifyingId, setVerifyingId] = useState(null);
+  const [vendorEditRequests, setVendorEditRequests] = useState([]);
+
+  const loadVendorEditRequests = useCallback(async () => {
+    const res = await d1Api.getVendorEditRequests({ companyId: Number(company?.id || 1) });
+    if (res?.success && Array.isArray(res.requests)) {
+      setVendorEditRequests(res.requests);
+    }
+  }, [company?.id]);
+
+  useEffect(() => {
+    loadVendorEditRequests();
+  }, [loadVendorEditRequests]);
+
+  const pendingEditRequestsCount = useMemo(
+    () => (vendorEditRequests || []).filter((r) => r.status === 'pending').length,
+    [vendorEditRequests]
+  );
+
+  const handleOpenEditRequestsModal = async () => {
+    const res = await d1Api.getVendorEditRequests({ companyId: Number(company?.id || 1) });
+    const latest = res?.success && Array.isArray(res.requests) ? res.requests : vendorEditRequests;
+    setVendorEditRequests(latest);
+    openModal(
+      'Branch Vendor Edit Requests',
+      <AdminVendorEditRequestsModal
+        companyId={Number(company?.id || 1)}
+        initialRequests={latest}
+        reviewedBy={session?.name || company?.contact_person || 'Super Administrator'}
+        onRefresh={loadVendorEditRequests}
+        onVendorUpdated={async () => {
+          if (typeof refreshData === 'function') await refreshData(true);
+        }}
+        onClose={closeModal}
+      />,
+      'wide'
+    );
+  };
 
   // Toggle vendor verification status (Verified vs Unverified)
   const handleToggleVerification = async (customer, targetVerified) => {
@@ -89,9 +131,10 @@ export function CompanyCustomersPage() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      if (typeof refreshData === 'function') {
-        await refreshData(true);
-      }
+      await Promise.all([
+        typeof refreshData === 'function' ? refreshData(true) : Promise.resolve(),
+        loadVendorEditRequests(),
+      ]);
     } finally {
       setTimeout(() => setRefreshing(false), 500);
     }
@@ -511,6 +554,48 @@ export function CompanyCustomersPage() {
 
           <button
             type="button"
+            onClick={handleOpenEditRequestsModal}
+            style={{
+              padding: '7px 14px',
+              borderRadius: '6px',
+              border: pendingEditRequestsCount > 0 ? '1px solid #fca5a5' : '1px solid #cbd5e1',
+              background: pendingEditRequestsCount > 0 ? '#fef2f2' : '#ffffff',
+              color: pendingEditRequestsCount > 0 ? '#b91c1c' : '#334155',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+            }}
+            title="Review edit requests submitted by branches for verified vendor accounts"
+          >
+            <FileEdit size={14} color="#dc2626" />
+            <span>Edit Requests</span>
+            {pendingEditRequestsCount > 0 && (
+              <span
+                style={{
+                  minWidth: '19px',
+                  height: '19px',
+                  padding: '0 5px',
+                  borderRadius: '999px',
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {pendingEditRequestsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={handleOpenAllDocs}
             style={{
               padding: '7px 14px',
@@ -552,6 +637,47 @@ export function CompanyCustomersPage() {
           </button>
         </div>
       </div>
+
+      {/* ── Pending Branch Vendor Edit Requests Banner ── */}
+      {pendingEditRequestsCount > 0 && (
+        <div
+          style={{
+            marginBottom: '14px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#991b1b', fontSize: '13px' }}>
+            <FileEdit size={18} color="#dc2626" style={{ flexShrink: 0 }} />
+            <span>
+              <strong>{pendingEditRequestsCount}</strong> branch edit request{pendingEditRequestsCount > 1 ? 's' : ''} for verified vendor account{pendingEditRequestsCount > 1 ? 's' : ''} awaiting your approval.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenEditRequestsModal}
+            style={{
+              padding: '6px 14px',
+              borderRadius: '7px',
+              border: 'none',
+              background: '#dc2626',
+              color: '#ffffff',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Review &amp; Approve
+          </button>
+        </div>
+      )}
 
       {/* ── Summary Metric Cards ── */}
       <div

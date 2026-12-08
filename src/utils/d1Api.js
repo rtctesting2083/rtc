@@ -1771,9 +1771,56 @@ export const d1Api = {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        return { success: false, error: data?.error || `Server error (${res.status})` };
+        return { success: false, locked: Boolean(data?.locked), error: data?.error || `Server error (${res.status})` };
       }
       return data || { success: true };
+    } catch (e) {
+      return { success: false, error: e?.message || 'Network error' };
+    }
+  },
+
+  // Vendor Edit Requests (Branch -> Admin approval workflow for verified vendors)
+  getVendorEditRequests: async ({ companyId = 1, branchId = null, vendorId = null, status = '' } = {}) => {
+    try {
+      const sp = new URLSearchParams();
+      sp.set('company_id', String(companyId || 1));
+      if (branchId) sp.set('branch_id', String(branchId));
+      if (vendorId) sp.set('vendor_id', String(vendorId));
+      if (status) sp.set('status', status);
+      const res = await fetch(`/api/vendor-edit-requests?${sp.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, requests: [], pending_count: 0, error: data?.error || `HTTP ${res.status}` };
+      return data;
+    } catch (e) {
+      return { success: false, requests: [], pending_count: 0, error: e?.message || 'Network error' };
+    }
+  },
+
+  createVendorEditRequest: async (payload) => {
+    try {
+      const res = await fetch('/api/vendor-edit-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, error: data?.error || `Server error (${res.status})` };
+      return data;
+    } catch (e) {
+      return { success: false, error: e?.message || 'Network error' };
+    }
+  },
+
+  reviewVendorEditRequest: async (requestId, payload) => {
+    try {
+      const res = await fetch(`/api/vendor-edit-requests/${encodeURIComponent(requestId)}/review`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, error: data?.error || `Server error (${res.status})` };
+      return data;
     } catch (e) {
       return { success: false, error: e?.message || 'Network error' };
     }
