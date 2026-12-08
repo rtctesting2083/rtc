@@ -1524,6 +1524,243 @@ export async function onRequest(context) {
       });
     }
 
+    // 1g. Location-Order Analysis Report API (Live Cloudflare D1 Aggregation): /api/reports/location-order-analysis
+    if (
+      path === 'reports/location-order-analysis' ||
+      path === 'reports/location-order-analysis/' ||
+      path === 'location-order-analysis'
+    ) {
+      const cid = Number(url.searchParams.get('company_id') || 1);
+      const portalType = String(url.searchParams.get('portal_type') || 'admin').toLowerCase().trim();
+      const branchId = url.searchParams.get('branch_id');
+      const vendorId = url.searchParams.get('vendor_id');
+      const startDate = (url.searchParams.get('start_date') || '').trim();
+      const endDate = (url.searchParams.get('end_date') || '').trim();
+      const provinceFilter = (url.searchParams.get('province') || '').trim();
+      const locationFilter = (url.searchParams.get('location') || '').trim();
+
+      const NEPAL_DISTRICT_TO_PROVINCE = {
+        bhojpur: 'Koshi', dhankuta: 'Koshi', ilam: 'Koshi', jhapa: 'Koshi', khotang: 'Koshi', morang: 'Koshi',
+        okhaldhunga: 'Koshi', panchthar: 'Koshi', sankhuwasabha: 'Koshi', solukhumbu: 'Koshi', sunsari: 'Koshi',
+        taplejung: 'Koshi', terhathum: 'Koshi', udayapur: 'Koshi', biratnagar: 'Koshi', dharan: 'Koshi',
+        itahari: 'Koshi', birtamod: 'Koshi', damak: 'Koshi', bhadrapur: 'Koshi', inaruwa: 'Koshi',
+        bara: 'Madhesh', dhanusha: 'Madhesh', dhanusa: 'Madhesh', mahottari: 'Madhesh', parsa: 'Madhesh',
+        rautahat: 'Madhesh', saptari: 'Madhesh', sarlahi: 'Madhesh', siraha: 'Madhesh', birgunj: 'Madhesh',
+        janakpur: 'Madhesh', lahan: 'Madhesh', rajbiraj: 'Madhesh', kalaiya: 'Madhesh', gaur: 'Madhesh',
+        bhaktapur: 'Bagmati', chitwan: 'Bagmati', dhading: 'Bagmati', dolakha: 'Bagmati', kathmandu: 'Bagmati',
+        kavrepalanchok: 'Bagmati', kavre: 'Bagmati', lalitpur: 'Bagmati', makwanpur: 'Bagmati', nuwakot: 'Bagmati',
+        ramechhap: 'Bagmati', rasuwa: 'Bagmati', sindhuli: 'Bagmati', sindhupalchok: 'Bagmati', hetauda: 'Bagmati',
+        bharatpur: 'Bagmati', banepa: 'Bagmati', dhulikhel: 'Bagmati', tinkune: 'Bagmati', narayangarh: 'Bagmati',
+        baglung: 'Gandaki', gorkha: 'Gandaki', kaski: 'Gandaki', lamjung: 'Gandaki', manang: 'Gandaki',
+        mustang: 'Gandaki', myagdi: 'Gandaki', nawalpur: 'Gandaki', parbat: 'Gandaki', syangja: 'Gandaki',
+        tanahun: 'Gandaki', pokhara: 'Gandaki', damauli: 'Gandaki', kawasoti: 'Gandaki',
+        arghakhanchi: 'Lumbini', banke: 'Lumbini', bardiya: 'Lumbini', dang: 'Lumbini', 'eastern rukum': 'Lumbini',
+        gulmi: 'Lumbini', kapilvastu: 'Lumbini', kapilbastu: 'Lumbini', parasi: 'Lumbini', palpa: 'Lumbini',
+        pyuthan: 'Lumbini', rolpa: 'Lumbini', rupandehi: 'Lumbini', butwal: 'Lumbini', bhairahawa: 'Lumbini',
+        nepalgunj: 'Lumbini', ghorahi: 'Lumbini', tulsipur: 'Lumbini', tamghas: 'Lumbini', sandhikharka: 'Lumbini',
+        gulariya: 'Lumbini', taulihawa: 'Lumbini', chandrauta: 'Lumbini', tilottama: 'Lumbini', siddharthanagar: 'Lumbini',
+        dailekh: 'Karnali', dolpa: 'Karnali', humla: 'Karnali', jajarkot: 'Karnali', jumla: 'Karnali',
+        kalikot: 'Karnali', mugu: 'Karnali', salyan: 'Karnali', surkhet: 'Karnali', 'western rukum': 'Karnali',
+        birendranagar: 'Karnali',
+        achham: 'Sudurpashchim', baitadi: 'Sudurpashchim', bajhang: 'Sudurpashchim', bajura: 'Sudurpashchim',
+        dadeldhura: 'Sudurpashchim', darchula: 'Sudurpashchim', doti: 'Sudurpashchim', kailali: 'Sudurpashchim',
+        kanchanpur: 'Sudurpashchim', dhangadhi: 'Sudurpashchim', tikapur: 'Sudurpashchim', mahendranagar: 'Sudurpashchim',
+        bhimdatta: 'Sudurpashchim', attariya: 'Sudurpashchim',
+      };
+
+      const inferProvince = (rawProv, rawDistrict, rawText) => {
+        const p = String(rawProv || '').replace(/\s*province$/i, '').trim();
+        if (p) return p;
+        const dKey = String(rawDistrict || '').trim().toLowerCase();
+        if (dKey && NEPAL_DISTRICT_TO_PROVINCE[dKey]) return NEPAL_DISTRICT_TO_PROVINCE[dKey];
+        const hay = String(rawText || '').toLowerCase();
+        for (const [k, prov] of Object.entries(NEPAL_DISTRICT_TO_PROVINCE)) {
+          if (hay.includes(k)) return prov;
+        }
+        return 'Unspecified';
+      };
+
+      const cleanLocationLabel = (branchRow, deliveryAddress) => {
+        if (branchRow && branchRow.name) {
+          const base = String(branchRow.name)
+            .replace(/\s*\([^)]*\)\s*/g, '')
+            .replace(/\bBranch\b/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (base) return base;
+        }
+        const addr = String(deliveryAddress || '').trim();
+        if (addr) {
+          const lowerAddr = addr.toLowerCase();
+          for (const key of Object.keys(NEPAL_DISTRICT_TO_PROVINCE)) {
+            if (lowerAddr.includes(key)) {
+              return key.replace(/\b\w/g, (ch) => ch.toUpperCase());
+            }
+          }
+          const parts = addr.split(',').map((s) => s.trim()).filter(Boolean);
+          if (parts.length > 0) return parts[parts.length - 1];
+        }
+        return 'Unassigned Location';
+      };
+
+      let query = `
+        SELECT
+          s.id, s.company_id, s.customer_id, s.branch_id, s.destination_branch_id, s.current_branch_id,
+          s.delivery_address, s.status, s.cod_amount, s.delivery_fee, s.created_at
+        FROM shipments s
+        WHERE s.company_id = ?
+      `;
+      const params = [cid];
+
+      if (portalType === 'vendor' && vendorId && vendorId !== 'all') {
+        query += ' AND s.customer_id = ?';
+        params.push(Number(vendorId));
+      }
+      if (portalType === 'branch' && branchId && branchId !== 'all') {
+        query += ' AND (s.branch_id = ? OR s.destination_branch_id = ? OR s.current_branch_id = ?)';
+        params.push(Number(branchId), Number(branchId), Number(branchId));
+      }
+      if (startDate) {
+        query += ' AND substr(s.created_at, 1, 10) >= ?';
+        params.push(startDate);
+      }
+      if (endDate) {
+        query += ' AND substr(s.created_at, 1, 10) <= ?';
+        params.push(endDate);
+      }
+
+      const [shipRes, branchRes] = await Promise.all([
+        db.prepare(query + ' AND (s.deleted_at IS NULL OR s.deleted_at = "") ORDER BY s.id DESC')
+          .bind(...params)
+          .all()
+          .catch(() =>
+            db.prepare(query + ' ORDER BY s.id DESC').bind(...params).all().catch(() => ({ results: [] }))
+          ),
+        db.prepare('SELECT id, name, province, district, municipality FROM branches WHERE company_id = ?')
+          .bind(cid)
+          .all()
+          .catch(() => ({ results: [] })),
+      ]);
+
+      const rows = shipRes?.results || [];
+      const branchMap = new Map();
+      (branchRes?.results || []).forEach((b) => branchMap.set(Number(b.id), b));
+
+      const locMap = new Map();
+      for (const s of rows) {
+        const targetBranchId = Number(s.destination_branch_id || s.branch_id || 0);
+        const branchRow = targetBranchId ? branchMap.get(targetBranchId) : null;
+        const locName = cleanLocationLabel(branchRow, s.delivery_address);
+        const districtName = String(branchRow?.district || '').trim();
+        const provName = inferProvince(
+          branchRow?.province,
+          districtName,
+          `${branchRow?.name || ''} ${s.delivery_address || ''}`
+        );
+
+        const key = `${locName.toLowerCase()}||${provName.toLowerCase()}`;
+        let agg = locMap.get(key);
+        if (!agg) {
+          agg = {
+            location: locName,
+            district: districtName,
+            province: provName,
+            branch_id: targetBranchId || null,
+            total: 0,
+            delivered: 0,
+            in_progress: 0,
+            rto: 0,
+            total_cod: 0,
+            delivered_cod: 0,
+            delivery_revenue: 0,
+          };
+          locMap.set(key, agg);
+        }
+
+        const st = String(s.status || 'pending').toLowerCase().trim();
+        const codVal = Number(s.cod_amount || 0);
+        const feeVal = Number(s.delivery_fee || 0);
+
+        agg.total += 1;
+        agg.total_cod += codVal;
+        agg.delivery_revenue += feeVal;
+
+        if (st === 'delivered') {
+          agg.delivered += 1;
+          agg.delivered_cod += codVal;
+        } else if (['returned', 'failed', 'rto', 'returned_to_vendor', 'cancelled', 'canceled'].includes(st)) {
+          agg.rto += 1;
+        } else {
+          agg.in_progress += 1;
+        }
+      }
+
+      const allStats = Array.from(locMap.values())
+        .map((item) => {
+          const successRate = item.total > 0 ? Math.round((item.delivered / item.total) * 100) : 0;
+          return {
+            ...item,
+            total_cod: Math.round(item.total_cod * 100) / 100,
+            delivered_cod: Math.round(item.delivered_cod * 100) / 100,
+            delivery_revenue: Math.round(item.delivery_revenue * 100) / 100,
+            successRate,
+          };
+        })
+        .sort((a, b) => {
+          if (b.delivered !== a.delivered) return b.delivered - a.delivered;
+          if (b.total !== a.total) return b.total - a.total;
+          return b.successRate - a.successRate;
+        });
+
+      const provincePool = provinceFilter
+        ? allStats.filter((r) => r.province.toLowerCase() === provinceFilter.toLowerCase())
+        : allStats;
+      const availableLocations = Array.from(new Set(provincePool.map((r) => r.location))).sort();
+      const availableProvinces = Array.from(new Set(allStats.map((r) => r.province).filter((p) => p && p !== 'Unspecified'))).sort();
+
+      const filteredStats = allStats.filter((row) => {
+        if (provinceFilter && row.province.toLowerCase() !== provinceFilter.toLowerCase()) return false;
+        if (locationFilter && row.location.toLowerCase() !== locationFilter.toLowerCase()) return false;
+        return true;
+      });
+
+      const totalOrders = filteredStats.reduce((sum, r) => sum + r.total, 0);
+      const totalDelivered = filteredStats.reduce((sum, r) => sum + r.delivered, 0);
+      const totalInProgress = filteredStats.reduce((sum, r) => sum + r.in_progress, 0);
+      const totalRto = filteredStats.reduce((sum, r) => sum + r.rto, 0);
+      const totalCod = Math.round(filteredStats.reduce((sum, r) => sum + r.total_cod, 0) * 100) / 100;
+
+      const top5 = [...filteredStats]
+        .filter((r) => r.total > 0)
+        .sort((a, b) => {
+          if (b.delivered !== a.delivered) return b.delivered - a.delivered;
+          if (b.successRate !== a.successRate) return b.successRate - a.successRate;
+          return b.total - a.total;
+        })
+        .slice(0, 5);
+
+      return jsonResponse({
+        success: true,
+        source: 'd1',
+        company_id: cid,
+        portal_type: portalType,
+        summary: {
+          total_locations: filteredStats.length,
+          total_orders: totalOrders,
+          total_delivered: totalDelivered,
+          total_in_progress: totalInProgress,
+          total_rto: totalRto,
+          total_cod: totalCod,
+          overall_success_rate: totalOrders > 0 ? Math.round((totalDelivered / totalOrders) * 100) : 0,
+        },
+        top5,
+        stats: filteredStats,
+        available_locations: availableLocations,
+        available_provinces: availableProvinces,
+        synced_at: new Date().toISOString(),
+      });
+    }
+
     // ─── Notices API (Broadcast to Branch, Rider, Vendor with Image) ───
     if (path === 'notices' || path.startsWith('notices/')) {
       // Ensure notices table exists
