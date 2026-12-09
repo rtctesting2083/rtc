@@ -1070,6 +1070,7 @@ export function BranchCommissionWalletPage() {
                         </td>
                         <td style={{ fontWeight: 600, color: '#0f172a' }}>
                           {CATEGORY_LABELS[t.category] || t.category}
+                          {!isCredit && ['BOOKING_COMMISSION', 'PICKUP_COMMISSION', 'DELIVERY_COMMISSION'].includes(t.category) ? ' (Reversal)' : ''}
                         </td>
                         <td style={{ fontFamily: 'monospace', fontSize: '12px', color: '#334155' }}>
                           {t.reference_id || '—'}
@@ -1114,6 +1115,7 @@ export function BranchCommissionWalletPage() {
                     <div className="bw-mcard-row">
                       <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '14px' }}>
                         {CATEGORY_LABELS[t.category] || t.category}
+                        {!isCredit && ['BOOKING_COMMISSION', 'PICKUP_COMMISSION', 'DELIVERY_COMMISSION'].includes(t.category) ? ' (Reversal)' : ''}
                       </span>
                       <span style={{ fontWeight: 800, fontSize: '15px', color: isCredit ? '#15803d' : '#dc2626' }}>
                         {isCredit ? '+' : '-'} {fmtNpr(t.amount)}

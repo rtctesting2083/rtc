@@ -844,12 +844,12 @@ export async function reverseBranchShipmentCommissions(
       companyId: tx.company_id || companyId,
       walletBucket: 'EARNING_BALANCE',
       entryType: 'DEBIT',
-      category: 'COMMISSION_REVERSAL',
+      category: tx.category,
       amount: Number(tx.amount),
       referenceType: 'SHIPMENT',
       referenceId: tx.reference_id || trk || sIdStr,
       idempotencyKey: revKey,
-      remarks: `Reversal of ${tx.category.replace(/_/g, ' ')} (${tx.transaction_code}) — ${reason}`,
+      remarks: `Commission Reversal of ${tx.category.replace(/_/g, ' ')} (${tx.transaction_code}) — ${reason}`,
       createdBy: actor,
       allowNegative: true,
     }).catch(() => null);
@@ -935,11 +935,30 @@ export async function getBranchWalletDashboard(db, branchId, companyId = 1) {
 
   for (const r of aggRows?.results || []) {
     const val = round2(r.total_amt);
-    if (r.category === 'PICKUP_COMMISSION') pickupCommissionTotal += val;
-    else if (r.category === 'BOOKING_COMMISSION') bookingCommissionTotal += val;
-    else if (r.category === 'DELIVERY_COMMISSION') deliveryCommissionTotal += val;
-    else if (r.category === 'COMMISSION_REVERSAL') totalCommissionReversals += val;
-    else if (r.category === 'EARNING_TO_WALLET_TRANSFER' && r.entry_type === 'DEBIT') totalTransferredToWallet += val;
+    const isDebit = String(r.entry_type || '').toUpperCase() === 'DEBIT';
+    if (r.category === 'PICKUP_COMMISSION') {
+      if (isDebit) {
+        pickupCommissionTotal -= val;
+        totalCommissionReversals += val;
+      } else {
+        pickupCommissionTotal += val;
+      }
+    } else if (r.category === 'BOOKING_COMMISSION') {
+      if (isDebit) {
+        bookingCommissionTotal -= val;
+        totalCommissionReversals += val;
+      } else {
+        bookingCommissionTotal += val;
+      }
+    } else if (r.category === 'DELIVERY_COMMISSION') {
+      if (isDebit) {
+        deliveryCommissionTotal -= val;
+        totalCommissionReversals += val;
+      } else {
+        deliveryCommissionTotal += val;
+      }
+    } else if (r.category === 'COMMISSION_REVERSAL') totalCommissionReversals += val;
+    else if (r.category === 'EARNING_TO_WALLET_TRANSFER' && isDebit) totalTransferredToWallet += val;
     else if (r.category === 'EARNING_PAYOUT_PAID') totalPayoutsPaid += val;
     else if (r.category === 'WALLET_TOPUP') totalWalletTopups += val;
     else if (r.category === 'SHIPMENT_DELIVERY_CHARGE_DEBIT') totalDeliveryDebits += val;
@@ -1011,8 +1030,8 @@ export async function getBranchWalletDashboard(db, branchId, companyId = 1) {
       booking_commission: round2(bookingCommissionTotal),
       delivery_commission: round2(deliveryCommissionTotal),
       commission_reversals: round2(totalCommissionReversals),
-      total_earned: round2(pickupCommissionTotal + bookingCommissionTotal + deliveryCommissionTotal),
-      net_earned: round2(pickupCommissionTotal + bookingCommissionTotal + deliveryCommissionTotal - totalCommissionReversals),
+      total_earned: round2(pickupCommissionTotal + bookingCommissionTotal + deliveryCommissionTotal + totalCommissionReversals),
+      net_earned: round2(pickupCommissionTotal + bookingCommissionTotal + deliveryCommissionTotal),
       total_transferred_to_wallet: round2(totalTransferredToWallet),
       total_payouts_paid: round2(totalPayoutsPaid),
     },
@@ -1351,7 +1370,10 @@ export async function getBranchEarningsReport(
       codes.push(t.transaction_code);
       if (t.entry_type === 'CREDIT' && ['BOOKING_COMMISSION', 'PICKUP_COMMISSION', 'DELIVERY_COMMISSION'].includes(t.category)) {
         credited = round2(credited + Number(t.amount || 0));
-      } else if (t.entry_type === 'DEBIT' && t.category === 'COMMISSION_REVERSAL') {
+      } else if (
+        t.entry_type === 'DEBIT' &&
+        ['COMMISSION_REVERSAL', 'BOOKING_COMMISSION', 'PICKUP_COMMISSION', 'DELIVERY_COMMISSION'].includes(t.category)
+      ) {
         reversed = round2(reversed + Number(t.amount || 0));
       }
     }
