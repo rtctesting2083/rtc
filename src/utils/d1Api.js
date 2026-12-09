@@ -3185,6 +3185,39 @@ export const d1Api = {
     }
   },
 
+  syncBranchWalletDelivered: async (branchId, companyId = 1, actor = 'BRANCH_WALLET_SYNC') => {
+    try {
+      const res = await fetch('/api/branch/wallet/sync-delivered', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch_id: branchId, company_id: companyId, actor }),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error syncing branch wallet delivered commissions:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getBranchEarningsReport: async (branchId, companyId = 1, filters = {}) => {
+    try {
+      const sp = new URLSearchParams({
+        branch_id: String(branchId),
+        company_id: String(companyId),
+      });
+      Object.entries(filters || {}).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== '' && v !== 'ALL') {
+          sp.append(k, String(v));
+        }
+      });
+      const res = await fetch(`/api/branch/wallet/earnings-report?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching branch earnings report:', e);
+      return { success: false, rows: [], summary: {}, error: e.message };
+    }
+  },
+
   transferBranchEarningToWallet: async (payload = {}) => {
     try {
       const res = await fetch('/api/branch/wallet/transfer-to-wallet', {

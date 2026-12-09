@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   Wallet,
@@ -48,8 +48,28 @@ const CATEGORY_LABELS = {
   PICKUP_COMMISSION: 'Pickup Commission',
   BOOKING_COMMISSION: 'Booking Commission',
   DELIVERY_COMMISSION: 'Delivery Commission',
+  COMMISSION_REVERSAL: 'Commission Reversal',
   EARNING_TO_WALLET_TRANSFER: 'Earning → Wallet Transfer',
   EARNING_PAYOUT_PAID: 'Earning Payout Paid',
+};
+
+const SYNC_STATUS_BADGE = {
+  SYNCED: { label: 'Synced', bg: '#dcfce7', color: '#15803d', border: '#bbf7d0' },
+  PENDING_SYNC: { label: 'Pending Sync', bg: '#fef3c7', color: '#b45309', border: '#fde68a' },
+  NEEDS_REVERSAL: { label: 'Needs Reversal', bg: '#fee2e2', color: '#b91c1c', border: '#fecaca' },
+  REVERSED: { label: 'Reversed', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
+  EARLY_CREDIT: { label: 'Pre-Delivery Credit', bg: '#e0f2fe', color: '#0369a1', border: '#bae6fd' },
+  IN_PROGRESS: { label: 'In Progress', bg: '#f8fafc', color: '#64748b', border: '#e2e8f0' },
+  NO_COMMISSION: { label: 'No Commission', bg: '#f1f5f9', color: '#64748b', border: '#e2e8f0' },
+  ZERO_RATE: { label: '0% Tier Rate', bg: '#f1f5f9', color: '#64748b', border: '#e2e8f0' },
+  NOT_DELIVERED: { label: 'Not Delivered', bg: '#f8fafc', color: '#64748b', border: '#e2e8f0' },
+};
+
+const ROLE_LABELS = {
+  ORIGIN: { label: 'Origin / Booked', bg: '#eff6ff', color: '#1d4ed8' },
+  DESTINATION: { label: 'Destination / Delivery', bg: '#f0fdf4', color: '#15803d' },
+  ORIGIN_AND_DEST: { label: 'Origin & Destination', bg: '#f5f3ff', color: '#6d28d9' },
+  TRANSIT: { label: 'Transit Hub', bg: '#fffbeb', color: '#b45309' },
 };
 
 function fmtNpr(val) {
@@ -74,13 +94,23 @@ export function BranchCommissionWalletPage() {
   const companyId = Number(company?.id || 1);
 
   const [isLoading, setIsLoading] = useState(true);
+  const [isSyncingDelivered, setIsSyncingDelivered] = useState(false);
   const [branchInfo, setBranchInfo] = useState({});
   const [wallet, setWallet] = useState({});
   const [commBreakdown, setCommBreakdown] = useState({});
+  const [activeRates, setActiveRates] = useState(null);
   const [opSummary, setOpSummary] = useState({});
   const [payoutRequests, setPayoutRequests] = useState([]);
   const [loadRequests, setLoadRequests] = useState([]);
   const [transactions, setTransactions] = useState([]);
+
+  // Shipment Earnings Report State
+  const [earningsReport, setEarningsReport] = useState({ summary: {}, rows: [], rates: null });
+  const [reportRoleFilter, setReportRoleFilter] = useState('ALL');
+  const [reportStatusFilter, setReportStatusFilter] = useState('ALL');
+  const [reportDateFrom, setReportDateFrom] = useState('');
+  const [reportDateTo, setReportDateTo] = useState('');
+  const [reportSearch, setReportSearch] = useState('');
 
   // Tabs & Filters
   const [activeSection, setActiveSection] = useState(() =>
@@ -145,7 +175,7 @@ export function BranchCommissionWalletPage() {
     if (!branchId) return;
     setIsLoading(true);
     try {
-      const [dashRes, txRes] = await Promise.all([
+      const [dashRes, txRes, repRes] = await Promise.all([
         d1Api.getBranchThreeBucketWallet(branchId, companyId),
         d1Api.getBranchWalletTransactions(branchId, {
           bucket: bucketFilter,
@@ -153,7 +183,14 @@ export function BranchCommissionWalletPage() {
           date_from: dateFrom,
           date_to: dateTo,
           search: searchTerm,
-          limit: 200,
+          limit: 250,
+        }),
+        d1Api.getBranchEarningsReport(branchId, companyId, {
+          role: reportRoleFilter,
+          status: reportStatusFilter,
+          date_from: reportDateFrom,
+          date_to: reportDateTo,
+          search: reportSearch,
         }),
       ]);
 
@@ -161,6 +198,7 @@ export function BranchCommissionWalletPage() {
         setBranchInfo(dashRes.branch || resolvedBranch || {});
         setWallet(dashRes.wallet || {});
         setCommBreakdown(dashRes.commission_breakdown || {});
+        setActiveRates(dashRes.active_rates || null);
         setOpSummary(dashRes.operational_summary || {});
         setPayoutRequests(dashRes.payout_requests || []);
         setLoadRequests(dashRes.load_requests || []);
@@ -168,12 +206,75 @@ export function BranchCommissionWalletPage() {
       if (txRes && txRes.success) {
         setTransactions(txRes.transactions || []);
       }
+      if (repRes && repRes.success) {
+        setEarningsReport({
+          summary: repRes.summary || {},
+          rows: repRes.rows || [],
+          rates: repRes.rates || null,
+        });
+      }
     } catch (e) {
       console.error('Failed to load three-bucket branch wallet:', e);
     } finally {
       setIsLoading(false);
     }
-  }, [branchId, companyId, bucketFilter, categoryFilter, dateFrom, dateTo, searchTerm, resolvedBranch]);
+  }, [
+    branchId,
+    companyId,
+    bucketFilter,
+    categoryFilter,
+    dateFrom,
+    dateTo,
+    searchTerm,
+    reportRoleFilter,
+    reportStatusFilter,
+    reportDateFrom,
+    reportDateTo,
+    reportSearch,
+    resolvedBranch,
+  ]);
+
+  const handleSyncD1 = async () => {
+    if (!branchId || isSyncingDelivered) return;
+    setIsSyncingDelivered(true);
+    try {
+      const res = await d1Api.syncBranchWalletDelivered(
+        branchId,
+        companyId,
+        resolvedBranch?.name || `Branch #${branchId}`
+      );
+      if (res && res.success) {
+        showFeedback('success', res.message || 'Branch wallet synchronized with Cloudflare D1 delivered shipments.');
+      } else if (res?.error) {
+        showFeedback('error', res.error);
+      }
+    } catch (e) {
+      showFeedback('error', e.message || 'Failed to sync branch wallet with D1.');
+    } finally {
+      setIsSyncingDelivered(false);
+      await loadDashboard();
+    }
+  };
+
+  // Filtered Ledger Report Summary Totals (updates live with Bucket, Category, Date, and Search filters)
+  const filteredLedgerSummary = useMemo(() => {
+    let credits = 0;
+    let debits = 0;
+    for (const t of transactions) {
+      const amt = Number(t.amount || 0);
+      if (t.entry_type === 'CREDIT') credits += amt;
+      else debits += amt;
+    }
+    return {
+      count: transactions.length,
+      credits: Math.round(credits * 100) / 100,
+      debits: Math.round(debits * 100) / 100,
+      net: Math.round((credits - debits) * 100) / 100,
+    };
+  }, [transactions]);
+
+  const hasActiveLedgerFilters =
+    bucketFilter !== 'ALL' || categoryFilter !== 'ALL' || Boolean(dateFrom) || Boolean(dateTo) || Boolean(searchTerm.trim());
 
   useEffect(() => {
     loadDashboard();
@@ -352,40 +453,90 @@ export function BranchCommissionWalletPage() {
     }
   };
 
-  // Export CSV Statement
+  // Export CSV Statement (UTF-8 BOM + Blob download so special chars / '#' never break export)
   const handleExportCSV = () => {
-    if (!transactions.length) return;
-    const headers = [
-      'Transaction Code',
-      'Date',
-      'Wallet Bucket',
-      'Entry Type',
-      'Category',
-      'Amount (NPR)',
-      'Balance Before',
-      'Balance After',
-      'Reference',
-      'Remarks',
-    ];
-    const rows = transactions.map((t) => [
-      t.transaction_code,
-      t.created_at,
-      t.wallet_bucket,
-      t.entry_type,
-      t.category,
-      t.amount,
-      t.balance_before,
-      t.balance_after,
-      t.reference_id || '',
-      `"${String(t.remarks || '').replace(/"/g, '""')}"`,
-    ]);
-    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const code = branchInfo.branch_code || branchId;
+    const today = new Date().toISOString().slice(0, 10);
+    let csvLines = [];
+    let filename = `Branch_Wallet_Ledger_${code}_${today}.csv`;
+
+    if (activeSection === 'report') {
+      const repRows = earningsReport.rows || [];
+      if (!repRows.length) return;
+      const headers = [
+        'Tracking #',
+        'Date',
+        'Role',
+        'Status',
+        'Client Type',
+        'Sender',
+        'Receiver',
+        'Delivery Fee (NPR)',
+        'COD Amount (NPR)',
+        'Expected Tier Commission (NPR)',
+        'Ledger Credited (NPR)',
+        'Ledger Reversed (NPR)',
+        'Ledger Net Earned (NPR)',
+        'Sync Status',
+        'Ledger Tx Codes',
+      ];
+      const rows = repRows.map((r) => [
+        `"${String(r.tracking_number || '').replace(/"/g, '""')}"`,
+        `"${String(r.created_at || '').slice(0, 19)}"`,
+        `"${ROLE_LABELS[r.role]?.label || r.role || ''}"`,
+        `"${String(r.status || '')}"`,
+        `"${String(r.client_type || '')}"`,
+        `"${String(r.sender_name || '').replace(/"/g, '""')}"`,
+        `"${String(r.receiver_name || '').replace(/"/g, '""')}"`,
+        Number(r.delivery_fee || 0),
+        Number(r.cod_amount || 0),
+        Number(r.expected_commission || 0),
+        Number(r.ledger_credited || 0),
+        Number(r.ledger_reversed || 0),
+        Number(r.ledger_net || 0),
+        `"${SYNC_STATUS_BADGE[r.sync_status]?.label || r.sync_status || ''}"`,
+        `"${(r.ledger_codes || []).join(' | ')}"`,
+      ]);
+      csvLines = [headers.join(','), ...rows.map((r) => r.join(','))];
+      filename = `Branch_Shipment_Earnings_Report_${code}_${today}.csv`;
+    } else {
+      if (!transactions.length) return;
+      const headers = [
+        'Transaction Code',
+        'Date',
+        'Wallet Bucket',
+        'Entry Type',
+        'Category',
+        'Amount (NPR)',
+        'Balance Before',
+        'Balance After',
+        'Reference',
+        'Remarks',
+      ];
+      const rows = transactions.map((t) => [
+        `"${String(t.transaction_code || '').replace(/"/g, '""')}"`,
+        `"${String(t.created_at || '')}"`,
+        `"${String(t.wallet_bucket || '')}"`,
+        `"${String(t.entry_type || '')}"`,
+        `"${String(CATEGORY_LABELS[t.category] || t.category || '')}"`,
+        Number(t.amount || 0),
+        Number(t.balance_before || 0),
+        Number(t.balance_after || 0),
+        `"${String(t.reference_id || '').replace(/"/g, '""')}"`,
+        `"${String(t.remarks || '').replace(/"/g, '""')}"`,
+      ]);
+      csvLines = [headers.join(','), ...rows.map((r) => r.join(','))];
+    }
+
+    const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = encodeURI(csv);
-    a.download = `Branch_Wallet_Ledger_${branchInfo.branch_code || branchId}.csv`;
+    a.href = url;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const secStatus = wallet.security_status || 'NO_DEPOSIT';
@@ -410,16 +561,81 @@ export function BranchCommissionWalletPage() {
         </div>
 
         <div className="bw-hero-actions">
-          <button type="button" className="bw-btn-ghost" onClick={handleExportCSV} disabled={!transactions.length}>
+          <button
+            type="button"
+            className="bw-btn-ghost"
+            onClick={handleExportCSV}
+            disabled={activeSection === 'report' ? !(earningsReport.rows || []).length : !transactions.length}
+          >
             <Download size={14} />
-            <span>Export CSV</span>
+            <span>{activeSection === 'report' ? 'Export Report CSV' : 'Export CSV'}</span>
           </button>
-          <button type="button" className="bw-btn-ghost" onClick={loadDashboard}>
-            <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
-            <span>Sync D1</span>
+          <button type="button" className="bw-btn-ghost" onClick={handleSyncD1} disabled={isSyncingDelivered || isLoading}>
+            <RefreshCw size={14} className={isSyncingDelivered || isLoading ? 'spin' : ''} />
+            <span>{isSyncingDelivered ? 'Syncing D1...' : 'Sync D1'}</span>
           </button>
         </div>
       </div>
+
+      {/* ── Reconciliation Alert Banner when delivered shipments or failed reversals need syncing ── */}
+      {((earningsReport.summary?.unsynced_delivered_count || 0) > 0 ||
+        (earningsReport.summary?.reversible_failed_count || 0) > 0) && (
+        <div
+          style={{
+            marginBottom: '16px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            color: '#92400e',
+            fontSize: '13px',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertCircle size={16} color="#d97706" />
+            <span>
+              D1 Report Sync Available:
+              {earningsReport.summary?.unsynced_delivered_count > 0
+                ? ` ${earningsReport.summary.unsynced_delivered_count} delivered shipment(s) ready to credit`
+                : ''}
+              {earningsReport.summary?.unsynced_delivered_count > 0 && earningsReport.summary?.reversible_failed_count > 0
+                ? ' & '
+                : ''}
+              {earningsReport.summary?.reversible_failed_count > 0
+                ? ` ${earningsReport.summary.reversible_failed_count} failed/cancelled shipment commission(s) to reverse`
+                : ''}
+              .
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleSyncD1}
+            disabled={isSyncingDelivered}
+            style={{
+              background: '#d97706',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '7px',
+              padding: '6px 13px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: isSyncingDelivered ? 'not-allowed' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <RefreshCw size={13} className={isSyncingDelivered ? 'spin' : ''} />
+            <span>{isSyncingDelivered ? 'Reconciling...' : 'Sync & Reconcile Now'}</span>
+          </button>
+        </div>
+      )}
 
       {/* ── Feedback Banner ── */}
       {feedback && (
@@ -589,6 +805,30 @@ export function BranchCommissionWalletPage() {
             </div>
           </div>
 
+          {/* Active Branch Tier Commission Rates Badge */}
+          {activeRates && (
+            <div
+              style={{
+                fontSize: '11.5px',
+                color: '#166534',
+                background: '#f0fdf4',
+                border: '1px solid #bbf7d0',
+                borderRadius: '8px',
+                padding: '6px 10px',
+                fontWeight: 600,
+              }}
+            >
+              Tier: <b>{String(activeRates.tier || 'MUNICIPALITY_BRANCH').replace(/_/g, ' ')}</b> · Origin:{' '}
+              <b>{activeRates.mode === 'PERCENTAGE' ? `${activeRates.bookingRate}%` : `NPR ${activeRates.bookingRate}`}</b> · Delivery:{' '}
+              <b>{activeRates.mode === 'PERCENTAGE' ? `${activeRates.deliveryRate}%` : `NPR ${activeRates.deliveryRate}`}</b>
+              {Number(commBreakdown.commission_reversals || 0) > 0 && (
+                <span style={{ color: '#b91c1c', marginLeft: '6px' }}>
+                  · Reversals: -{fmtNpr(commBreakdown.commission_reversals)}
+                </span>
+              )}
+            </div>
+          )}
+
           {Number(wallet.pending_payout_amount || 0) > 0 && (
             <div style={{ fontSize: '11.5px', color: '#b45309', fontWeight: 600 }}>
               Reserved in pending payouts: {fmtNpr(wallet.pending_payout_amount)} • Available: {fmtNpr(availableEarning)}
@@ -626,7 +866,7 @@ export function BranchCommissionWalletPage() {
         </div>
       </div>
 
-      {/* ── Ledger vs Load Balance Requests vs Payout Requests Section Switcher ── */}
+      {/* ── Ledger vs Shipment Earnings Report vs Load Balance Requests vs Payout Requests Switcher ── */}
       <div className="bw-pills-row" style={{ marginBottom: '12px' }}>
         {canShowLedgerTab && (
           <button
@@ -637,6 +877,13 @@ export function BranchCommissionWalletPage() {
             <span>Immutable Wallet Ledger ({transactions.length})</span>
           </button>
         )}
+        <button
+          type="button"
+          className={`bw-pill ${activeSection === 'report' ? 'active' : ''}`}
+          onClick={() => setActiveSection('report')}
+        >
+          <span>Shipment Earnings Report ({(earningsReport.rows || []).length})</span>
+        </button>
         {canShowLoadsTab && (
           <button
             type="button"
@@ -703,6 +950,7 @@ export function BranchCommissionWalletPage() {
                 <option value="PICKUP_COMMISSION">Pickup Commission</option>
                 <option value="BOOKING_COMMISSION">Booking Commission</option>
                 <option value="DELIVERY_COMMISSION">Delivery Commission</option>
+                <option value="COMMISSION_REVERSAL">Commission Reversal</option>
                 <option value="WALLET_TOPUP">Wallet Top-up</option>
                 <option value="SHIPMENT_DELIVERY_CHARGE_DEBIT">Delivery Charge Debit</option>
                 <option value="SHIPMENT_DELIVERY_CHARGE_REFUND">Cancelled Shipment Refund</option>
@@ -727,6 +975,65 @@ export function BranchCommissionWalletPage() {
                 onChange={(e) => setDateTo(e.target.value)}
                 aria-label="To date"
               />
+            </div>
+
+            {/* Filtered Report Summary Strip */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '12px',
+                padding: '10px 14px',
+                background: '#f8fafc',
+                borderRadius: '8px',
+                border: '1px solid #e2e8f0',
+                fontSize: '12.5px',
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center' }}>
+                <span>
+                  Entries: <b>{filteredLedgerSummary.count}</b>
+                </span>
+                <span>
+                  Credits: <b style={{ color: '#15803d' }}>+ {fmtNpr(filteredLedgerSummary.credits)}</b>
+                </span>
+                <span>
+                  Debits: <b style={{ color: '#dc2626' }}>- {fmtNpr(filteredLedgerSummary.debits)}</b>
+                </span>
+                <span>
+                  Net:{' '}
+                  <b style={{ color: filteredLedgerSummary.net >= 0 ? '#15803d' : '#dc2626' }}>
+                    {filteredLedgerSummary.net >= 0 ? '+' : ''}
+                    {fmtNpr(filteredLedgerSummary.net)}
+                  </b>
+                </span>
+              </div>
+              {hasActiveLedgerFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBucketFilter('ALL');
+                    setCategoryFilter('ALL');
+                    setDateFrom('');
+                    setDateTo('');
+                    setSearchTerm('');
+                  }}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #cbd5e1',
+                    color: '#334155',
+                    borderRadius: '6px',
+                    padding: '4px 10px',
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Clear Filters
+                </button>
+              )}
             </div>
           </div>
 
@@ -826,6 +1133,296 @@ export function BranchCommissionWalletPage() {
             ) : (
               <div style={{ padding: '32px 16px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}>
                 {isLoading ? 'Loading ledger...' : 'No transactions found for the selected filter.'}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── SECTION 1A: SHIPMENT EARNINGS & WALLET RECONCILIATION REPORT ── */}
+      {activeSection === 'report' && (
+        <div className="bw-panel">
+          <div className="bw-panel-head">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                  Branch Shipment Earnings &amp; Wallet Reconciliation Report
+                </div>
+                <div style={{ fontSize: '12px', color: '#64748b' }}>
+                  Live Cloudflare D1 comparison of every branch shipment against your active tier commission rate and immutable wallet ledger.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="bw-action-btn primary-green"
+                style={{ flex: 'none', padding: '8px 14px' }}
+                onClick={handleSyncD1}
+                disabled={isSyncingDelivered}
+              >
+                <RefreshCw size={14} className={isSyncingDelivered ? 'spin' : ''} />
+                <span>{isSyncingDelivered ? 'Syncing...' : 'Sync Delivered Commissions'}</span>
+              </button>
+            </div>
+
+            {/* Report KPI Summary Strip */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))',
+                gap: '10px',
+              }}
+            >
+              {[
+                {
+                  label: 'Filtered Shipments',
+                  val: Number(earningsReport.summary?.total_shipments || 0),
+                  sub: `${Number(earningsReport.summary?.delivered_shipments || 0)} Delivered`,
+                  color: '#0f172a',
+                },
+                {
+                  label: 'Delivered Fees',
+                  val: fmtNpr(earningsReport.summary?.delivered_delivery_fee),
+                  sub: `Total Fees: ${fmtNpr(earningsReport.summary?.total_delivery_fee)}`,
+                  color: '#1d4ed8',
+                },
+                {
+                  label: 'Expected Tier Comm.',
+                  val: fmtNpr(earningsReport.summary?.expected_total_commission),
+                  sub: `Origin ${fmtNpr(earningsReport.summary?.expected_booking_commission)} · Dest ${fmtNpr(earningsReport.summary?.expected_delivery_commission)}`,
+                  color: '#0d9488',
+                },
+                {
+                  label: 'Ledger Credited (Net)',
+                  val: fmtNpr(earningsReport.summary?.ledger_net_earned),
+                  sub: `Credited ${fmtNpr(earningsReport.summary?.ledger_credited_total)} · Rev ${fmtNpr(earningsReport.summary?.ledger_reversed_total)}`,
+                  color: '#15803d',
+                },
+                {
+                  label: 'Delivered COD',
+                  val: fmtNpr(earningsReport.summary?.delivered_cod),
+                  sub: `${Number(earningsReport.summary?.unsynced_delivered_count || 0)} Pending Sync`,
+                  color: '#b45309',
+                },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  style={{
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '9px',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+                    {card.label}
+                  </div>
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: card.color, marginTop: '3px' }}>
+                    {card.val}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>{card.sub}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Report Filters */}
+            <div className="bw-filters-grid">
+              <div style={{ position: 'relative' }}>
+                <Search size={14} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  className="bw-input"
+                  style={{ paddingLeft: '32px' }}
+                  placeholder="Search Tracking #, Sender, Receiver..."
+                  value={reportSearch}
+                  onChange={(e) => setReportSearch(e.target.value)}
+                />
+              </div>
+
+              <select
+                className="bw-select"
+                value={reportRoleFilter}
+                onChange={(e) => setReportRoleFilter(e.target.value)}
+              >
+                <option value="ALL">All Branch Roles</option>
+                <option value="ORIGIN">Origin / Booked</option>
+                <option value="DESTINATION">Destination / Delivery</option>
+                <option value="TRANSIT">Transit Only</option>
+              </select>
+
+              <select
+                className="bw-select"
+                value={reportStatusFilter}
+                onChange={(e) => setReportStatusFilter(e.target.value)}
+              >
+                <option value="ALL">All Shipment Statuses</option>
+                <option value="delivered">Delivered</option>
+                <option value="in_transit">In Transit</option>
+                <option value="out_for_delivery">Out for Delivery</option>
+                <option value="picked_up">Picked Up</option>
+                <option value="pending">Pending</option>
+                <option value="failed">Failed</option>
+                <option value="returned">Returned</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  type="date"
+                  className="bw-input"
+                  value={reportDateFrom}
+                  onChange={(e) => setReportDateFrom(e.target.value)}
+                  aria-label="Report from date"
+                />
+                <input
+                  type="date"
+                  className="bw-input"
+                  value={reportDateTo}
+                  onChange={(e) => setReportDateTo(e.target.value)}
+                  aria-label="Report to date"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bw-desktop-table">
+            <table className="bw-table">
+              <thead>
+                <tr>
+                  <th>Tracking #</th>
+                  <th>Date</th>
+                  <th>Branch Role</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Delivery Fee</th>
+                  <th style={{ textAlign: 'right' }}>Expected Comm.</th>
+                  <th style={{ textAlign: 'right' }}>Ledger Net</th>
+                  <th>Sync Status</th>
+                  <th>Ledger Tx</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(earningsReport.rows || []).length > 0 ? (
+                  earningsReport.rows.map((r) => {
+                    const roleMeta = ROLE_LABELS[r.role] || { label: r.role, bg: '#f1f5f9', color: '#475569' };
+                    const syncMeta = SYNC_STATUS_BADGE[r.sync_status] || SYNC_STATUS_BADGE.NOT_DELIVERED;
+                    return (
+                      <tr key={r.id}>
+                        <td style={{ fontFamily: 'monospace', fontWeight: 700, color: '#dc2626', whiteSpace: 'nowrap' }}>
+                          {r.tracking_number}
+                        </td>
+                        <td style={{ fontSize: '12px', color: '#475569', whiteSpace: 'nowrap' }}>
+                          {String(r.created_at || '').slice(0, 10)}
+                        </td>
+                        <td>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              background: roleMeta.bg,
+                              color: roleMeta.color,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {roleMeta.label}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: '12px', fontWeight: 700, textTransform: 'capitalize', color: '#0f172a' }}>
+                          {String(r.status || '').replace(/_/g, ' ')}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
+                          {fmtNpr(r.delivery_fee)}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, color: '#0d9488', whiteSpace: 'nowrap' }}>
+                          {fmtNpr(r.expected_commission)}
+                        </td>
+                        <td
+                          style={{
+                            textAlign: 'right',
+                            fontWeight: 800,
+                            color: Number(r.ledger_net || 0) > 0 ? '#15803d' : '#64748b',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {fmtNpr(r.ledger_net)}
+                        </td>
+                        <td>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              background: syncMeta.bg,
+                              color: syncMeta.color,
+                              border: `1px solid ${syncMeta.border}`,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {syncMeta.label}
+                          </span>
+                        </td>
+                        <td style={{ fontFamily: 'monospace', fontSize: '11.5px', color: '#475569' }}>
+                          {(r.ledger_codes || []).length > 0 ? r.ledger_codes.join(', ') : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan="9" style={{ padding: '42px 20px', textAlign: 'center', color: '#64748b' }}>
+                      {isLoading ? 'Loading branch shipment earnings report...' : 'No branch shipments matching the selected report filters.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Cards for Shipment Earnings Report */}
+          <div className="bw-mobile-cards">
+            {(earningsReport.rows || []).length > 0 ? (
+              earningsReport.rows.map((r) => {
+                const roleMeta = ROLE_LABELS[r.role] || { label: r.role, bg: '#f1f5f9', color: '#475569' };
+                const syncMeta = SYNC_STATUS_BADGE[r.sync_status] || SYNC_STATUS_BADGE.NOT_DELIVERED;
+                return (
+                  <div key={`mr-${r.id}`} className="bw-mcard">
+                    <div className="bw-mcard-row">
+                      <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#dc2626', fontSize: '13px' }}>
+                        {r.tracking_number}
+                      </span>
+                      <span
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          background: syncMeta.bg,
+                          color: syncMeta.color,
+                        }}
+                      >
+                        {syncMeta.label}
+                      </span>
+                    </div>
+                    <div className="bw-mcard-row">
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: roleMeta.color }}>{roleMeta.label}</span>
+                      <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'capitalize' }}>
+                        {String(r.status || '').replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <div className="bw-meta-strip" style={{ padding: '7px 10px' }}>
+                      <span>Fee: <b>{fmtNpr(r.delivery_fee)}</b></span>
+                      <span>Expected: <b style={{ color: '#0d9488' }}>{fmtNpr(r.expected_commission)}</b></span>
+                      <span>Ledger: <b style={{ color: '#15803d' }}>{fmtNpr(r.ledger_net)}</b></span>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div style={{ padding: '28px 16px', textAlign: 'center', color: '#64748b' }}>
+                No shipments matching the selected filters.
               </div>
             )}
           </div>

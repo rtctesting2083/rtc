@@ -10017,20 +10017,23 @@ export async function onRequest(context) {
             }
           }
 
-          // Three-Bucket Branch Wallet Hooks (Booking Commission + Operational Wallet Debit for Branch Walk-in)
+          // Three-Bucket Branch Wallet Hooks (Operational Wallet Debit on Walk-in Booking; Commission Settled on DELIVERED)
           if (branch_id && Number(delivery_fee) > 0) {
             try {
               const bwService = await import('./services/BranchWalletLedgerService.js');
               const deductBranchWallet = Boolean(isBranchWalkInBooking);
-              await bwService.recordBranchShipmentBookingLedger(db, {
-                companyId: cid,
-                shipmentId: res.meta?.last_row_id,
-                trackingNumber: tracking_num,
-                originBranchId: branch_id,
-                deliveryFee: Number(delivery_fee),
-                deductOperationalWallet: deductBranchWallet,
-                actor: body.created_by || 'SHIPMENT_BOOKING',
-              });
+              if (deductBranchWallet) {
+                await bwService.recordBranchShipmentBookingLedger(db, {
+                  companyId: cid,
+                  shipmentId: res.meta?.last_row_id,
+                  trackingNumber: tracking_num,
+                  originBranchId: branch_id,
+                  deliveryFee: Number(delivery_fee),
+                  deductOperationalWallet: true,
+                  creditBookingCommission: false,
+                  actor: body.created_by || 'SHIPMENT_BOOKING',
+                });
+              }
               if (status === 'picked_up') {
                 await bwService.recordBranchShipmentPickupCommission(db, {
                   companyId: cid,
@@ -10041,12 +10044,13 @@ export async function onRequest(context) {
                   actor: 'SHIPMENT_CREATE_PICKED_UP',
                 });
               }
-              if (status === 'delivered' && (destination_branch_id || branch_id)) {
-                await bwService.recordBranchShipmentDeliveryCommission(db, {
+              if (status === 'delivered') {
+                await bwService.recordBranchShipmentDeliveredCommissions(db, {
                   companyId: cid,
                   shipmentId: res.meta?.last_row_id,
                   trackingNumber: tracking_num,
-                  deliveryBranchId: destination_branch_id || branch_id,
+                  originBranchId: branch_id,
+                  destinationBranchId: destination_branch_id || branch_id,
                   deliveryFee: Number(delivery_fee),
                   actor: 'SHIPMENT_CREATE_DELIVERED',
                 });
@@ -10338,7 +10342,8 @@ export async function onRequest(context) {
             );
             const originBId = Number(branch_id || current.branch_id || 0);
             const destBId = Number(destination_branch_id || current.destination_branch_id || originBId || 0);
-            if (newStatus === 'picked_up' && originBId && feeForBranch > 0) {
+            const stLower = String(newStatus || '').toLowerCase().trim();
+            if (stLower === 'picked_up' && originBId && feeForBranch > 0) {
               const bwService = await import('./services/BranchWalletLedgerService.js');
               await bwService.recordBranchShipmentPickupCommission(db, {
                 companyId: current.company_id || 1,
@@ -10348,24 +10353,34 @@ export async function onRequest(context) {
                 deliveryFee: feeForBranch,
                 actor: 'SHIPMENT_PICKED_UP',
               });
-            } else if (newStatus === 'delivered' && destBId && feeForBranch > 0) {
+            } else if (stLower === 'delivered' && feeForBranch > 0) {
               const bwService = await import('./services/BranchWalletLedgerService.js');
-              await bwService.recordBranchShipmentDeliveryCommission(db, {
-                companyId: current.company_id || 1,
-                shipmentId: sId,
-                trackingNumber: current.tracking_number,
-                deliveryBranchId: destBId,
-                deliveryFee: feeForBranch,
-                actor: 'SHIPMENT_DELIVERED',
-              });
-            } else if (newStatus === 'cancelled' && originBId) {
-              const bwService = await import('./services/BranchWalletLedgerService.js');
-              await bwService.refundBranchShipmentDeliveryCharge(db, {
+              await bwService.recordBranchShipmentDeliveredCommissions(db, {
                 companyId: current.company_id || 1,
                 shipmentId: sId,
                 trackingNumber: current.tracking_number,
                 originBranchId: originBId,
-                actor: 'SHIPMENT_CANCELLED',
+                destinationBranchId: destBId,
+                deliveryFee: feeForBranch,
+                actor: 'SHIPMENT_DELIVERED',
+              });
+            } else if (['cancelled', 'canceled', 'failed', 'returned', 'rto'].includes(stLower)) {
+              const bwService = await import('./services/BranchWalletLedgerService.js');
+              if ((stLower === 'cancelled' || stLower === 'canceled') && originBId) {
+                await bwService.refundBranchShipmentDeliveryCharge(db, {
+                  companyId: current.company_id || 1,
+                  shipmentId: sId,
+                  trackingNumber: current.tracking_number,
+                  originBranchId: originBId,
+                  actor: 'SHIPMENT_CANCELLED',
+                });
+              }
+              await bwService.reverseBranchShipmentCommissions(db, {
+                companyId: current.company_id || 1,
+                shipmentId: sId,
+                trackingNumber: current.tracking_number,
+                reason: `Order marked ${stLower.toUpperCase()}`,
+                actor: 'SHIPMENT_STATUS_REVERSAL',
               });
             }
           } catch (errBwUpd) {
@@ -15470,11 +15485,40 @@ export async function onRequest(context) {
           }
         }
 
+        // Also sync Three-Bucket Branch Wallets for all delivered shipments across company
+        let branchWalletSyncedCount = 0;
+        try {
+          const bwSync = await import('./services/BranchWalletLedgerService.js');
+          const { results: deliveredAll } = await db.prepare(`
+            SELECT id, tracking_number, branch_id, destination_branch_id, delivery_fee
+            FROM shipments
+            WHERE company_id = ? AND LOWER(status) = 'delivered' AND (deleted_at IS NULL OR deleted_at = '')
+            ORDER BY id ASC LIMIT 500
+          `).bind(companyId).all().catch(() => ({ results: [] }));
+          for (const ds of deliveredAll || []) {
+            const fee = parseFloat(ds.delivery_fee) || 0;
+            if (fee <= 0) continue;
+            const bwRes = await bwSync.recordBranchShipmentDeliveredCommissions(db, {
+              companyId,
+              shipmentId: ds.id,
+              trackingNumber: ds.tracking_number,
+              originBranchId: ds.branch_id,
+              destinationBranchId: ds.destination_branch_id || ds.branch_id,
+              deliveryFee: fee,
+              actor: 'BULK_DELIVERED_SYNC',
+            }).catch(() => null);
+            if (bwRes?.credited?.length) branchWalletSyncedCount += bwRes.credited.length;
+          }
+        } catch (errBwSync) {
+          console.warn('Bulk branch wallet sync notice:', errBwSync?.message || errBwSync);
+        }
+
         return jsonResponse({
           success: true,
           processed_count: processedCount,
+          branch_wallet_credits: branchWalletSyncedCount,
           total_delivery_fees: totalFees,
-          message: `Processed commission calculations and wallet credits for ${processedCount} delivered shipment(s).`,
+          message: `Processed ${processedCount} commission ledger record(s) and ${branchWalletSyncedCount} branch wallet commission credit(s).`,
         });
       }
 
@@ -15544,6 +15588,8 @@ export async function onRequest(context) {
       if (
         path === 'branch/wallet' ||
         path === 'branch/wallet/transactions' ||
+        path === 'branch/wallet/sync-delivered' ||
+        path === 'branch/wallet/earnings-report' ||
         path === 'branch/wallet/transfer-to-wallet' ||
         path === 'branch/wallet/payout-request' ||
         path === 'branch/wallet/load-request' ||
@@ -15564,6 +15610,44 @@ export async function onRequest(context) {
             return jsonResponse(dashboard);
           } catch (e) {
             return jsonResponse({ success: false, error: e?.message || 'Failed to fetch branch wallet' }, 400);
+          }
+        }
+
+        // 1b. POST /api/branch/wallet/sync-delivered (Reconcile delivered shipments & failed/cancelled reversals into D1 branch wallet)
+        if (path === 'branch/wallet/sync-delivered' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const branchId = Number(body.branch_id || url.searchParams.get('branch_id'));
+            const companyId = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            if (!branchId) return jsonResponse({ success: false, error: 'branch_id is required' }, 400);
+            const res = await bw.syncBranchDeliveredShipmentsToWallet(
+              db,
+              branchId,
+              companyId,
+              body.actor || 'BRANCH_WALLET_SYNC'
+            );
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to sync branch delivered commissions' }, 400);
+          }
+        }
+
+        // 1c. GET /api/branch/wallet/earnings-report (Shipment-by-shipment Earnings & Wallet Reconciliation Report)
+        if (path === 'branch/wallet/earnings-report' && method === 'GET') {
+          try {
+            const branchId = Number(url.searchParams.get('branch_id'));
+            const companyId = Number(url.searchParams.get('company_id') || 1);
+            if (!branchId) return jsonResponse({ success: false, error: 'branch_id is required' }, 400);
+            const report = await bw.getBranchEarningsReport(db, branchId, companyId, {
+              dateFrom: url.searchParams.get('date_from') || '',
+              dateTo: url.searchParams.get('date_to') || '',
+              status: url.searchParams.get('status') || 'ALL',
+              role: url.searchParams.get('role') || 'ALL',
+              search: url.searchParams.get('search') || '',
+            });
+            return jsonResponse(report);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to load branch earnings report' }, 400);
           }
         }
 
