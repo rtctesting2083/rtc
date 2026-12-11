@@ -654,7 +654,7 @@ export function BranchOverviewPage() {
                       <div style={{ fontSize: '11px', color: '#6b7280' }}>{s.receiver_phone}</div>
                     </td>
                     <td>
-                      <StatusPill status={s.status} />
+                      <StatusPill status={s.status} liveLabel={s.live_tracking_status} liveHub={s.live_tracking_hub} />
                     </td>
                     <td>
                       {awaitingReceiptConfirmation(s) ? (

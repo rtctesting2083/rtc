@@ -1663,10 +1663,24 @@ export function mapUpayaStatusToInternal(rawStatusOrSlug) {
   if (s.includes('destination') || s === 'arrived-at-destination' || s === 'received-at-destination-hub') {
     return 'arrived_at_destination';
   }
+  if (
+    s === 'received-at-hub' ||
+    s === 'received-at-branch' ||
+    s === 'hub-received' ||
+    s === 'at-hub' ||
+    s === 'at-branch' ||
+    s === 'arrived-at-hub' ||
+    s.includes('received-at-hub') ||
+    s.includes('hub-received') ||
+    s.includes('origin-hub') ||
+    s.includes('sorted-at-hub')
+  ) {
+    return 'received_at_branch';
+  }
   if (s.includes('transit') || s.includes('dispatch') || s.includes('manifest') || s.includes('linehaul') || s.includes('forwarded')) {
     return 'in_transit';
   }
-  if (s === 'picked-up' || s.includes('picked') || s.includes('collected') || s.includes('received-at-hub') || s.includes('hub-received') || s.includes('origin-hub')) {
+  if (s === 'picked-up' || s.includes('picked') || s.includes('collected')) {
     return 'picked_up';
   }
   if (s === 'assigned-pickup' || s.includes('assigned') || s.includes('pickup')) {
@@ -1711,6 +1725,13 @@ export function normalizeCarrierTimestampToNepalISO(raw) {
   // Already ISO with explicit timezone (Z or +/-HH:MM)
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(str)) {
     return str;
+  }
+
+  // Carrier Nepal local format: "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DDTHH:MM:SS" (no TZ offset -> Nepal +05:45)
+  const ymd = str.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}(?::\d{2})?)$/);
+  if (ymd) {
+    const timePart = ymd[2].length === 5 ? `${ymd[2]}:00` : ymd[2];
+    return `${ymd[1]}T${timePart}+05:45`;
   }
 
   // Carrier format: "03-Dec-2026, 10:29:47" or "03-Dec-2026 10:29:47" (Nepal Standard Time +05:45)
@@ -1800,7 +1821,7 @@ export async function syncUpayaTrackingToCoreTables(db, trackingCode, trackingDa
     .toLowerCase()
     .replace(/\s+/g, '-');
   const internalStatus = mapUpayaStatusToInternal(normalizedStatus);
-  const latestUpdate = trackingData.latestUpdateDate || new Date().toISOString();
+  const latestUpdate = normalizeCarrierTimestampToNepalISO(trackingData.latestUpdateDate || new Date().toISOString());
 
   // Resolve internal shipment / tracking number
   const link = await db
@@ -1810,14 +1831,14 @@ export async function syncUpayaTrackingToCoreTables(db, trackingCode, trackingDa
     .catch(() => null);
 
   let shipmentRow = await db
-    .prepare('SELECT id, tracking_number, tracking_events_json FROM shipments WHERE third_party_order_id = ?')
+    .prepare('SELECT id, company_id, tracking_number, status, branch_id, destination_branch_id, delivery_fee, tracking_events_json FROM shipments WHERE third_party_order_id = ?')
     .bind(trackingCode)
     .first()
     .catch(() => null);
 
   if (!shipmentRow && link?.internal_shipment_id) {
     shipmentRow = await db
-      .prepare('SELECT id, tracking_number, tracking_events_json FROM shipments WHERE id = ? OR tracking_number = ?')
+      .prepare('SELECT id, company_id, tracking_number, status, branch_id, destination_branch_id, delivery_fee, tracking_events_json FROM shipments WHERE id = ? OR tracking_number = ?')
       .bind(link.internal_shipment_id, link.internal_shipment_id)
       .first()
       .catch(() => null);
@@ -1833,29 +1854,49 @@ export async function syncUpayaTrackingToCoreTables(db, trackingCode, trackingDa
       try { existingShipEvents = JSON.parse(shipmentRow.tracking_events_json); } catch {}
     }
     const mergedShipEvents = buildSanitizedUpayaEvents(trackingData, normalizedStatus, latestUpdate, existingShipEvents);
+    const latestMergedEv = mergedShipEvents.length > 0 ? mergedShipEvents[mergedShipEvents.length - 1] : null;
+    const resolvedStatusUpdatedAt = normalizeCarrierTimestampToNepalISO(latestMergedEv?.at || latestUpdate);
     const carrierDeliveredEv = [...mergedShipEvents]
       .reverse()
       .find((ev) => String(ev?.status || '').toLowerCase() === 'delivered');
-    const resolvedDeliveredAt = carrierDeliveredEv?.at || normalizeCarrierTimestampToNepalISO(latestUpdate);
+    const resolvedDeliveredAt = carrierDeliveredEv?.at || resolvedStatusUpdatedAt;
     try {
       if (internalStatus === 'delivered') {
         await db.prepare(`
           UPDATE shipments SET
             status = ?,
             tracking_events_json = ?,
+            status_updated_at = ?,
             delivered_at = ?,
             updated_at = datetime('now')
           WHERE id = ?
-        `).bind(internalStatus, JSON.stringify(mergedShipEvents), resolvedDeliveredAt, shipmentRow.id).run();
+        `).bind(internalStatus, JSON.stringify(mergedShipEvents), resolvedStatusUpdatedAt, resolvedDeliveredAt, shipmentRow.id).run();
+
+        // Settle branch tier commissions idempotently when 3PL marks shipment delivered
+        if (String(shipmentRow.status || '').toLowerCase() !== 'delivered' && Number(shipmentRow.delivery_fee || 0) > 0) {
+          try {
+            const bw = await import('./services/BranchWalletLedgerService.js');
+            await bw.recordBranchShipmentDeliveredCommissions(db, {
+              companyId: shipmentRow.company_id || 1,
+              shipmentId: shipmentRow.id,
+              trackingNumber: shipmentRow.tracking_number,
+              originBranchId: shipmentRow.branch_id,
+              destinationBranchId: shipmentRow.destination_branch_id || shipmentRow.branch_id,
+              deliveryFee: Number(shipmentRow.delivery_fee || 0),
+              actor: 'UPAYA_LIVE_DELIVERED',
+            });
+          } catch {}
+        }
       } else {
         await db.prepare(`
           UPDATE shipments SET
             status = ?,
             tracking_events_json = ?,
+            status_updated_at = ?,
             delivered_at = NULL,
             updated_at = datetime('now')
           WHERE id = ?
-        `).bind(internalStatus, JSON.stringify(mergedShipEvents), shipmentRow.id).run();
+        `).bind(internalStatus, JSON.stringify(mergedShipEvents), resolvedStatusUpdatedAt, shipmentRow.id).run();
       }
     } catch (e) {
       console.warn('Could not sync Upaya tracking into shipments:', e.message);
@@ -2070,20 +2111,20 @@ export async function enrichOrdersWithUpayaTracking(db, rows = [], { isSingleLoo
           hasHistory = Array.isArray(parsed?.trackingHistory) && parsed.trackingHistory.length > 0;
         } catch {}
       }
-      const lastSyncMs = link.last_synced_at ? Date.parse(String(link.last_synced_at).replace(' ', 'T') + 'Z') : 0;
-      const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || nowMs - lastSyncMs > 2 * 60 * 1000;
+      const lastSyncMs = link.last_synced_at ? Date.parse(String(link.last_synced_at).replace(' ', 'T') + (String(link.last_synced_at).includes('Z') ? '' : 'Z')) : 0;
+      const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || nowMs - lastSyncMs > 60 * 1000;
 
       if (isSingleLookup && (!link.is_final_status || !hasHistory)) {
         seenCodes.add(link.tracking_code);
         toRefresh.push(link);
-      } else if (!isSingleLookup && !link.is_final_status && (isStale || !hasHistory) && toRefresh.length < 5) {
+      } else if (!isSingleLookup && !link.is_final_status && (isStale || !hasHistory) && toRefresh.length < 15) {
         seenCodes.add(link.tracking_code);
         toRefresh.push(link);
       }
     }
 
     if (toRefresh.length > 0) {
-      await Promise.all(
+      await Promise.allSettled(
         toRefresh.map(async (lnk) => {
           try {
             const live = await trackUpayaOrder(db, lnk.tracking_code);
@@ -2108,15 +2149,24 @@ export async function enrichOrdersWithUpayaTracking(db, rows = [], { isSingleLoo
         try { rawDetails = JSON.parse(link.raw_details_json); } catch {}
       }
 
-      const normalizedStatus = String(rawDetails?.normalizedStatus || rawDetails?.status || link.current_status || '')
+      const rawNorm = String(rawDetails?.normalizedStatus || rawDetails?.status || '')
         .toLowerCase()
         .replace(/\s+/g, '-');
-      const liveStatusLabel = formatUpayaStatusLabel(rawDetails?.status || link.current_status || 'Pending');
+      const linkNorm = String(link.current_status || '')
+        .toLowerCase()
+        .replace(/\s+/g, '-');
+      // Prefer link.current_status if webhook updated it more recently than raw_details_json
+      const normalizedStatus = linkNorm && linkNorm !== rawNorm ? linkNorm : (rawNorm || linkNorm);
+      const liveStatusLabel = formatUpayaStatusLabel(
+        linkNorm && linkNorm !== rawNorm ? linkNorm : (rawDetails?.status || link.current_status || 'Pending')
+      );
       const internalStatus = mapUpayaStatusToInternal(normalizedStatus);
-      const latestUpdateDate = rawDetails?.latestUpdateDate || link.last_synced_at || row.status_updated_at || null;
       const latestHistoryItem = Array.isArray(rawDetails?.trackingHistory) && rawDetails.trackingHistory.length > 0
         ? rawDetails.trackingHistory[0]
         : null;
+      const latestUpdateDate = normalizeCarrierTimestampToNepalISO(
+        latestHistoryItem?.createdAt || rawDetails?.latestUpdateDate || link.last_synced_at || row.status_updated_at || ''
+      );
       const currentHub = String(latestHistoryItem?.hubName || rawDetails?.receiverHub || rawDetails?.clientHub || '').trim();
 
       const existingEvents = Array.isArray(row.tracking_events) ? row.tracking_events : [];
@@ -2621,26 +2671,45 @@ export async function handleUpayaInboundWebhook(db, slug, request, payload) {
       const normalizedStatus = rawStatus.toLowerCase().replace(/\s+/g, '-');
       const isFinal = FINAL_UPAYA_STATUSES.includes(normalizedStatus) ? 1 : 0;
 
-      if (normalizedStatus === 'delivered' || normalizedStatus === 'returned-to-vendor') {
-        try {
-          await trackUpayaOrder(db, trackingCode);
-        } catch (verifyErr) {
-          console.warn(`Could not verify milestone ${normalizedStatus} via track-order:`, verifyErr.message);
+      // Always pull fresh live trackingHistory & hubName from Upaya on every status webhook
+      let refreshedLive = false;
+      try {
+        await trackUpayaOrder(db, trackingCode);
+        refreshedLive = true;
+      } catch (verifyErr) {
+        console.warn(`Webhook live track-order fallback for ${trackingCode} (${normalizedStatus}):`, verifyErr.message);
+      }
+
+      if (!refreshedLive) {
+        const existingLink = await db
+          .prepare('SELECT raw_details_json FROM upaya_shipment_links WHERE tracking_code = ?')
+          .bind(trackingCode)
+          .first()
+          .catch(() => null);
+        let mergedRaw = {};
+        if (existingLink?.raw_details_json) {
+          try { mergedRaw = JSON.parse(existingLink.raw_details_json) || {}; } catch {}
         }
-      } else {
+        const isoUpdateAt = normalizeCarrierTimestampToNepalISO(payload.updated_at || new Date().toISOString());
+        mergedRaw.status = formatUpayaStatusLabel(rawStatus || normalizedStatus);
+        mergedRaw.normalizedStatus = normalizedStatus;
+        mergedRaw.latestUpdateDate = isoUpdateAt;
+
         await db.prepare(`
           UPDATE upaya_shipment_links SET
             current_status = ?,
             is_final_status = ?,
+            raw_details_json = ?,
             last_synced_at = datetime('now')
           WHERE tracking_code = ?
-        `).bind(normalizedStatus, isFinal, trackingCode).run();
+        `).bind(normalizedStatus, isFinal, JSON.stringify(mergedRaw), trackingCode).run();
 
         try {
           await syncUpayaTrackingToCoreTables(db, trackingCode, {
+            ...mergedRaw,
             status: rawStatus || normalizedStatus,
             normalizedStatus,
-            latestUpdateDate: payload.updated_at || new Date().toISOString(),
+            latestUpdateDate: isoUpdateAt,
           });
         } catch (syncErr) {
           console.warn('Webhook core table sync warning:', syncErr.message);

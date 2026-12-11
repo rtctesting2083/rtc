@@ -734,7 +734,7 @@ export function BranchReceivedShipmentsPage() {
                     )}
                   </td>
                   <td>
-                    <StatusPill status={s.status} />
+                    <StatusPill status={s.status} liveLabel={s.live_tracking_status} liveHub={s.live_tracking_hub} />
                     {(() => {
                       const tInfo = getLatestTrackingSummary(s);
                       if (!tInfo) return null;
@@ -874,7 +874,7 @@ export function BranchReceivedShipmentsPage() {
                     {s.tracking_number}
                   </button>
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                    <StatusPill status={s.status} />
+                    <StatusPill status={s.status} liveLabel={s.live_tracking_status} liveHub={s.live_tracking_hub} />
                     {(() => {
                       const tInfo = getLatestTrackingSummary(s);
                       if (!tInfo || (!tInfo.notes && !tInfo.location)) return null;

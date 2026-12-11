@@ -535,14 +535,22 @@ export function CompanyShipmentsPage({ view }) {
       }
 
       const stLower = String(s.status || '').toLowerCase();
-      const rawStatusDate = s.status_updated_at || (stLower === 'delivered' && s.delivered_at) || s.updated_at || s.created_at;
+      const eventsArr = Array.isArray(s.tracking_events) ? s.tracking_events : [];
+      const latestEv = eventsArr.length > 0 ? eventsArr[eventsArr.length - 1] : null;
+      const rawStatusDate =
+        (latestEv && (latestEv.at || latestEv.time)) ||
+        s.status_updated_at ||
+        (stLower === 'delivered' && s.delivered_at) ||
+        s.updated_at ||
+        s.created_at;
       let statusDate = createdDisplay;
       let statusTime = createdTime;
       if (rawStatusDate) {
         try {
           let sat = String(rawStatusDate).trim();
-          if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}/.test(sat) && !sat.includes('Z')) {
-            sat = sat.replace(' ', 'T') + 'Z';
+          // Only append 'Z' if it's a bare SQLite UTC timestamp without offset AND not from a carrier local-time field
+          if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}/.test(sat) && !sat.includes('Z') && !/[+-]\d{2}:?\d{2}$/.test(sat)) {
+            sat = sat.replace(' ', 'T') + (s.live_tracking_status ? '+05:45' : 'Z');
           }
           const ud = new Date(sat);
           if (!isNaN(ud.getTime())) {
@@ -567,6 +575,9 @@ export function CompanyShipmentsPage({ view }) {
       if (st === 'delivered') {
         statusLabel = 'Delivered';
         statusType = 'delivered';
+      } else if (st === 'arrived_at_destination') {
+        statusLabel = 'Arrived At Destination Hub';
+        statusType = 'received_at_hub';
       } else if (st === 'received_at_branch' || st === 'received_at_hub' || st === 'at_branch') {
         statusLabel = 'Received At Hub';
         statusType = 'received_at_hub';
@@ -579,7 +590,7 @@ export function CompanyShipmentsPage({ view }) {
       } else if (st === 'picked_up') {
         statusLabel = 'Picked Up by Rider';
         statusType = 'picked_up';
-      } else if (st === 'pickup_assigned') {
+      } else if (st === 'pickup_assigned' || st === 'assigned') {
         statusLabel = 'Pickup Assigned';
         statusType = 'pickup_assigned';
       } else if (st === 'pickup_requested') {
@@ -595,6 +606,12 @@ export function CompanyShipmentsPage({ view }) {
         statusLabel = 'Returned';
         statusType = 'returned';
       }
+
+      const canonicalStatusLabel = statusLabel;
+      if (s.live_tracking_status && String(s.live_tracking_status).trim()) {
+        statusLabel = String(s.live_tracking_status).trim();
+      }
+      const liveTrackingHub = String(s.live_tracking_hub || latestEv?.location || '').trim();
 
       let destBranch =
         (s.destination_branch_id && findBranch(s.destination_branch_id)) ||
@@ -727,6 +744,8 @@ export function CompanyShipmentsPage({ view }) {
         created_time: createdTime,
         status: s.status,
         status_label: statusLabel,
+        canonical_status_label: canonicalStatusLabel,
+        live_tracking_hub: liveTrackingHub,
         status_type: statusType,
         status_date: statusDate,
         status_time: statusTime,
@@ -865,8 +884,16 @@ export function CompanyShipmentsPage({ view }) {
       if (appliedFilters.status && appliedFilters.status !== 'all') {
         const selSt = appliedFilters.status.toLowerCase();
         const curSt = (o.status_label || '').toLowerCase();
+        const canSt = (o.canonical_status_label || '').toLowerCase();
         const rawSt = (o.status || '').toLowerCase();
-        if (!curSt.includes(selSt) && !selSt.includes(curSt) && !rawSt.includes(selSt) && !selSt.includes(rawSt)) {
+        if (
+          !curSt.includes(selSt) &&
+          !selSt.includes(curSt) &&
+          !canSt.includes(selSt) &&
+          !selSt.includes(canSt) &&
+          !rawSt.includes(selSt) &&
+          !selSt.includes(rawSt)
+        ) {
           return false;
         }
       }
@@ -1653,7 +1680,23 @@ export function CompanyShipmentsPage({ view }) {
             Cloudflare D1 Central Dispatch: Real-time orders, lifecycle management & branch routing.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              if (typeof refreshData === 'function') refreshData();
+            }}
+            title="Fetch latest live shipment statuses from Cloudflare D1 and 3PL carriers"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <RefreshCw size={14} />
+            <span>Sync Live Status</span>
+          </button>
           <button
             type="button"
             className="btn-secondary"
@@ -3312,6 +3355,12 @@ export function CompanyShipmentsPage({ view }) {
                           </span>
                         </div>
                         <div className="order-status-date">
+                          {order.live_tracking_hub && (
+                            <div style={{ fontSize: '11px', fontWeight: 600, color: '#0369a1', marginBottom: '2px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                              <MapPin size={10} />
+                              <span>{order.live_tracking_hub}</span>
+                            </div>
+                          )}
                           <div>{order.status_date}</div>
                           {order.status_time && (
                             <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '1px' }}>
@@ -4218,7 +4267,7 @@ export function UpdateShipmentStatusModal({ shipment, onClose, onUpdated }) {
           </div>
           <div>
             <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, display: 'block', textAlign: 'right', marginBottom: '2px' }}>Current Status</span>
-            <StatusPill status={shipment.status} />
+            <StatusPill status={shipment.status} liveLabel={shipment.live_tracking_status} liveHub={shipment.live_tracking_hub} />
           </div>
         </div>
 

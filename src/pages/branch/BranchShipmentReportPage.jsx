@@ -418,7 +418,7 @@ export function BranchShipmentReportPage() {
                   <td>{cust?.name || s.sender_name}</td>
                   <td>{s.receiver_name}</td>
                   <td>{rider ? rider.name : '—'}</td>
-                  <td><StatusPill status={s.status} /></td>
+                  <td><StatusPill status={s.status} liveLabel={s.live_tracking_status} liveHub={s.live_tracking_hub} /></td>
                   <td>{fmtMoney(s.cod_amount)}</td>
                   <td>{fmtMoney(s.delivery_fee)}</td>
                   <td>

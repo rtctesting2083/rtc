@@ -1582,7 +1582,7 @@ export function BranchShipmentsPage() {
                       </div>
                     </td>
                     <td>
-                      <StatusPill status={s.status} />
+                      <StatusPill status={s.status} liveLabel={s.live_tracking_status} liveHub={s.live_tracking_hub} />
                       {isReceivedFromOtherBranch && (
                         <div style={{ marginTop: '3px', fontSize: '10.5px', fontWeight: 600, color: '#15803d' }}>
                           ✓ Received{origBranchObj ? ` from ${origBranchObj.name}` : ' at Branch'}

@@ -471,28 +471,31 @@ export function CompanyProvider({ children }) {
       });
 
       // 6. Hydrate live shipments ONLY from Cloudflare remote D1 table 'shipments'
-      d1Api.getShipments(companyId).then((remoteShipments) => {
-        if (Array.isArray(remoteShipments)) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const maxShipmentId = remoteShipments.length > 0
-              ? Math.max(...remoteShipments.map((s) => Number(s.id) || 1), prev.nextId?.shipment || 1)
-              : (prev.nextId?.shipment || 1);
-            const updated = {
-              ...prev,
-              shipments: remoteShipments,
-              nextId: {
-                ...prev.nextId,
-                shipment: maxShipmentId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 shipments:', err);
-      });
+      const hydrateLiveShipments = () => {
+        d1Api.getShipments(companyId).then((remoteShipments) => {
+          if (Array.isArray(remoteShipments)) {
+            setData((prev) => {
+              if (!prev) return prev;
+              const maxShipmentId = remoteShipments.length > 0
+                ? Math.max(...remoteShipments.map((s) => Number(s.id) || 1), prev.nextId?.shipment || 1)
+                : (prev.nextId?.shipment || 1);
+              const updated = {
+                ...prev,
+                shipments: remoteShipments,
+                nextId: {
+                  ...prev.nextId,
+                  shipment: maxShipmentId + 1,
+                },
+              };
+              saveCompanyState(companyId, updated);
+              return updated;
+            });
+          }
+        }).catch((err) => {
+          console.warn('Could not fetch D1 shipments:', err);
+        });
+      };
+      hydrateLiveShipments();
 
       // 7. Hydrate live COD settlements from Cloudflare remote D1 table 'cod_settlements'
       d1Api.getSettlements(companyId).then((remoteSettlements) => {
@@ -722,6 +725,8 @@ export function CompanyProvider({ children }) {
         return {
           ...s,
           status: newStatus,
+          live_tracking_status: undefined,
+          live_tracking_hub: location || s.live_tracking_hub,
           status_updated_at: now,
           updated_at: now,
           delivered_at: newStatus === 'delivered' ? now : s.delivered_at,
@@ -3209,6 +3214,31 @@ export function CompanyProvider({ children }) {
     } catch (e) {
       console.warn('refreshData error:', e);
     }
+  }, [companyId]);
+
+  // Background live shipment status sync (every 60s while tab is visible)
+  useEffect(() => {
+    if (!companyId) return undefined;
+    let active = true;
+    const pollLiveShipments = async () => {
+      if (!active || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+      try {
+        const remoteShipments = await d1Api.getShipments(companyId);
+        if (active && Array.isArray(remoteShipments)) {
+          setData((prev) => {
+            if (!prev) return prev;
+            const updated = { ...prev, shipments: remoteShipments };
+            saveCompanyState(companyId, updated);
+            return updated;
+          });
+        }
+      } catch {}
+    };
+    const timer = setInterval(pollLiveShipments, 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [companyId]);
 
   const resetCompanyData = () => {
