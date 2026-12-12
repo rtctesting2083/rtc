@@ -3761,6 +3761,105 @@ export const d1Api = {
       return { success: false, error: e.message };
     }
   },
+
+  // ════════ ADMIN ALL-SHIPMENTS COMMENTS, DETAILS & TRACKING VIEW (D1) ════════
+  getAdminShipmentComments: async (filters = {}) => {
+    try {
+      const sp = new URLSearchParams();
+      Object.entries(filters || {}).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== '' && v !== 'ALL') {
+          sp.append(k, String(v));
+        }
+      });
+      const res = await fetch(`/api/admin/shipments/comments?${sp.toString()}`);
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin shipment comments:', e);
+      return { success: false, comments: [], summary: {}, error: e.message };
+    }
+  },
+
+  postShipmentComment: async (shipmentIdOrCode, payload = {}) => {
+    try {
+      const res = await fetch(`/api/shipments/${encodeURIComponent(String(shipmentIdOrCode))}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error posting shipment comment:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  updateAdminShipmentComment: async (commentId, payload = {}) => {
+    try {
+      const res = await fetch(`/api/admin/shipments/comments/${commentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error('Error updating admin shipment comment:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  deleteAdminShipmentComment: async (commentId, actor = 'Admin') => {
+    try {
+      const res = await fetch(
+        `/api/admin/shipments/comments/${commentId}?actor=${encodeURIComponent(actor)}`,
+        { method: 'DELETE' }
+      );
+      return await res.json();
+    } catch (e) {
+      console.error('Error deleting admin shipment comment:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminShipmentDetails: async (shipmentIdOrCode, companyId = 1) => {
+    try {
+      const res = await fetch(
+        `/api/admin/shipments/${encodeURIComponent(String(shipmentIdOrCode))}/details?company_id=${companyId}`
+      );
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin shipment details:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  getAdminShipmentTracking: async (shipmentIdOrCode, companyId = 1, refresh = true) => {
+    try {
+      const res = await fetch(
+        `/api/admin/shipments/${encodeURIComponent(String(shipmentIdOrCode))}/tracking?company_id=${companyId}&refresh=${refresh ? '1' : '0'}`
+      );
+      return await res.json();
+    } catch (e) {
+      console.error('Error fetching admin shipment tracking:', e);
+      return { success: false, error: e.message };
+    }
+  },
+
+  appendAdminShipmentTrackingEvent: async (shipmentIdOrCode, payload = {}) => {
+    try {
+      const res = await fetch(
+        `/api/admin/shipments/${encodeURIComponent(String(shipmentIdOrCode))}/tracking`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
+      return await res.json();
+    } catch (e) {
+      console.error('Error appending shipment tracking event:', e);
+      return { success: false, error: e.message };
+    }
+  },
 };
 
 export default d1Api;

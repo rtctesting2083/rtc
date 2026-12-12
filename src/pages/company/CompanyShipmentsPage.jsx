@@ -38,6 +38,7 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
 import { CreateOrderModal } from '../../components/customer/CreateOrderModal';
 import { OrderCommentsModal } from '../../components/common/OrderCommentsSection';
+import { AdminShipmentInspectionView } from '../../components/company/AdminShipmentInspectionView';
 import { NewShipmentModal } from '../../components/company/NewShipmentModal';
 import { AssignRiderModal } from '../../components/company/AssignRiderModal';
 import { ForwardShipmentModal } from '../../components/company/ForwardShipmentModal';
@@ -975,9 +976,36 @@ export function CompanyShipmentsPage({ view }) {
   const handleOpenComments = (order) => {
     const s = order.rawShipment || order;
     openModal(
-      `Order Comments (D1) — ${s.tracking_number}`,
-      <OrderCommentsModal order={s} onClose={closeModal} />,
-      'wide'
+      `Comments & Operational Notes — ${s.tracking_number}`,
+      <AdminShipmentInspectionView
+        shipmentId={s.id || s.tracking_number}
+        initialTab="comments"
+        onClose={closeModal}
+        onDataChanged={() => {
+          if (refreshData) refreshData();
+          loadDirectData();
+        }}
+      />,
+      'xxwide',
+      { hideHeader: true }
+    );
+  };
+
+  const handleOpenTrackingView = (order) => {
+    const s = order.rawShipment || order;
+    openModal(
+      `Tracking View — ${s.tracking_number}`,
+      <AdminShipmentInspectionView
+        shipmentId={s.id || s.tracking_number}
+        initialTab="tracking"
+        onClose={closeModal}
+        onDataChanged={() => {
+          if (refreshData) refreshData();
+          loadDirectData();
+        }}
+      />,
+      'xxwide',
+      { hideHeader: true }
     );
   };
 
@@ -1822,6 +1850,27 @@ export function CompanyShipmentsPage({ view }) {
         >
           <RotateCcw size={15} />
           <span>Returns ({returnsCount})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => switchTab('comments')}
+          style={{
+            padding: '9px 15px',
+            fontSize: '13px',
+            fontWeight: 600,
+            background: 'none',
+            border: 'none',
+            borderBottom: activeTab === 'comments' ? '3px solid #dc2626' : '3px solid transparent',
+            color: activeTab === 'comments' ? '#dc2626' : 'var(--text-muted)',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '7px',
+          }}
+        >
+          <MessageSquare size={15} />
+          <span>Comments &amp; Notes</span>
         </button>
 
         <button
@@ -3674,6 +3723,27 @@ export function CompanyShipmentsPage({ view }) {
                               }}
                             >
                               <Eye size={13} />
+                            </button>
+
+                            <button
+                              type="button"
+                              className="action-icon-btn"
+                              onClick={() => handleOpenTrackingView(order)}
+                              title="Tracking Timeline & Inspection View"
+                              style={{
+                                width: '27px',
+                                height: '27px',
+                                padding: 0,
+                                color: '#0284c7',
+                                background: '#e0f2fe',
+                                borderColor: '#bae6fd',
+                                borderRadius: '6px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <MapPin size={13} />
                             </button>
 
                             {['pending', 'pickup_requested'].includes(String(order.status || '').toLowerCase()) && (

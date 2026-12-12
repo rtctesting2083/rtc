@@ -8149,6 +8149,127 @@ export async function onRequest(context) {
       }
     }
 
+    // 8a-new. Admin All-Shipments Comments Management, Shipment Details & Tracking View APIs (Cloudflare D1)
+    if (
+      path === 'admin/shipments/comments' ||
+      /^admin\/shipments\/comments\/\d+$/.test(path) ||
+      /^admin\/shipments\/[^/]+\/details$/.test(path) ||
+      /^admin\/shipments\/[^/]+\/tracking$/.test(path) ||
+      (method === 'POST' && /^shipments\/[^/]+\/comments$/.test(path))
+    ) {
+      const inspectSvc = await import('./services/ShipmentInspectionService.js');
+
+      // 1. GET /api/admin/shipments/comments
+      if (path === 'admin/shipments/comments' && method === 'GET') {
+        try {
+          const data = await inspectSvc.listAdminShipmentComments(db, {
+            company_id: url.searchParams.get('company_id') || 1,
+            shipment_id: url.searchParams.get('shipment_id') || '',
+            tracking_code: url.searchParams.get('tracking_code') || '',
+            author_role: url.searchParams.get('author_role') || '',
+            comment_type: url.searchParams.get('comment_type') || '',
+            visibility: url.searchParams.get('visibility') || '',
+            is_resolved: url.searchParams.get('is_resolved'),
+            is_pinned: url.searchParams.get('is_pinned'),
+            q: url.searchParams.get('q') || '',
+            limit: url.searchParams.get('limit') || 150,
+          });
+          return jsonResponse(data);
+        } catch (err) {
+          return jsonResponse({ success: false, error: err?.message || 'Failed to load shipment comments' }, 400);
+        }
+      }
+
+      // 2. POST /api/shipments/:shipmentId/comments
+      const postShipCommentMatch = path.match(/^shipments\/([^/]+)\/comments$/);
+      if (postShipCommentMatch && method === 'POST') {
+        try {
+          const body = await request.json().catch(() => ({}));
+          const shipParam = decodeURIComponent(postShipCommentMatch[1]);
+          const res = await inspectSvc.createShipmentComment(db, shipParam, {
+            ...body,
+            company_id: body.company_id || url.searchParams.get('company_id') || 1,
+          });
+          // Include legacy-compatible aliases on returned comment object
+          const normalized = res.comment
+            ? {
+                ...res.comment,
+                comment: res.comment.message,
+                tracking_number: res.comment.tracking_code,
+                author_type: String(res.comment.author_role || 'ADMIN').toLowerCase(),
+              }
+            : null;
+          return jsonResponse({ ...res, comment: normalized }, 201);
+        } catch (err) {
+          return jsonResponse({ success: false, error: err?.message || 'Failed to create shipment comment' }, 400);
+        }
+      }
+
+      // 3. PATCH & DELETE /api/admin/shipments/comments/:commentId
+      const adminCommentIdMatch = path.match(/^admin\/shipments\/comments\/(\d+)$/);
+      if (adminCommentIdMatch) {
+        const commentId = Number(adminCommentIdMatch[1]);
+        if (method === 'PATCH' || method === 'PUT') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const res = await inspectSvc.updateAdminShipmentComment(db, commentId, body);
+            return jsonResponse(res);
+          } catch (err) {
+            return jsonResponse({ success: false, error: err?.message || 'Failed to update comment' }, 400);
+          }
+        }
+        if (method === 'DELETE') {
+          try {
+            const actor = url.searchParams.get('actor') || 'Admin';
+            const res = await inspectSvc.deleteAdminShipmentComment(db, commentId, actor);
+            return jsonResponse(res);
+          } catch (err) {
+            return jsonResponse({ success: false, error: err?.message || 'Failed to delete comment' }, 400);
+          }
+        }
+      }
+
+      // 4. GET /api/admin/shipments/:shipmentId/details
+      const detailsMatch = path.match(/^admin\/shipments\/([^/]+)\/details$/);
+      if (detailsMatch && method === 'GET') {
+        try {
+          const shipParam = decodeURIComponent(detailsMatch[1]);
+          const cid = Number(url.searchParams.get('company_id') || 1);
+          const data = await inspectSvc.getAdminShipmentDetails(db, shipParam, cid);
+          if (!data) return jsonResponse({ success: false, error: `Shipment "${shipParam}" not found.` }, 404);
+          return jsonResponse(data);
+        } catch (err) {
+          return jsonResponse({ success: false, error: err?.message || 'Failed to load shipment details' }, 400);
+        }
+      }
+
+      // 5. GET & POST /api/admin/shipments/:shipmentId/tracking
+      const trackingMatch = path.match(/^admin\/shipments\/([^/]+)\/tracking$/);
+      if (trackingMatch) {
+        const shipParam = decodeURIComponent(trackingMatch[1]);
+        const cid = Number(url.searchParams.get('company_id') || 1);
+        if (method === 'GET') {
+          try {
+            const refreshLive = url.searchParams.get('refresh') !== '0';
+            const data = await inspectSvc.getAdminShipmentTracking(db, shipParam, cid, { refreshLive });
+            if (!data) return jsonResponse({ success: false, error: `Shipment "${shipParam}" not found.` }, 404);
+            return jsonResponse(data);
+          } catch (err) {
+            return jsonResponse({ success: false, error: err?.message || 'Failed to load shipment tracking' }, 400);
+          }
+        }
+        if (method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const res = await inspectSvc.appendAdminShipmentTrackingEvent(db, shipParam, { ...body, company_id: body.company_id || cid });
+            return jsonResponse(res, 201);
+          } catch (err) {
+            return jsonResponse({ success: false, error: err?.message || 'Failed to append tracking event' }, 400);
+          }
+        }
+      }
+    }
+
     // 8b. Order Comments endpoint: /api/comments on D1 table 'order_comments'
     if (path === 'comments' || path === 'order-comments' || path.startsWith('comments/') || path.startsWith('order-comments/') || path.match(/^shipments\/([^/]+)\/comments$/)) {
       // Ensure order_comments table exists

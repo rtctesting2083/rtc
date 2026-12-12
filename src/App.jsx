@@ -21,6 +21,8 @@ import { CompanyOverviewPage } from './pages/company/CompanyOverviewPage';
 import { CompanyCreateOrderPage } from './pages/company/CompanyCreateOrderPage';
 import { CompanyVerificationPage } from './pages/company/CompanyVerificationPage';
 import { CompanyShipmentsPage } from './pages/company/CompanyShipmentsPage';
+import { AdminShipmentCommentsPage } from './pages/company/AdminShipmentCommentsPage';
+import { AdminShipmentInspectionView } from './components/company/AdminShipmentInspectionView';
 import { CompanyVendorOrdersReportPage } from './pages/company/CompanyVendorOrdersReportPage';
 import { CompanyShipmentReportPage } from './pages/company/CompanyShipmentReportPage';
 import { LocationOrderAnalysisReportPage } from './pages/common/LocationOrderAnalysisReportPage';
@@ -169,7 +171,10 @@ export function App() {
                   <Route path="pickup-requests" element={<CompanyShipmentsPage view="pickup_requests" />} />
                   <Route path="exchange-orders" element={<CompanyShipmentsPage view="exchange" />} />
                   <Route path="returns" element={<CompanyShipmentsPage view="returns" />} />
-                  <Route path="status-comments" element={<Navigate to="../shipments" replace />} />
+                  <Route path="status-comments" element={<AdminShipmentCommentsPage />} />
+                  <Route path="shipments/comments" element={<AdminShipmentCommentsPage />} />
+                  <Route path="shipments/:shipmentId/details" element={<AdminShipmentInspectionView standalone initialTab="details" />} />
+                  <Route path="shipments/:shipmentId/tracking" element={<AdminShipmentInspectionView standalone initialTab="tracking" />} />
                   <Route path="vendor-orders" element={<CompanyVendorOrdersReportPage />} />
                   <Route path="vendor-orders-report" element={<CompanyVendorOrdersReportPage />} />
                   <Route path="vendor-wise-report" element={<VendorWiseShipmentReportPage portalType="admin" />} />
