@@ -16971,28 +16971,33 @@ export async function onRequest(context) {
           return jsonResponse({ success: true, logs });
         }
 
-        // 13. Cached Upaya Destination Branches (All 906 Branches)
+        // 13. Cached Upaya Destination Branches (Strictly validated against upaya_cached_locations)
         if ((path === 'admin/upaya/hubs' || path === 'admin/upaya/branches') && method === 'GET') {
           await upaya.ensureUpayaTables(db);
           const search = (url.searchParams.get('q') || '').trim();
           let baseQuery = `
-            SELECT 
-              location_id,
-              branch_name,
-              branch_name as hub_name,
-              hub_name as parent_hub,
-              area_id,
-              area_name,
-              search_title
-            FROM upaya_cached_branches
+            SELECT
+              b.location_id,
+              b.branch_name,
+              b.branch_name as hub_name,
+              b.hub_name as parent_hub,
+              b.area_id,
+              b.area_name,
+              b.search_title
+            FROM upaya_cached_branches b
+            WHERE EXISTS (
+              SELECT 1 FROM upaya_cached_locations l
+              WHERE l.area_id = b.area_id
+                AND l.location_id = b.location_id
+            )
           `;
           const params = [];
           if (search) {
-            baseQuery += ` WHERE (branch_name LIKE ? OR hub_name LIKE ? OR area_name LIKE ? OR search_title LIKE ?)`;
+            baseQuery += ` AND (b.branch_name LIKE ? OR b.hub_name LIKE ? OR b.area_name LIKE ? OR b.search_title LIKE ?)`;
             const term = `%${search}%`;
             params.push(term, term, term, term);
           }
-          baseQuery += ` ORDER BY branch_name ASC`;
+          baseQuery += ` ORDER BY b.branch_name ASC`;
           const { results } = await db.prepare(baseQuery).bind(...params).all().catch(() => ({ results: [] }));
           return jsonResponse({
             success: true,

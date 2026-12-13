@@ -1127,8 +1127,9 @@ export async function syncUpayaReferences(db) {
       const areas = Array.isArray(loc.areas) ? loc.areas : [];
 
       let primaryArea = areas.find((a) => a.name && a.name.toLowerCase() === branchName.toLowerCase()) || areas[0] || null;
-      const areaId = primaryArea ? primaryArea.id : locId;
-      const areaName = primaryArea ? primaryArea.name : branchName;
+      if (!primaryArea || !primaryArea.id) continue;
+      const areaId = Number(primaryArea.id);
+      const areaName = primaryArea.name || branchName;
       const searchTitle = `${branchName}${hubName ? ', ' + hubName : ''}`;
 
       branchStatements.push(
@@ -1171,34 +1172,26 @@ export async function syncUpayaReferences(db) {
       }
     }
 
-    // Always include Central Valley Hubs (Kathmandu Central, Lalitpur, Bhaktapur) to ensure all 906 are covered
-    const valleyAdditions = [
-      { id: 600, branch: 'Kathmandu Central', hub: 'Kathmandu Central Hub', areaId: 9118, areaName: 'Kathmandu' },
-      { id: 599, branch: 'Lalitpur', hub: 'Lalitpur Hub', areaId: 9119, areaName: 'Lalitpur' },
-      { id: 597, branch: 'Bhaktapur', hub: 'Bhaktapur Hub', areaId: 9120, areaName: 'Bhaktapur' },
-    ];
-    for (const v of valleyAdditions) {
-      branchStatements.push(
-        db.prepare(`
-          INSERT INTO upaya_cached_branches (location_id, branch_name, hub_name, area_id, area_name, search_title, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(location_id) DO UPDATE SET
-            branch_name = excluded.branch_name,
-            hub_name = excluded.hub_name,
-            area_id = excluded.area_id,
-            area_name = excluded.area_name,
-            search_title = excluded.search_title,
-            updated_at = excluded.updated_at
-        `).bind(v.id, v.branch, v.hub, v.areaId, v.areaName, `${v.branch}, ${v.hub}`, now)
-      );
-    }
-
-    // Execute in fast D1 batch
+    // Execute in fast D1 batch and remove any stale/synthetic rows (e.g. legacy 597/599/600)
+    // whose area_id does not belong to that exact location_id in upaya_cached_locations.
     if (branchStatements.length > 0) {
       await executeBatchStatements(db, branchStatements, 80);
     }
     if (areaStatements.length > 0) {
       await executeBatchStatements(db, areaStatements, 80);
+    }
+    if (branchStatements.length > 0 && areaStatements.length > 0) {
+      await db
+        .prepare(
+          `DELETE FROM upaya_cached_branches
+           WHERE NOT EXISTS (
+             SELECT 1 FROM upaya_cached_locations l
+             WHERE l.area_id = upaya_cached_branches.area_id
+               AND l.location_id = upaya_cached_branches.location_id
+           )`
+        )
+        .run()
+        .catch(() => {});
     }
   } catch (locErr) {
     locWarning = locErr.message;
@@ -1418,8 +1411,96 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       throw new Error(`Order #${i + 1}: receiver_address is required.`);
     }
 
-    if (!o.area_id) {
-      throw new Error(`Order #${i + 1}: area_id is required.`);
+    if (!o.area_id && !o.destination_location_id) {
+      throw new Error(`Order #${i + 1}: area_id or destination_location_id is required.`);
+    }
+
+    // Authoritative server-side destination area_id integrity check:
+    // Guarantees the area_id sent to Upaya strictly belongs to the chosen destination branch/location_id
+    // and blocks/repairs stale or mismatched area_id values (such as legacy synthetic IDs 9118/9119/9120).
+    let resolvedAreaId = Number(o.area_id || 0);
+    const requestedDestLocId = o.destination_location_id ? Number(o.destination_location_id) : null;
+    const requestedDestName = String(o.destination_branch_name || '').trim();
+
+    if (requestedDestLocId || requestedDestName) {
+      const areaRow = resolvedAreaId
+        ? await db
+            .prepare('SELECT area_id, location_id, location_name, area_name, hub_name FROM upaya_cached_locations WHERE area_id = ? LIMIT 1')
+            .bind(resolvedAreaId)
+            .first()
+            .catch(() => null)
+        : null;
+
+      const locMatches = Boolean(
+        areaRow &&
+        (!requestedDestLocId || Number(areaRow.location_id) === requestedDestLocId)
+      );
+
+      const cleanName = (val) =>
+        String(val || '')
+          .toLowerCase()
+          .replace(/\b(central|hub|branch)\b/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      const nameMatches = Boolean(
+        !requestedDestName ||
+        !areaRow ||
+        cleanName(areaRow.location_name) === cleanName(requestedDestName) ||
+        cleanName(areaRow.area_name) === cleanName(requestedDestName) ||
+        cleanName(areaRow.location_name).includes(cleanName(requestedDestName)) ||
+        cleanName(requestedDestName).includes(cleanName(areaRow.location_name))
+      );
+
+      if (!areaRow || !locMatches || !nameMatches) {
+        let repaired = null;
+
+        // 1. Try authoritative area for the requested destination_location_id
+        if (requestedDestLocId) {
+          repaired = await db
+            .prepare(
+              `SELECT area_id, location_id, location_name, area_name
+               FROM upaya_cached_locations
+               WHERE location_id = ?
+               ORDER BY CASE WHEN LOWER(area_name) = LOWER(location_name) THEN 0 ELSE 1 END, area_id ASC
+               LIMIT 1`
+            )
+            .bind(requestedDestLocId)
+            .first()
+            .catch(() => null);
+        }
+
+        // 2. Fallback: match exact destination_branch_name in upaya_cached_locations (handles stale browser tabs)
+        if (!repaired && requestedDestName) {
+          const normReq = cleanName(requestedDestName);
+          repaired = await db
+            .prepare(
+              `SELECT area_id, location_id, location_name, area_name
+               FROM upaya_cached_locations
+               WHERE LOWER(location_name) = LOWER(?) OR LOWER(location_name) = LOWER(?)
+               ORDER BY CASE WHEN LOWER(area_name) = LOWER(location_name) THEN 0 ELSE 1 END, area_id ASC
+               LIMIT 1`
+            )
+            .bind(requestedDestName, normReq)
+            .first()
+            .catch(() => null);
+        }
+
+        if (repaired && repaired.area_id) {
+          console.warn(
+            `[Upaya Destination Guard] Corrected mismatched area_id ${resolvedAreaId} -> ${repaired.area_id} (${repaired.location_name}, loc #${repaired.location_id}) for requested "${requestedDestName || requestedDestLocId}".`
+          );
+          resolvedAreaId = Number(repaired.area_id);
+        } else if (!areaRow) {
+          throw new Error(
+            `Order #${i + 1}: Invalid Upaya destination branch "${requestedDestName || requestedDestLocId}" (area_id=${resolvedAreaId}). Please refresh Upaya Branches and re-select the destination branch.`
+          );
+        }
+      }
+    }
+
+    if (!resolvedAreaId) {
+      throw new Error(`Order #${i + 1}: Unable to resolve a valid Upaya destination area_id.`);
     }
 
     const rawRef = String(o.order_reference_id || o.tracking_number || `RTC_${Date.now()}_${i}`)
@@ -1452,7 +1533,7 @@ export async function dispatchOrdersToUpaya(db, rawOrders) {
       receiver_alternate_number: o.receiver_alternate_number ? String(o.receiver_alternate_number).trim() : undefined,
       receiver_address: String(o.receiver_address).trim().substring(0, 100),
       receiver_landmark: o.receiver_landmark ? String(o.receiver_landmark).trim().substring(0, 250) : undefined,
-      area_id: Number(o.area_id),
+      area_id: resolvedAreaId,
       service_type_id: Number(o.service_type_id || config.defaultServiceTypeId || 3),
       product_category_id: Number(o.product_category_id || 1),
       product_description: o.product_description ? String(o.product_description).substring(0, 2500) : undefined,

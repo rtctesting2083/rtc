@@ -58,6 +58,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
   const [allHubs, setAllHubs] = useState([]);
   const [filteredHubs, setFilteredHubs] = useState([]);
   const [selectedHub, setSelectedHub] = useState(null);
+  const [destAutoMatchedFuzzy, setDestAutoMatchedFuzzy] = useState(false);
   const [isSearchingHub, setIsSearchingHub] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const hubSearchRef = useRef(null);
@@ -110,23 +111,48 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
           .trim();
 
       const findMatchingUpayaBranch = (candidates) => {
-        for (const cand of candidates) {
-          const lowerCand = String(cand || '').trim().toLowerCase();
-          if (!lowerCand) continue;
-          const exact = branches.find((h) => {
-            const b = (h.branch_name || h.hub_name || '').toLowerCase();
-            return b && (b === lowerCand || b.includes(lowerCand) || lowerCand.includes(b));
+        const cleanList = candidates
+          .map((c) => String(c || '').trim().toLowerCase())
+          .filter(Boolean);
+
+        // Pass 1: Strict exact branch_name match across all candidates first
+        for (const lowerCand of cleanList) {
+          const exactBranch = branches.find(
+            (h) => (h.branch_name || h.hub_name || '').trim().toLowerCase() === lowerCand
+          );
+          if (exactBranch) return { hub: exactBranch, isExact: true };
+        }
+
+        // Pass 2: Strict exact area_name match
+        for (const lowerCand of cleanList) {
+          const exactArea = branches.find(
+            (h) => (h.area_name || '').trim().toLowerCase() === lowerCand
+          );
+          if (exactArea) return { hub: exactArea, isExact: true };
+        }
+
+        // Pass 3: Word-boundary / phrase match in branch_name (only for >= 4 char tokens)
+        for (const lowerCand of cleanList) {
+          if (lowerCand.length < 4) continue;
+          const partialBranch = branches.find((h) => {
+            const b = (h.branch_name || h.hub_name || '').trim().toLowerCase();
+            return b.length >= 4 && (b.includes(lowerCand) || lowerCand.includes(b));
           });
-          if (exact) return exact;
+          if (partialBranch) return { hub: partialBranch, isExact: false };
+        }
+
+        // Pass 4: Fallback to parent_hub / area_name substring match
+        for (const lowerCand of cleanList) {
+          if (lowerCand.length < 4) continue;
           const fuzzy = branches.find((h) => {
-            const hubClean = (h.parent_hub || h.hub_name || '').toLowerCase().replace(/ hub/g, '').trim();
-            const areaClean = (h.area_name || '').toLowerCase();
+            const hubClean = (h.parent_hub || h.hub_name || '').toLowerCase().replace(/\bhub\b/g, '').trim();
+            const areaClean = (h.area_name || '').toLowerCase().trim();
             return (
-              (hubClean && (lowerCand.includes(hubClean) || hubClean.includes(lowerCand))) ||
-              (areaClean && (lowerCand.includes(areaClean) || areaClean.includes(lowerCand)))
+              (hubClean.length >= 4 && (lowerCand.includes(hubClean) || hubClean.includes(lowerCand))) ||
+              (areaClean.length >= 4 && (lowerCand.includes(areaClean) || areaClean.includes(lowerCand)))
             );
           });
-          if (fuzzy) return fuzzy;
+          if (fuzzy) return { hub: fuzzy, isExact: false };
         }
         return null;
       };
@@ -143,7 +169,8 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
           String(shipment?.pickup_address || '').trim(),
           'Butwal',
         ].filter(Boolean);
-        const matchedSender = findMatchingUpayaBranch(senderCandidates);
+        const matchedSenderRes = findMatchingUpayaBranch(senderCandidates);
+        const matchedSender = matchedSenderRes?.hub || null;
         if (matchedSender) {
           setSelectedSenderHub(matchedSender);
           setSenderSearch(matchedSender.branch_name || matchedSender.hub_name);
@@ -157,9 +184,11 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
           String(shipment?.dest_branch_district || destBranchObj?.district || '').trim(),
           String(shipment?.delivery_address || shipment?.receiver_address || shipment?.delivery_branch || '').trim(),
         ].filter(Boolean);
-        const matchedDest = findMatchingUpayaBranch(destCandidates);
+        const matchedDestRes = findMatchingUpayaBranch(destCandidates);
+        const matchedDest = matchedDestRes?.hub || null;
         if (matchedDest) {
           setSelectedHub(matchedDest);
+          setDestAutoMatchedFuzzy(!matchedDestRes.isExact);
           setHubSearch(matchedDest.branch_name || matchedDest.hub_name);
           handleEstimateRate(matchedDest.location_id, matchedSender || null);
         }
@@ -271,6 +300,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
 
   const handleSelectHub = (hub) => {
     setSelectedHub(hub);
+    setDestAutoMatchedFuzzy(false);
     setHubSearch(hub.branch_name || hub.hub_name);
     setDropdownOpen(false);
     handleEstimateRate(hub.location_id);
@@ -278,6 +308,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
 
   const handleClearHub = () => {
     setSelectedHub(null);
+    setDestAutoMatchedFuzzy(false);
     setHubSearch('');
     setEstimatedRate(null);
     setFilteredHubs(allHubs);
@@ -374,6 +405,8 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
       receiver_address: receiverAddress.trim(),
       receiver_landmark: receiverLandmark.trim() || undefined,
       area_id: selectedHub.area_id,
+      destination_location_id: selectedHub.location_id,
+      destination_branch_name: selectedHub.branch_name || selectedHub.hub_name,
       sender_location_id: selectedSenderHub.location_id,
       sender_area_id: selectedSenderHub.area_id,
       sender_branch_name: selectedSenderHub.branch_name || selectedSenderHub.hub_name,
@@ -763,7 +796,7 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
               <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
               <input
                 type="text"
-                placeholder="Search and select from all 906 destination branches of Upaya (e.g., Arjundhara, Biratnagar, Pokhara, Kathmandu Central, Urlabari, SUNJHODA)..."
+                placeholder="Search and select from all Upaya destination branches (e.g., Kathmandu, Bhaktapur, Lalitpur, Pokhara, Biratnagar, Tulsipur)..."
                 value={hubSearch}
                 onChange={(e) => handleHubSearchChange(e.target.value)}
                 onFocus={() => {
@@ -808,7 +841,37 @@ export function UpayaHandoverModal({ shipment, onClose, onSuccess }) {
               </div>
             </div>
 
-            {/* Dropdown with all 906 Upaya Destination Branches */}
+            {selectedHub && (
+              <div
+                style={{
+                  marginTop: '6px',
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  fontSize: '11.5px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                  background: destAutoMatchedFuzzy ? '#fffbeb' : '#f0fdf4',
+                  border: destAutoMatchedFuzzy ? '1px solid #fde68a' : '1px solid #bbf7d0',
+                  color: destAutoMatchedFuzzy ? '#92400e' : '#166534',
+                }}
+              >
+                <span>
+                  {destAutoMatchedFuzzy ? 'Auto-matched (please verify): ' : 'Verified Upaya Destination: '}
+                  <strong>{selectedHub.branch_name || selectedHub.hub_name}</strong>
+                  {selectedHub.parent_hub && selectedHub.parent_hub.toLowerCase() !== (selectedHub.branch_name || '').toLowerCase()
+                    ? ` · Hub: ${selectedHub.parent_hub}`
+                    : ''}
+                </span>
+                <span style={{ fontFamily: 'monospace', fontSize: '11px', opacity: 0.85 }}>
+                  Branch #{selectedHub.location_id} · Area #{selectedHub.area_id}
+                </span>
+              </div>
+            )}
+
+            {/* Dropdown with all Upaya Destination Branches */}
             {dropdownOpen && (
               <div
                 style={{
