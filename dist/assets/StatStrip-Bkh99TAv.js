@@ -1,0 +1,1 @@
+import{j as a}from"./vendor-react-pHS8ZDsC.js";function i({stats:l}){return!l||l.length===0?null:a.jsx("div",{className:"stat-strip",children:l.map((e,n)=>a.jsxs("div",{className:"stat",children:[a.jsx("div",{className:`num ${e.accent?"accent":""} ${e.danger?"danger":""}`,children:e.value}),a.jsx("div",{className:"label",children:e.label})]},n))})}export{i as S};

@@ -1,8 +1,41 @@
 // Cloudflare Pages Functions API Handler
 // Automatically connected to D1 binding 'rtc'
 
+// Lightweight per-isolate TTL cache for slow-changing reference/master data.
+// Automatically invalidated on matching write requests (POST/PUT/PATCH/DELETE).
+const WORKER_TTL_CACHE = new Map();
+
+function getWorkerCache(key) {
+  const hit = WORKER_TTL_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    WORKER_TTL_CACHE.delete(key);
+    return null;
+  }
+  return hit.value;
+}
+
+function setWorkerCache(key, value, ttlMs = 45000) {
+  if (WORKER_TTL_CACHE.size > 120) {
+    const firstKey = WORKER_TTL_CACHE.keys().next().value;
+    if (firstKey !== undefined) WORKER_TTL_CACHE.delete(firstKey);
+  }
+  WORKER_TTL_CACHE.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function invalidateWorkerCache(prefix = '') {
+  if (!prefix) {
+    WORKER_TTL_CACHE.clear();
+    return;
+  }
+  for (const key of WORKER_TTL_CACHE.keys()) {
+    if (key.startsWith(prefix)) WORKER_TTL_CACHE.delete(key);
+  }
+}
+
 export async function onRequest(context) {
   const { request, env, params } = context;
+  const waitUntil = typeof context.waitUntil === 'function' ? context.waitUntil.bind(context) : null;
   const db = env.rtc || env.DB || env.DATABASE || env['my-db'] || env.d1;
 
   if (!db) {
@@ -19,6 +52,39 @@ export async function onRequest(context) {
   const path = url.pathname.replace(/^\/api\/?/, '');
   const method = request.method;
 
+  // Auto-invalidate per-isolate TTL caches on mutations so writes are always immediately consistent
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    if (path.startsWith('branches') || path.startsWith('hierarchy')) {
+      invalidateWorkerCache('branches:');
+    } else if (path.startsWith('riders') || path.startsWith('couriers')) {
+      invalidateWorkerCache('couriers:');
+    } else if (
+      path.startsWith('setting') ||
+      path.startsWith('system-theme') ||
+      path.startsWith('order-types') ||
+      path.startsWith('delivery-service-types') ||
+      path.startsWith('product-categories') ||
+      path.startsWith('exchange-reasons') ||
+      path.startsWith('return-reasons') ||
+      path.startsWith('delivery-charges') ||
+      path.startsWith('delivery-charge-settings') ||
+      path.startsWith('shipment-statuses') ||
+      path.startsWith('shipment-status-settings') ||
+      path.startsWith('landmarks') ||
+      path.startsWith('address-landmarks') ||
+      path.startsWith('coverage-areas') ||
+      path.startsWith('portal-menus') ||
+      path.startsWith('vendor-types') ||
+      path.startsWith('vendor-categories') ||
+      path.startsWith('company/roles') ||
+      path.startsWith('company-roles') ||
+      path.startsWith('company/users') ||
+      path.startsWith('company-users')
+    ) {
+      invalidateWorkerCache('bootstrap:');
+    }
+  }
+
   if (method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -31,6 +97,297 @@ export async function onRequest(context) {
   }
 
   try {
+    // 0. Consolidated Bootstrap Endpoint: GET /api/bootstrap?company_id=1
+    // Replaces 14 separate settings/reference round-trips on portal mount with 1 parallel D1 batch + 45s TTL cache
+    if (path === 'bootstrap' && method === 'GET') {
+      const cid = Number(url.searchParams.get('company_id') || 1);
+      const cacheKey = `bootstrap:${cid}`;
+      const forceFresh = url.searchParams.get('fresh') === '1';
+      if (!forceFresh) {
+        const cached = getWorkerCache(cacheKey);
+        if (cached) {
+          return jsonResponse(cached, 200, {
+            'Cache-Control': 'private, max-age=30, stale-while-revalidate=60',
+            'X-RTC-Cache': 'HIT',
+          });
+        }
+      }
+
+      const safeAll = (sql, ...binds) =>
+        db.prepare(sql).bind(...binds).all().then((r) => r?.results || []).catch(() => []);
+      const safeFirst = (sql, ...binds) =>
+        db.prepare(sql).bind(...binds).first().catch(() => null);
+
+      const [
+        themeRow,
+        compRow,
+        orderTypes,
+        deliveryServiceTypes,
+        productCategories,
+        exchangeReasons,
+        returnReasons,
+        deliverySettingsRow,
+        shippingZoneRows,
+        shipmentStatusRows,
+        landmarks,
+        portalMenus,
+        vendorTypes,
+        vendorCategories,
+        companyRolesRaw,
+        companyUsers,
+      ] = await Promise.all([
+        safeFirst('SELECT * FROM system_theme WHERE company_id = ?', cid),
+        safeFirst('SELECT id, name, theme_color, logo_url, phone FROM companies WHERE id = ?', cid),
+        safeAll('SELECT * FROM order_types WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT * FROM delivery_service_types WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT * FROM product_categories WHERE company_id = ? ORDER BY display_order ASC, id ASC', cid),
+        safeAll('SELECT * FROM exchange_reasons WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT * FROM return_reasons WHERE company_id = ? ORDER BY id ASC', cid),
+        safeFirst('SELECT * FROM delivery_charge_settings WHERE company_id = ?', cid),
+        safeAll('SELECT * FROM shipping_zones WHERE company_id = ? ORDER BY sort_order ASC, id ASC', cid),
+        safeAll('SELECT * FROM shipment_status_settings WHERE company_id = ? ORDER BY is_custom ASC, sort_order ASC, id ASC', cid),
+        safeAll('SELECT * FROM landmarks WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT * FROM portal_menu_settings WHERE company_id = ? ORDER BY portal ASC, display_order ASC, id ASC', cid),
+        safeAll('SELECT * FROM vendor_types WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT * FROM vendor_categories WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT id, company_id, name, permissions_json, is_system, created_at, updated_at FROM company_roles WHERE company_id = ? ORDER BY id ASC', cid),
+        safeAll('SELECT id, company_id, name, username, email, phone, role_id, role_name, avatar_url, active, created_at, updated_at FROM company_users WHERE company_id = ? ORDER BY id ASC', cid),
+      ]);
+
+      // Build theme payload
+      const theme = themeRow
+        ? {
+            ...themeRow,
+            helpline_number: themeRow.helpline_number || compRow?.phone || '9847060846',
+            helpline_label: themeRow.helpline_label || 'Helpline',
+          }
+        : compRow
+        ? {
+            company_id: cid,
+            theme_color: compRow.theme_color || '#dc2626',
+            logo_url: compRow.logo_url || null,
+            helpline_number: compRow.phone || '9847060846',
+            helpline_label: 'Helpline',
+          }
+        : null;
+
+      // Build delivery_charges payload identically to GET /api/delivery-charges
+      let deliveryCharges = null;
+      if (deliverySettingsRow && shippingZoneRows.length > 0) {
+        const formattedZones = shippingZoneRows.map((z) => {
+          let districts = [];
+          try { districts = JSON.parse(z.districts); } catch (e) {}
+          return {
+            id: z.zone_code,
+            db_id: z.id,
+            zone_code: z.zone_code,
+            name: z.name,
+            color: z.color || 'gray',
+            base: Number(z.base_rate),
+            extra_per_kg: Number(z.extra_per_kg),
+            suggested: z.suggested_range || '',
+            places: z.places || '',
+            districts,
+            is_default: z.is_default === 1,
+            sort_order: z.sort_order,
+          };
+        });
+
+        let volumeTiers = [{ min_shipments: 200, percent: 10 }];
+        try { volumeTiers = JSON.parse(deliverySettingsRow.volume_discounts_tiers); } catch (e) {}
+
+        let services = [
+          { id: 1, name: 'Standard', surcharge_percent: 0 },
+          { id: 2, name: 'Express', surcharge_percent: 30 },
+        ];
+        try { services = JSON.parse(deliverySettingsRow.services); } catch (e) {}
+
+        const activeTypes = deliveryServiceTypes.filter((st) => !st.status || st.status === 'active');
+        if (activeTypes.length > 0) {
+          services = activeTypes.map((st) => {
+            const match = (services || []).find((s) => s.id === st.id || s.name?.toLowerCase() === st.name?.toLowerCase());
+            let defSurcharge = 0;
+            if (/express/i.test(st.name || '')) defSurcharge = 30;
+            else if (/same\s*day/i.test(st.name || '')) defSurcharge = 50;
+            return {
+              id: st.id,
+              name: st.name,
+              code: st.code || '',
+              delivery_time: st.delivery_time || '',
+              surcharge_percent: match !== undefined && match.surcharge_percent !== undefined ? Number(match.surcharge_percent) : defSurcharge,
+            };
+          });
+        }
+
+        let pricingJsonParsed = {};
+        if (deliverySettingsRow.pricing_json) {
+          try { pricingJsonParsed = JSON.parse(deliverySettingsRow.pricing_json); } catch (e) {}
+        }
+        const isTaxEnabled = deliverySettingsRow.tax_enabled !== undefined
+          ? deliverySettingsRow.tax_enabled === 1
+          : (pricingJsonParsed?.tax?.enabled !== undefined
+            ? Boolean(pricingJsonParsed.tax.enabled)
+            : (pricingJsonParsed?.tax_enabled !== undefined ? Boolean(pricingJsonParsed.tax_enabled) : true));
+        const taxPercentVal = Number(deliverySettingsRow.tax_percent !== undefined ? deliverySettingsRow.tax_percent : 13);
+
+        const savedCategories = Array.isArray(pricingJsonParsed?.categories) ? pricingJsonParsed.categories : [];
+        let categories = savedCategories;
+        const activeCats = productCategories.filter((c) => !c.status || c.status === 'active' || c.is_active === 1);
+        if (activeCats.length > 0) {
+          categories = activeCats.map((cat) => {
+            const match = savedCategories.find((c) => c.id === cat.id || (c.name_en || c.name)?.toLowerCase() === (cat.name_en || cat.name)?.toLowerCase() || (c.code && cat.code && c.code === cat.code));
+            return {
+              id: cat.id,
+              name: cat.name_en || cat.name || '',
+              name_en: cat.name_en || cat.name || '',
+              name_np: cat.name_np || '',
+              code: cat.code || '',
+              description: cat.description || '',
+              requires_fragile_handling: Boolean(cat.requires_fragile_handling),
+              surcharge_percent: match !== undefined && match.surcharge_percent !== undefined ? Number(match.surcharge_percent) : 0,
+              handling_fee_npr: match !== undefined && match.handling_fee_npr !== undefined ? Number(match.handling_fee_npr) : 0,
+            };
+          });
+        }
+
+        const pricing = {
+          first_weight_kg: Number(deliverySettingsRow.first_weight_kg) || 2,
+          default_zone: deliverySettingsRow.default_zone || 'C',
+          zones: formattedZones,
+          volumetric: {
+            enabled: deliverySettingsRow.volumetric_enabled === 1,
+            divisor: Number(deliverySettingsRow.volumetric_divisor) || 5000,
+          },
+          services,
+          categories,
+          cod: {
+            enabled: deliverySettingsRow.cod_enabled === 1,
+            percent: Number(deliverySettingsRow.cod_percent) || 1.5,
+            minimum: Number(deliverySettingsRow.cod_minimum) || 30,
+          },
+          fragile: {
+            enabled: deliverySettingsRow.fragile_enabled === 1,
+            fee: Number(deliverySettingsRow.fragile_fee) || 50,
+          },
+          insurance: {
+            enabled: deliverySettingsRow.insurance_enabled === 1,
+            threshold: Number(deliverySettingsRow.insurance_threshold) || 20000,
+            percent: Number(deliverySettingsRow.insurance_percent) || 0.5,
+          },
+          volume_discounts: {
+            enabled: deliverySettingsRow.volume_discounts_enabled === 1,
+            tiers: volumeTiers,
+          },
+          tax: { enabled: isTaxEnabled, percent: taxPercentVal },
+          tax_enabled: isTaxEnabled,
+          tax_percent: taxPercentVal,
+        };
+
+        deliveryCharges = {
+          company_id: cid,
+          base_fee: formattedZones[0]?.base || 120,
+          per_km_fee: 15,
+          per_kg_fee: formattedZones[0]?.extra_per_kg || 60,
+          express_multiplier: 1 + (Number(services.find((s) => s.name === 'Express')?.surcharge_percent) || 30) / 100,
+          tax_enabled: pricing.tax_enabled,
+          tax_percent: pricing.tax_percent,
+          tax: pricing.tax,
+          pricing,
+          zones: formattedZones,
+          services,
+          categories,
+          settings: deliverySettingsRow,
+        };
+      }
+
+      // Build shipment_statuses payload identically to GET /api/shipment-statuses
+      const coreMap = {};
+      const customList = [];
+      for (const row of shipmentStatusRows) {
+        if (row.is_custom === 1) {
+          customList.push({
+            id: row.id,
+            key: row.status_key,
+            label: row.label,
+            color: row.color,
+            bg_color: row.bg_color,
+            fg_color: row.fg_color,
+            is_active: row.is_active === 1,
+            sort_order: row.sort_order,
+            description: row.description || '',
+          });
+        } else {
+          coreMap[row.status_key] = {
+            id: row.id,
+            key: row.status_key,
+            label: row.label,
+            color: row.color,
+            bg_color: row.bg_color,
+            fg_color: row.fg_color,
+            is_active: row.is_active === 1,
+            sort_order: row.sort_order,
+          };
+        }
+      }
+
+      // Build company_roles identically to GET /api/company/roles
+      const companyRoles = companyRolesRaw.map((r) => {
+        let perms = [];
+        try {
+          if (typeof r.permissions_json === 'string') {
+            const cleaned = r.permissions_json.replace(/\\\\/g, '"').replace(/\\/g, '"');
+            perms = JSON.parse(cleaned);
+          } else if (Array.isArray(r.permissions_json)) {
+            perms = r.permissions_json;
+          }
+        } catch (e) {
+          try { perms = JSON.parse(r.permissions_json); } catch (e2) { perms = []; }
+        }
+        return {
+          id: Number(r.id),
+          company_id: Number(r.company_id),
+          name: r.name,
+          permissions: Array.isArray(perms) ? perms : [],
+          is_system: Number(r.is_system) === 1,
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+        };
+      });
+
+      const payload = {
+        success: true,
+        company_id: cid,
+        theme,
+        order_types: orderTypes,
+        delivery_service_types: deliveryServiceTypes,
+        product_categories: productCategories,
+        exchange_reasons: exchangeReasons,
+        return_reasons: returnReasons,
+        delivery_charges: deliveryCharges,
+        shipment_statuses: shipmentStatusRows.length > 0
+          ? {
+              success: true,
+              company_id: cid,
+              statuses: shipmentStatusRows,
+              core_statuses: coreMap,
+              custom_statuses: customList,
+            }
+          : null,
+        landmarks,
+        portal_menus: portalMenus,
+        vendor_types: vendorTypes,
+        vendor_categories: vendorCategories,
+        company_roles: companyRoles,
+        company_users: companyUsers,
+      };
+
+      setWorkerCache(cacheKey, payload, 45000);
+      return jsonResponse(payload, 200, {
+        'Cache-Control': 'private, max-age=30, stale-while-revalidate=60',
+        'X-RTC-Cache': 'MISS',
+      });
+    }
+
     // Helper to generate next sequential tracking number: RTC-YYYYMMDD-COUNT
     // Note: Counter (Sequential count) has no relation with Current AD Date, so 1 to continue always
     async function getNextTrackingNumber(dbInstance, companyId) {
@@ -4564,11 +4921,29 @@ export async function onRequest(context) {
     if (path === 'setting' || path === 'settings') {
       const companyId = url.searchParams.get('company_id') || 1;
 
-      // GET: Read settings from D1
+      // GET: Read settings from D1 (gracefully returns empty defaults if legacy 'setting' table is absent)
       if (method === 'GET') {
-        const row = await db.prepare('SELECT * FROM setting WHERE company_id = ?').bind(Number(companyId)).first();
+        const row = await db
+          .prepare('SELECT * FROM setting WHERE company_id = ?')
+          .bind(Number(companyId))
+          .first()
+          .catch(() => null);
         if (!row) {
-          return jsonResponse({ error: 'Settings not found for company' }, 404);
+          return jsonResponse({
+            company_id: Number(companyId),
+            order_types: [],
+            delivery_service_types: [],
+            product_categories: [],
+            landmarks: [],
+            delivery_charges: {},
+            shipment_statuses: {},
+            custom_statuses: [],
+            roles: [],
+            users: [],
+            updated_at: null,
+          }, 200, {
+            'Cache-Control': 'private, max-age=30, stale-while-revalidate=60',
+          });
         }
 
         const parseJson = (str, fallback) => {
@@ -7172,6 +7547,18 @@ export async function onRequest(context) {
 
       // GET /api/branches?company_id=1
       if (method === 'GET') {
+        const branchCacheKey = `branches:${Number(companyId)}`;
+        const forceFresh = url.searchParams.get('fresh') === '1';
+        if (!forceFresh) {
+          const cachedBranches = getWorkerCache(branchCacheKey);
+          if (cachedBranches) {
+            return jsonResponse(cachedBranches, 200, {
+              'Cache-Control': 'private, max-age=30, stale-while-revalidate=120',
+              'X-RTC-Cache': 'HIT',
+            });
+          }
+        }
+
         const { results } = await db
           .prepare('SELECT * FROM branches WHERE company_id = ? ORDER BY id ASC')
           .bind(Number(companyId))
@@ -7274,11 +7661,11 @@ export async function onRequest(context) {
             account_number: b.account_number || bankDetails.account_number || '',
             account_holder_name: b.account_holder_name || bankDetails.account_holder_name || '',
             documents,
-            doc_citizenship: b.doc_citizenship || (typeof documents.citizenship === 'string' ? documents.citizenship : documents.citizenship?.file) || null,
-            doc_vat_pan: b.doc_vat_pan || (typeof documents.vat_pan === 'string' ? documents.vat_pan : documents.vat_pan?.file) || null,
-            doc_registration: b.doc_registration || (typeof documents.registration === 'string' ? documents.registration : documents.registration?.file) || null,
-            doc_kyc: b.doc_kyc || (typeof documents.kyc === 'string' ? documents.kyc : documents.kyc?.file) || null,
-            doc_agreement: b.doc_agreement || (typeof documents.agreement === 'string' ? documents.agreement : documents.agreement?.file) || null,
+            doc_citizenship: null,
+            doc_vat_pan: null,
+            doc_registration: null,
+            doc_kyc: null,
+            doc_agreement: null,
             status: b.status || 'active',
             verified: b.verification_status === 'rejected' ? false : (b.verified === 1 || b.verified === true || b.verified === 'true' || b.verification_status === 'verified' || b.status !== 'inactive'),
             verification_status: b.verification_status === 'rejected' ? 'rejected' : 'verified',
@@ -7287,7 +7674,11 @@ export async function onRequest(context) {
           };
         });
 
-        return jsonResponse(formatted);
+        setWorkerCache(branchCacheKey, formatted, 60000);
+        return jsonResponse(formatted, 200, {
+          'Cache-Control': 'private, max-age=30, stale-while-revalidate=120',
+          'X-RTC-Cache': 'MISS',
+        });
       }
 
       // POST /api/branches (Create or Update branch)
@@ -7936,6 +8327,18 @@ export async function onRequest(context) {
 
       // GET /api/riders?company_id=1&branch_id=1
       if (method === 'GET') {
+        const courierCacheKey = `couriers:${Number(companyId)}:${branchId || 'all'}`;
+        const forceFresh = url.searchParams.get('fresh') === '1';
+        if (!forceFresh) {
+          const cachedRiders = getWorkerCache(courierCacheKey);
+          if (cachedRiders) {
+            return jsonResponse(cachedRiders, 200, {
+              'Cache-Control': 'private, max-age=20, stale-while-revalidate=60',
+              'X-RTC-Cache': 'HIT',
+            });
+          }
+        }
+
         let query = 'SELECT * FROM riders WHERE company_id = ?';
         const params = [Number(companyId)];
         if (branchId) {
@@ -7986,7 +8389,11 @@ export async function onRequest(context) {
           };
         });
 
-        return jsonResponse(formatted);
+        setWorkerCache(courierCacheKey, formatted, 45000);
+        return jsonResponse(formatted, 200, {
+          'Cache-Control': 'private, max-age=20, stale-while-revalidate=60',
+          'X-RTC-Cache': 'MISS',
+        });
       }
 
       // POST /api/riders (Create or Update rider)
@@ -9784,6 +10191,8 @@ export async function onRequest(context) {
             const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
               isSingleLookup: Boolean(trackingNumber),
               stripThirdParty: false,
+              waitUntil,
+              forceLive: url.searchParams.get('refresh_live') === '1',
             });
             return jsonResponse(enriched);
           } catch (upayaErr) {
@@ -11130,6 +11539,8 @@ export async function onRequest(context) {
             const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
               isSingleLookup: Boolean(trackingNumber),
               stripThirdParty: true,
+              waitUntil,
+              forceLive: url.searchParams.get('refresh_live') === '1',
             });
             return jsonResponse(enriched);
           } catch (upayaErr) {
@@ -16705,13 +17116,14 @@ export async function onRequest(context) {
     }
   }
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      ...extraHeaders,
     },
   });
 }

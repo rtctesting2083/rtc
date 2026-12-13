@@ -119,7 +119,7 @@ export function CompanyLayout() {
     document.addEventListener('visibilitychange', handleVisibility);
     const timer = setInterval(() => {
       if (!document.hidden) fetchUnread();
-    }, 8000);
+    }, 20000);
     return () => {
       mounted = false;
       clearInterval(timer);

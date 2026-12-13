@@ -86,58 +86,66 @@ function parseJsonSafe(str, fallback = null) {
   }
 }
 
+let _inspectionSchemaReady = false;
+let _lastLegacyBackfillMs = 0;
+
 /**
  * Ensures shipment_comments & shipment_tracking_events exist and backfills any new legacy order_comments.
+ * Memoized per isolate to avoid running DDL on every request; legacy backfill throttled to 30s.
  */
 export async function ensureShipmentInspectionSchema(db) {
   try {
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS shipment_comments (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          company_id INTEGER NOT NULL DEFAULT 1,
-          shipment_id TEXT NOT NULL,
-          tracking_code TEXT,
-          author_role TEXT NOT NULL DEFAULT 'ADMIN',
-          author_id TEXT,
-          author_name TEXT NOT NULL,
-          visibility TEXT NOT NULL DEFAULT 'SHARED_PORTAL',
-          comment_type TEXT NOT NULL DEFAULT 'GENERAL',
-          message TEXT NOT NULL,
-          is_pinned INTEGER NOT NULL DEFAULT 0,
-          is_resolved INTEGER NOT NULL DEFAULT 0,
-          resolved_by TEXT,
-          resolved_at TEXT,
-          is_deleted INTEGER NOT NULL DEFAULT 0,
-          deleted_by TEXT,
-          deleted_at TEXT,
-          synced_to_3pl INTEGER NOT NULL DEFAULT 0,
-          external_source TEXT,
-          legacy_order_comment_id INTEGER UNIQUE,
-          created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          updated_at TEXT
-        )`
-      )
-      .run();
+    if (!_inspectionSchemaReady) {
+      await db.batch([
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS shipment_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL DEFAULT 1,
+            shipment_id TEXT NOT NULL,
+            tracking_code TEXT,
+            author_role TEXT NOT NULL DEFAULT 'ADMIN',
+            author_id TEXT,
+            author_name TEXT NOT NULL,
+            visibility TEXT NOT NULL DEFAULT 'SHARED_PORTAL',
+            comment_type TEXT NOT NULL DEFAULT 'GENERAL',
+            message TEXT NOT NULL,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            is_resolved INTEGER NOT NULL DEFAULT 0,
+            resolved_by TEXT,
+            resolved_at TEXT,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
+            deleted_by TEXT,
+            deleted_at TEXT,
+            synced_to_3pl INTEGER NOT NULL DEFAULT 0,
+            external_source TEXT,
+            legacy_order_comment_id INTEGER UNIQUE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT
+          )`
+        ),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS shipment_tracking_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL DEFAULT 1,
+            shipment_id TEXT NOT NULL,
+            tracking_code TEXT,
+            status_code TEXT NOT NULL,
+            status_label TEXT NOT NULL,
+            hub_or_location TEXT,
+            actor_name TEXT,
+            remarks TEXT,
+            source TEXT NOT NULL DEFAULT 'INTERNAL',
+            event_time TEXT NOT NULL DEFAULT (datetime('now')),
+            event_fingerprint TEXT UNIQUE
+          )`
+        ),
+      ]);
+      _inspectionSchemaReady = true;
+    }
 
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS shipment_tracking_events (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          company_id INTEGER NOT NULL DEFAULT 1,
-          shipment_id TEXT NOT NULL,
-          tracking_code TEXT,
-          status_code TEXT NOT NULL,
-          status_label TEXT NOT NULL,
-          hub_or_location TEXT,
-          actor_name TEXT,
-          remarks TEXT,
-          source TEXT NOT NULL DEFAULT 'INTERNAL',
-          event_time TEXT NOT NULL DEFAULT (datetime('now')),
-          event_fingerprint TEXT UNIQUE
-        )`
-      )
-      .run();
+    const nowMs = Date.now();
+    if (nowMs - _lastLegacyBackfillMs < 30000) return;
+    _lastLegacyBackfillMs = nowMs;
 
     // Non-destructive sync of any new rows written to legacy order_comments (e.g. from Vendor/Branch/Upaya)
     await db

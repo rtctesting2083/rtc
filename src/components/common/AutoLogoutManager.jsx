@@ -100,8 +100,12 @@ export function AutoLogoutManager() {
   useEffect(() => {
     if (session) {
       fetchSecuritySettings();
-      // Heartbeat interval to check remote force-logout status every 12 seconds
-      const pollTimer = setInterval(fetchSecuritySettings, 12000);
+      // Visibility-aware heartbeat to check remote force-logout status every 45s while tab is visible
+      const pollTimer = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) {
+          fetchSecuritySettings();
+        }
+      }, 45000);
       const handleFocus = () => fetchSecuritySettings();
       window.addEventListener('focus', handleFocus);
 

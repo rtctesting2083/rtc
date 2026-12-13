@@ -54,22 +54,6 @@ export function CompanyProvider({ children }) {
     }
   }, [d1Theme?.theme_color, company?.theme_color]);
 
-  // Fetch live system theme directly from Cloudflare D1 table 'system_theme'
-  useEffect(() => {
-    if (companyId) {
-      d1Api.getSystemTheme(companyId).then((res) => {
-        if (res && res.theme) {
-          setD1Theme(res.theme);
-          if (res.theme.theme_color) {
-            applyGlobalThemeColor(res.theme.theme_color);
-          }
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 system_theme:', err);
-      });
-    }
-  }, [companyId]);
-
   const updateCompanyTheme = useCallback(async ({ theme_color, logo_url, preset_name, logo_extracted_color, helpline_number, helpline_label }) => {
     if (!companyId) return null;
     const updates = {};
@@ -103,436 +87,247 @@ export function CompanyProvider({ children }) {
     });
   }, [companyId]);
 
-  // Reload or switch company when session changes, and fetch live settings from D1
+  // Reload or switch company when session changes, and hydrate live data from Cloudflare D1
   useEffect(() => {
-    if (companyId) {
-      // 1. Immediate optimistic load from local storage
-      const local = loadCompanyState(companyId);
-      setData(local);
-
-      // 2. Hydrate fresh settings from Cloudflare remote D1 table 'setting'
-      d1Api.getSettings(companyId).then((res) => {
-        if (res && !res.error) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const merged = {
-              ...prev,
-              orderTypes: Array.isArray(res.order_types) && res.order_types.length > 0 ? res.order_types : prev.orderTypes,
-              deliveryServiceTypes: Array.isArray(res.delivery_service_types) && res.delivery_service_types.length > 0 ? res.delivery_service_types : prev.deliveryServiceTypes,
-              productCategories: Array.isArray(res.product_categories) && res.product_categories.length > 0 ? res.product_categories : prev.productCategories,
-              landmarks: Array.isArray(res.landmarks) ? res.landmarks : prev.landmarks,
-              deliveryChargeSettings: res.delivery_charges && Object.keys(res.delivery_charges).length > 0 ? res.delivery_charges : prev.deliveryChargeSettings,
-              shipmentStatusSettings: res.shipment_statuses && Object.keys(res.shipment_statuses).length > 0 ? res.shipment_statuses : prev.shipmentStatusSettings,
-              customShipmentStatuses: Array.isArray(res.custom_statuses) ? res.custom_statuses : prev.customShipmentStatuses,
-              roles: Array.isArray(res.roles) && res.roles.length > 0 ? res.roles : prev.roles,
-              users: Array.isArray(res.users) ? res.users : prev.users,
-            };
-            saveCompanyState(companyId, merged);
-            return merged;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 settings:', err);
-      });
-
-      // 2b. Hydrate dedicated order types from Cloudflare remote D1 table 'order_types'
-      d1Api.getOrderTypes(companyId).then((remoteOrderTypes) => {
-        if (Array.isArray(remoteOrderTypes) && remoteOrderTypes.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const maxOrderTypeId = Math.max(...remoteOrderTypes.map((ot) => Number(ot.id) || 1), prev.nextId?.orderType || 1);
-            const updated = {
-              ...prev,
-              orderTypes: remoteOrderTypes,
-              nextId: {
-                ...prev.nextId,
-                orderType: maxOrderTypeId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 order_types:', err);
-      });
-
-      // 2c. Hydrate dedicated delivery service types from Cloudflare remote D1 table 'delivery_service_types'
-      d1Api.getDeliveryServiceTypes(companyId).then((remoteTypes) => {
-        if (Array.isArray(remoteTypes) && remoteTypes.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const maxId = Math.max(...remoteTypes.map((st) => Number(st.id) || 1), prev.nextId?.deliveryServiceType || 1);
-            const updated = {
-              ...prev,
-              deliveryServiceTypes: remoteTypes,
-              nextId: {
-                ...prev.nextId,
-                deliveryServiceType: maxId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 delivery_service_types:', err);
-      });
-
-      // 2d. Hydrate dedicated product categories from Cloudflare remote D1 table 'product_categories'
-      d1Api.getProductCategories(companyId).then((remoteCategories) => {
-        if (Array.isArray(remoteCategories) && remoteCategories.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const maxId = Math.max(...remoteCategories.map((c) => Number(c.id) || 1), prev.nextId?.productCategory || 1);
-            const updated = {
-              ...prev,
-              productCategories: remoteCategories,
-              nextId: {
-                ...prev.nextId,
-                productCategory: maxId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 product_categories:', err);
-      });
-
-      // 2d2. Hydrate dedicated exchange reasons from Cloudflare remote D1 table 'exchange_reasons'
-      d1Api.getExchangeReasons(companyId).then((remoteExchangeReasons) => {
-        if (Array.isArray(remoteExchangeReasons) && remoteExchangeReasons.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              exchangeReasons: remoteExchangeReasons,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 exchange_reasons:', err);
-      });
-
-      // 2d3. Hydrate dedicated return reasons from Cloudflare remote D1 table 'return_reasons'
-      d1Api.getReturnReasons(companyId).then((remoteReturnReasons) => {
-        if (Array.isArray(remoteReturnReasons) && remoteReturnReasons.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              returnReasons: remoteReturnReasons,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 return_reasons:', err);
-      });
-
-      // 2e. Hydrate dedicated delivery charges & shipping zones from Cloudflare remote D1 tables 'delivery_charge_settings' and 'shipping_zones'
-      d1Api.getDeliveryCharges(companyId).then((remoteDeliveryCharges) => {
-        if (remoteDeliveryCharges && !remoteDeliveryCharges.error) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              deliveryChargeSettings: remoteDeliveryCharges,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 delivery_charges:', err);
-      });
-
-      // 2e2. Hydrate dedicated shipment status settings from Cloudflare remote D1 table 'shipment_status_settings'
-      d1Api.getShipmentStatuses(companyId).then((remoteStatusData) => {
-        if (remoteStatusData && remoteStatusData.success) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              shipmentStatusSettings: remoteStatusData.core_statuses && Object.keys(remoteStatusData.core_statuses).length > 0
-                ? remoteStatusData.core_statuses
-                : prev.shipmentStatusSettings,
-              customShipmentStatuses: Array.isArray(remoteStatusData.custom_statuses)
-                ? remoteStatusData.custom_statuses
-                : prev.customShipmentStatuses,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 shipment_status_settings:', err);
-      });
-
-      // 2e3. Hydrate live address/landmark settings from Cloudflare remote D1 table 'landmarks'
-      d1Api.getLandmarks(companyId).then((remoteLandmarks) => {
-        if (Array.isArray(remoteLandmarks) && remoteLandmarks.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              landmarks: remoteLandmarks,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 landmarks:', err);
-      });
-
-      // 2e4. Hydrate portal menu settings from Cloudflare remote D1 table 'portal_menu_settings'
-      d1Api.getPortalMenus(companyId).then((remoteMenus) => {
-        if (Array.isArray(remoteMenus) && remoteMenus.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              portalMenus: remoteMenus,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 portal_menu_settings:', err);
-      });
-
-      // 2e5. Hydrate vendor types from Cloudflare remote D1 table 'vendor_types'
-      d1Api.getVendorTypes(companyId).then((remoteVendorTypes) => {
-        if (Array.isArray(remoteVendorTypes) && remoteVendorTypes.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              vendorTypes: remoteVendorTypes,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 vendor_types:', err);
-      });
-
-      // 2e6. Hydrate vendor categories from Cloudflare remote D1 table 'vendor_categories'
-      d1Api.getVendorCategories(companyId).then((remoteVendorCats) => {
-        if (Array.isArray(remoteVendorCats) && remoteVendorCats.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              vendorCategories: remoteVendorCats,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 vendor_categories:', err);
-      });
-
-      // 2f-1. Hydrate company roles from Cloudflare remote D1 table 'company_roles'
-      d1Api.getCompanyRoles(companyId).then((remoteRoles) => {
-        if (Array.isArray(remoteRoles) && remoteRoles.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              roles: remoteRoles.map((r) => ({
-                id: Number(r.id),
-                name: r.name,
-                permissions: Array.isArray(r.permissions) ? r.permissions : [],
-                is_system: Boolean(r.is_system),
-              })),
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 company_roles:', err);
-      });
-
-      // 2f. Hydrate staff users from Cloudflare remote D1 table 'company_users'
-      d1Api.getCompanyUsers(companyId).then((remoteUsers) => {
-        if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              users: remoteUsers.map((u) => ({
-                id: Number(u.id),
-                name: u.name,
-                username: u.username,
-                password: u.password,
-                role_id: Number(u.role_id) || 1,
-                role_name: u.role_name || 'Staff',
-                email: u.email || '',
-                phone: u.phone || '',
-                active: u.active !== 0 && u.active !== false,
-                avatar_url: u.avatar_url || '',
-              })),
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 company_users:', err);
-      });
-
-      // 3. Hydrate live branches from Cloudflare remote D1 table 'branches'
-      d1Api.getBranches(companyId).then((remoteBranches) => {
-        if (Array.isArray(remoteBranches) && remoteBranches.length > 0) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const formattedRemote = remoteBranches.map((b) => {
-              const district = b.district || b.address?.district;
-              const isLocal = b.branch_type === 'local_branch' || b.tier === 3 || (!b.branch_type && !b.tier);
-              if (isLocal && district && b.name && !b.name.includes('(')) {
-                return { ...b, name: `${b.name} ( ${district} )` };
-              }
-              return b;
-            });
-            const maxBranchId = Math.max(...formattedRemote.map((b) => Number(b.id) || 1), prev.nextId?.branch || 1);
-            const updated = {
-              ...prev,
-              branches: formattedRemote,
-              nextId: {
-                ...prev.nextId,
-                branch: maxBranchId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 branches:', err);
-      });
-
-      // 4. Hydrate live riders from Cloudflare remote D1 table 'riders'
-      d1Api.getRiders(companyId).then((remoteRiders) => {
-        if (Array.isArray(remoteRiders)) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const maxRiderId = remoteRiders.length > 0
-              ? Math.max(...remoteRiders.map((r) => Number(r.id) || 1), prev.nextId?.courier || 1)
-              : (prev.nextId?.courier || 1);
-            const updated = {
-              ...prev,
-              couriers: remoteRiders,
-              nextId: {
-                ...prev.nextId,
-                courier: maxRiderId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 riders:', err);
-      });
-
-      // 5. Hydrate live vendors from Cloudflare remote D1 table 'vendors'
-      d1Api.getVendors(companyId).then((remoteVendors) => {
-        if (Array.isArray(remoteVendors)) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const maxCustomerId = remoteVendors.length > 0
-              ? Math.max(...remoteVendors.map((v) => Number(v.id) || 1), prev.nextId?.customer || 1)
-              : (prev.nextId?.customer || 1);
-            const updated = {
-              ...prev,
-              customers: remoteVendors,
-              nextId: {
-                ...prev.nextId,
-                customer: maxCustomerId + 1,
-              },
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 vendors:', err);
-      });
-
-      // 6. Hydrate live shipments ONLY from Cloudflare remote D1 table 'shipments'
-      const hydrateLiveShipments = () => {
-        d1Api.getShipments(companyId).then((remoteShipments) => {
-          if (Array.isArray(remoteShipments)) {
-            setData((prev) => {
-              if (!prev) return prev;
-              const maxShipmentId = remoteShipments.length > 0
-                ? Math.max(...remoteShipments.map((s) => Number(s.id) || 1), prev.nextId?.shipment || 1)
-                : (prev.nextId?.shipment || 1);
-              const updated = {
-                ...prev,
-                shipments: remoteShipments,
-                nextId: {
-                  ...prev.nextId,
-                  shipment: maxShipmentId + 1,
-                },
-              };
-              saveCompanyState(companyId, updated);
-              return updated;
-            });
-          }
-        }).catch((err) => {
-          console.warn('Could not fetch D1 shipments:', err);
-        });
-      };
-      hydrateLiveShipments();
-
-      // 7. Hydrate live COD settlements from Cloudflare remote D1 table 'cod_settlements'
-      d1Api.getSettlements(companyId).then((remoteSettlements) => {
-        if (Array.isArray(remoteSettlements)) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              settlements: remoteSettlements,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 settlements:', err);
-      });
-
-      // 8. Hydrate live COD requests from Cloudflare remote D1 table 'cod_requests'
-      d1Api.getCodRequests(companyId).then((remoteCodReqs) => {
-        if (Array.isArray(remoteCodReqs)) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              codRequests: remoteCodReqs,
-            };
-            saveCompanyState(companyId, updated);
-            return updated;
-          });
-        }
-      }).catch((err) => {
-        console.warn('Could not fetch D1 cod_requests:', err);
-      });
-    } else {
+    if (!companyId) {
       setData(null);
+      return;
     }
+
+    let cancelled = false;
+
+    // 1. Immediate optimistic load from local storage so UI renders instantaneously
+    const local = loadCompanyState(companyId);
+    setData(local);
+
+    // 2. Consolidated Bootstrap call (replaces 15 separate settings/reference requests with 1 cached D1 batch)
+    d1Api.getBootstrap(companyId).then((boot) => {
+      if (cancelled || !boot || !boot.success) return;
+
+      if (boot.theme) {
+        setD1Theme(boot.theme);
+        if (boot.theme.theme_color) {
+          applyGlobalThemeColor(boot.theme.theme_color);
+        }
+      }
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextId = { ...(prev.nextId || {}) };
+        const patch = {};
+
+        if (Array.isArray(boot.order_types) && boot.order_types.length > 0) {
+          patch.orderTypes = boot.order_types;
+          nextId.orderType = Math.max(...boot.order_types.map((ot) => Number(ot.id) || 1), nextId.orderType || 1) + 1;
+        }
+        if (Array.isArray(boot.delivery_service_types) && boot.delivery_service_types.length > 0) {
+          patch.deliveryServiceTypes = boot.delivery_service_types;
+          nextId.deliveryServiceType = Math.max(...boot.delivery_service_types.map((st) => Number(st.id) || 1), nextId.deliveryServiceType || 1) + 1;
+        }
+        if (Array.isArray(boot.product_categories) && boot.product_categories.length > 0) {
+          patch.productCategories = boot.product_categories;
+          nextId.productCategory = Math.max(...boot.product_categories.map((c) => Number(c.id) || 1), nextId.productCategory || 1) + 1;
+        }
+        if (Array.isArray(boot.exchange_reasons) && boot.exchange_reasons.length > 0) {
+          patch.exchangeReasons = boot.exchange_reasons;
+        }
+        if (Array.isArray(boot.return_reasons) && boot.return_reasons.length > 0) {
+          patch.returnReasons = boot.return_reasons;
+        }
+        if (boot.delivery_charges && !boot.delivery_charges.error) {
+          patch.deliveryChargeSettings = boot.delivery_charges;
+        }
+        if (boot.shipment_statuses && boot.shipment_statuses.success) {
+          if (boot.shipment_statuses.core_statuses && Object.keys(boot.shipment_statuses.core_statuses).length > 0) {
+            patch.shipmentStatusSettings = boot.shipment_statuses.core_statuses;
+          }
+          if (Array.isArray(boot.shipment_statuses.custom_statuses)) {
+            patch.customShipmentStatuses = boot.shipment_statuses.custom_statuses;
+          }
+        }
+        if (Array.isArray(boot.landmarks) && boot.landmarks.length > 0) {
+          patch.landmarks = boot.landmarks;
+        }
+        if (Array.isArray(boot.portal_menus) && boot.portal_menus.length > 0) {
+          patch.portalMenus = boot.portal_menus;
+        }
+        if (Array.isArray(boot.vendor_types) && boot.vendor_types.length > 0) {
+          patch.vendorTypes = boot.vendor_types;
+        }
+        if (Array.isArray(boot.vendor_categories) && boot.vendor_categories.length > 0) {
+          patch.vendorCategories = boot.vendor_categories;
+        }
+        if (Array.isArray(boot.company_roles) && boot.company_roles.length > 0) {
+          patch.roles = boot.company_roles.map((r) => ({
+            id: Number(r.id),
+            name: r.name,
+            permissions: Array.isArray(r.permissions) ? r.permissions : [],
+            is_system: Boolean(r.is_system),
+          }));
+        }
+        if (Array.isArray(boot.company_users) && boot.company_users.length > 0) {
+          patch.users = boot.company_users.map((u) => ({
+            id: Number(u.id),
+            name: u.name,
+            username: u.username,
+            password: u.password,
+            role_id: Number(u.role_id) || 1,
+            role_name: u.role_name || 'Staff',
+            email: u.email || '',
+            phone: u.phone || '',
+            active: u.active !== 0 && u.active !== false,
+            avatar_url: u.avatar_url || '',
+          }));
+        }
+
+        const updated = { ...prev, ...patch, nextId };
+        saveCompanyState(companyId, updated);
+        return updated;
+      });
+    }).catch((err) => {
+      console.warn('Could not fetch D1 bootstrap payload:', err);
+    });
+
+    // 3. Hydrate live branches, riders, vendors, shipments, settlements & COD requests in parallel
+    d1Api.getBranches(companyId).then((remoteBranches) => {
+      if (cancelled) return;
+      if (Array.isArray(remoteBranches) && remoteBranches.length > 0) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const formattedRemote = remoteBranches.map((b) => {
+            const district = b.district || b.address?.district;
+            const isLocal = b.branch_type === 'local_branch' || b.tier === 3 || (!b.branch_type && !b.tier);
+            if (isLocal && district && b.name && !b.name.includes('(')) {
+              return { ...b, name: `${b.name} ( ${district} )` };
+            }
+            return b;
+          });
+          const maxBranchId = Math.max(...formattedRemote.map((b) => Number(b.id) || 1), prev.nextId?.branch || 1);
+          const updated = {
+            ...prev,
+            branches: formattedRemote,
+            nextId: {
+              ...prev.nextId,
+              branch: maxBranchId + 1,
+            },
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    }).catch((err) => {
+      console.warn('Could not fetch D1 branches:', err);
+    });
+
+    d1Api.getRiders(companyId).then((remoteRiders) => {
+      if (cancelled) return;
+      if (Array.isArray(remoteRiders)) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const maxRiderId = remoteRiders.length > 0
+            ? Math.max(...remoteRiders.map((r) => Number(r.id) || 1), prev.nextId?.courier || 1)
+            : (prev.nextId?.courier || 1);
+          const updated = {
+            ...prev,
+            couriers: remoteRiders,
+            nextId: {
+              ...prev.nextId,
+              courier: maxRiderId + 1,
+            },
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    }).catch((err) => {
+      console.warn('Could not fetch D1 riders:', err);
+    });
+
+    d1Api.getVendors(companyId).then((remoteVendors) => {
+      if (cancelled) return;
+      if (Array.isArray(remoteVendors)) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const maxCustomerId = remoteVendors.length > 0
+            ? Math.max(...remoteVendors.map((v) => Number(v.id) || 1), prev.nextId?.customer || 1)
+            : (prev.nextId?.customer || 1);
+          const updated = {
+            ...prev,
+            customers: remoteVendors,
+            nextId: {
+              ...prev.nextId,
+              customer: maxCustomerId + 1,
+            },
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    }).catch((err) => {
+      console.warn('Could not fetch D1 vendors:', err);
+    });
+
+    d1Api.getShipments(companyId).then((remoteShipments) => {
+      if (cancelled) return;
+      if (Array.isArray(remoteShipments)) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const maxShipmentId = remoteShipments.length > 0
+            ? Math.max(...remoteShipments.map((s) => Number(s.id) || 1), prev.nextId?.shipment || 1)
+            : (prev.nextId?.shipment || 1);
+          const updated = {
+            ...prev,
+            shipments: remoteShipments,
+            nextId: {
+              ...prev.nextId,
+              shipment: maxShipmentId + 1,
+            },
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    }).catch((err) => {
+      console.warn('Could not fetch D1 shipments:', err);
+    });
+
+    d1Api.getSettlements(companyId).then((remoteSettlements) => {
+      if (cancelled) return;
+      if (Array.isArray(remoteSettlements)) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const updated = {
+            ...prev,
+            settlements: remoteSettlements,
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    }).catch((err) => {
+      console.warn('Could not fetch D1 settlements:', err);
+    });
+
+    d1Api.getCodRequests(companyId).then((remoteCodReqs) => {
+      if (cancelled) return;
+      if (Array.isArray(remoteCodReqs)) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const updated = {
+            ...prev,
+            codRequests: remoteCodReqs,
+          };
+          saveCompanyState(companyId, updated);
+          return updated;
+        });
+      }
+    }).catch((err) => {
+      console.warn('Could not fetch D1 cod_requests:', err);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [companyId]);
 
   // Persist whenever data changes

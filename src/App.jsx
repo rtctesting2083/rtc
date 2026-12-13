@@ -13,105 +13,143 @@ import { BranchLayout } from './components/layout/BranchLayout';
 import { CustomerLayout } from './components/layout/CustomerLayout';
 import { RiderLayout } from './components/layout/RiderLayout';
 
-// Portal
+// Helper for React.lazy with named exports so every portal page splits into its own chunk
+const lazyNamed = (loader, exportName) =>
+  React.lazy(() =>
+    loader().then((mod) => ({
+      default: mod[exportName] || mod.default,
+    }))
+  );
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: '55vh',
+        gap: '12px',
+        padding: '32px 16px',
+      }}
+    >
+      <div
+        style={{
+          width: '34px',
+          height: '34px',
+          borderRadius: '50%',
+          border: '3px solid rgba(220, 38, 38, 0.16)',
+          borderTopColor: 'var(--theme-color, #dc2626)',
+          animation: 'spin 0.7s linear infinite',
+        }}
+      />
+      <div style={{ fontSize: '13px', fontWeight: 600, color: '#64748b' }}>
+        Loading workspace…
+      </div>
+    </div>
+  );
+}
+
+// Portal (eager for instant initial paint on /login and /track)
 import { LoginPage } from './pages/portal/LoginPage';
-
-// Company
-import { CompanyOverviewPage } from './pages/company/CompanyOverviewPage';
-import { CompanyCreateOrderPage } from './pages/company/CompanyCreateOrderPage';
-import { CompanyVerificationPage } from './pages/company/CompanyVerificationPage';
-import { CompanyShipmentsPage } from './pages/company/CompanyShipmentsPage';
-import { AdminShipmentCommentsPage } from './pages/company/AdminShipmentCommentsPage';
-import { AdminShipmentInspectionView } from './components/company/AdminShipmentInspectionView';
-import { CompanyVendorOrdersReportPage } from './pages/company/CompanyVendorOrdersReportPage';
-import { CompanyShipmentReportPage } from './pages/company/CompanyShipmentReportPage';
-import { LocationOrderAnalysisReportPage } from './pages/common/LocationOrderAnalysisReportPage';
-import { VendorWiseShipmentReportPage } from './pages/common/VendorWiseShipmentReportPage';
-import { InternationalCourierPage } from './pages/common/InternationalCourierPage';
-import { CompanyCodSettlementPage } from './pages/company/CompanyCodSettlementPage';
-import { AdminWalletManagementPage } from './pages/company/AdminWalletManagementPage';
-import { CompanyCouriersPage } from './pages/company/CompanyCouriersPage';
-import { CompanyCustomersPage } from './pages/company/CompanyCustomersPage';
-import { CompanyCustomerListPage } from './pages/company/CompanyCustomerListPage';
-import { CompanyInvoicesPage } from './pages/company/CompanyInvoicesPage';
-import { CompanyTrackPage } from './pages/company/CompanyTrackPage';
-import { CompanyBranchesPage } from './pages/company/CompanyBranchesPage';
-import { CompanyBranchReportsPage } from './pages/company/CompanyBranchReportsPage';
-import { CompanyNoticesPage } from './pages/company/CompanyNoticesPage';
-import { AdminProfilePage } from './pages/company/AdminProfilePage';
-import { CompanyTrashPage } from './pages/company/CompanyTrashPage';
-import { CompanyGpsLiveMapPage } from './pages/company/CompanyGpsLiveMapPage';
-import { CompanyGpsReportsPage } from './pages/company/CompanyGpsReportsPage';
-import { GpsSettingsPage } from './pages/company/settings/GpsSettingsPage';
-
-// Company Settings
-import { CompanyThemeSettingsPage } from './pages/company/settings/CompanyThemeSettingsPage';
-import { CompanySecuritySettingsPage } from './pages/company/settings/CompanySecuritySettingsPage';
 import { AutoLogoutManager } from './components/common/AutoLogoutManager';
-import { OrderTypesSettingsPage } from './pages/company/settings/OrderTypesSettingsPage';
-import { ExchangeReasonsSettingsPage } from './pages/company/settings/ExchangeReasonsSettingsPage';
-import { ReturnReasonsSettingsPage } from './pages/company/settings/ReturnReasonsSettingsPage';
-import { DeliveryServiceTypesSettingsPage } from './pages/company/settings/DeliveryServiceTypesSettingsPage';
-import { ProductCategoriesSettingsPage } from './pages/company/settings/ProductCategoriesSettingsPage';
-import { LandmarksSettingsPage } from './pages/company/settings/LandmarksSettingsPage';
-import { DeliveryChargesSettingsPage } from './pages/company/settings/DeliveryChargesSettingsPage';
-import { ShipmentStatusesSettingsPage } from './pages/company/settings/ShipmentStatusesSettingsPage';
-import { PortalMenuSettingsPage } from './pages/company/settings/PortalMenuSettingsPage';
-import { VendorTypesCategoriesSettingsPage } from './pages/company/settings/VendorTypesCategoriesSettingsPage';
-import { UserManagementSettingsPage } from './pages/company/settings/UserManagementSettingsPage';
-import { SmsSettingsPage } from './pages/company/settings/SmsSettingsPage';
-import { NcmSettingsPage } from './pages/company/settings/NcmSettingsPage';
-import { UpayaSettingsPage } from './pages/company/settings/UpayaSettingsPage';
-import { CommissionDistributionSettingsPage } from './pages/company/settings/CommissionDistributionSettingsPage';
-import { CommissionWalletsPage } from './pages/company/CommissionWalletsPage';
-import { CompanyChatPage } from './pages/company/CompanyChatPage';
-import { ChatSettingsPage } from './pages/company/settings/ChatSettingsPage';
 
-// Branch
-import { BranchOverviewPage } from './pages/branch/BranchOverviewPage';
-import { BranchCreateOrderPage } from './pages/branch/BranchCreateOrderPage';
-import { BranchShipmentsPage } from './pages/branch/BranchShipmentsPage';
-import { BranchReceivedShipmentsPage } from './pages/branch/BranchReceivedShipmentsPage';
-import { BranchCommissionWalletPage } from './pages/branch/BranchCommissionWalletPage';
-import { BranchTrackReceivePage } from './pages/branch/BranchTrackReceivePage';
-import { BranchShipmentReportPage } from './pages/branch/BranchShipmentReportPage';
-import { BranchCodSettlementPage } from './pages/branch/BranchCodSettlementPage';
-import { BranchRidersPage } from './pages/branch/BranchRidersPage';
-import { BranchVendorsPage } from './pages/branch/BranchVendorsPage';
-import { BranchProfilePage } from './pages/branch/BranchProfilePage';
-import { BranchDocumentsPage } from './pages/branch/BranchDocumentsPage';
-import { BranchUserManagementPage } from './pages/branch/BranchUserManagementPage';
-import { BranchNoticesPage } from './pages/branch/BranchNoticesPage';
-import { BranchChatPage } from './pages/branch/BranchChatPage';
+// Company (lazy-loaded per route)
+const CompanyOverviewPage = lazyNamed(() => import('./pages/company/CompanyOverviewPage'), 'CompanyOverviewPage');
+const CompanyCreateOrderPage = lazyNamed(() => import('./pages/company/CompanyCreateOrderPage'), 'CompanyCreateOrderPage');
+const CompanyVerificationPage = lazyNamed(() => import('./pages/company/CompanyVerificationPage'), 'CompanyVerificationPage');
+const CompanyShipmentsPage = lazyNamed(() => import('./pages/company/CompanyShipmentsPage'), 'CompanyShipmentsPage');
+const AdminShipmentCommentsPage = lazyNamed(() => import('./pages/company/AdminShipmentCommentsPage'), 'AdminShipmentCommentsPage');
+const AdminShipmentInspectionView = lazyNamed(() => import('./components/company/AdminShipmentInspectionView'), 'AdminShipmentInspectionView');
+const CompanyVendorOrdersReportPage = lazyNamed(() => import('./pages/company/CompanyVendorOrdersReportPage'), 'CompanyVendorOrdersReportPage');
+const CompanyShipmentReportPage = lazyNamed(() => import('./pages/company/CompanyShipmentReportPage'), 'CompanyShipmentReportPage');
+const LocationOrderAnalysisReportPage = lazyNamed(() => import('./pages/common/LocationOrderAnalysisReportPage'), 'LocationOrderAnalysisReportPage');
+const VendorWiseShipmentReportPage = lazyNamed(() => import('./pages/common/VendorWiseShipmentReportPage'), 'VendorWiseShipmentReportPage');
+const InternationalCourierPage = lazyNamed(() => import('./pages/common/InternationalCourierPage'), 'InternationalCourierPage');
+const CompanyCodSettlementPage = lazyNamed(() => import('./pages/company/CompanyCodSettlementPage'), 'CompanyCodSettlementPage');
+const AdminWalletManagementPage = lazyNamed(() => import('./pages/company/AdminWalletManagementPage'), 'AdminWalletManagementPage');
+const CompanyCouriersPage = lazyNamed(() => import('./pages/company/CompanyCouriersPage'), 'CompanyCouriersPage');
+const CompanyCustomersPage = lazyNamed(() => import('./pages/company/CompanyCustomersPage'), 'CompanyCustomersPage');
+const CompanyCustomerListPage = lazyNamed(() => import('./pages/company/CompanyCustomerListPage'), 'CompanyCustomerListPage');
+const CompanyInvoicesPage = lazyNamed(() => import('./pages/company/CompanyInvoicesPage'), 'CompanyInvoicesPage');
+const CompanyTrackPage = lazyNamed(() => import('./pages/company/CompanyTrackPage'), 'CompanyTrackPage');
+const CompanyBranchesPage = lazyNamed(() => import('./pages/company/CompanyBranchesPage'), 'CompanyBranchesPage');
+const CompanyBranchReportsPage = lazyNamed(() => import('./pages/company/CompanyBranchReportsPage'), 'CompanyBranchReportsPage');
+const CompanyNoticesPage = lazyNamed(() => import('./pages/company/CompanyNoticesPage'), 'CompanyNoticesPage');
+const AdminProfilePage = lazyNamed(() => import('./pages/company/AdminProfilePage'), 'AdminProfilePage');
+const CompanyTrashPage = lazyNamed(() => import('./pages/company/CompanyTrashPage'), 'CompanyTrashPage');
+const CompanyGpsLiveMapPage = lazyNamed(() => import('./pages/company/CompanyGpsLiveMapPage'), 'CompanyGpsLiveMapPage');
+const CompanyGpsReportsPage = lazyNamed(() => import('./pages/company/CompanyGpsReportsPage'), 'CompanyGpsReportsPage');
+const GpsSettingsPage = lazyNamed(() => import('./pages/company/settings/GpsSettingsPage'), 'GpsSettingsPage');
 
-// Customer (Vendor)
-import { CustomerDashboardPage } from './pages/customer/CustomerDashboardPage';
-import { CustomerOrdersPage } from './pages/customer/CustomerOrdersPage';
-import { CustomerCreateOrderPage } from './pages/customer/CustomerCreateOrderPage';
-import { CustomerBulkImportPage } from './pages/customer/CustomerBulkImportPage';
-import { CustomerBulkHistoryPage } from './pages/customer/CustomerBulkHistoryPage';
-import { CustomerCreatePickupPage } from './pages/customer/CustomerCreatePickupPage';
-import { CustomerPickupReportPage } from './pages/customer/CustomerPickupReportPage';
-import { CustomerInvoicesPage } from './pages/customer/CustomerInvoicesPage';
-import { CustomerCodSettlementPage } from './pages/customer/CustomerCodSettlementPage';
-import { CustomerWalletLedgerPage } from './pages/customer/CustomerWalletLedgerPage';
-import { CustomerNoticesPage } from './pages/customer/CustomerNoticesPage';
-import { CustomerTicketsPage } from './pages/customer/CustomerTicketsPage';
-import { CustomerCheckRatePage } from './pages/customer/CustomerCheckRatePage';
-import { CustomerProfilePage } from './pages/customer/CustomerProfilePage';
-import { CustomerAddressBookPage } from './pages/customer/CustomerAddressBookPage';
-import { CustomerDetailsPage } from './pages/customer/CustomerDetailsPage';
-import { CustomerStaffPage } from './pages/customer/CustomerStaffPage';
-import { CustomerSmsServicePage } from './pages/customer/CustomerSmsServicePage';
-import { CustomerDocumentsPage } from './pages/customer/CustomerDocumentsPage';
-import { CustomerTermsPage } from './pages/customer/CustomerTermsPage';
-import { CustomerPlaceholderPage } from './pages/customer/CustomerPlaceholderPage';
+// Company Settings (lazy-loaded per route)
+const CompanyThemeSettingsPage = lazyNamed(() => import('./pages/company/settings/CompanyThemeSettingsPage'), 'CompanyThemeSettingsPage');
+const CompanySecuritySettingsPage = lazyNamed(() => import('./pages/company/settings/CompanySecuritySettingsPage'), 'CompanySecuritySettingsPage');
+const OrderTypesSettingsPage = lazyNamed(() => import('./pages/company/settings/OrderTypesSettingsPage'), 'OrderTypesSettingsPage');
+const ExchangeReasonsSettingsPage = lazyNamed(() => import('./pages/company/settings/ExchangeReasonsSettingsPage'), 'ExchangeReasonsSettingsPage');
+const ReturnReasonsSettingsPage = lazyNamed(() => import('./pages/company/settings/ReturnReasonsSettingsPage'), 'ReturnReasonsSettingsPage');
+const DeliveryServiceTypesSettingsPage = lazyNamed(() => import('./pages/company/settings/DeliveryServiceTypesSettingsPage'), 'DeliveryServiceTypesSettingsPage');
+const ProductCategoriesSettingsPage = lazyNamed(() => import('./pages/company/settings/ProductCategoriesSettingsPage'), 'ProductCategoriesSettingsPage');
+const LandmarksSettingsPage = lazyNamed(() => import('./pages/company/settings/LandmarksSettingsPage'), 'LandmarksSettingsPage');
+const DeliveryChargesSettingsPage = lazyNamed(() => import('./pages/company/settings/DeliveryChargesSettingsPage'), 'DeliveryChargesSettingsPage');
+const ShipmentStatusesSettingsPage = lazyNamed(() => import('./pages/company/settings/ShipmentStatusesSettingsPage'), 'ShipmentStatusesSettingsPage');
+const PortalMenuSettingsPage = lazyNamed(() => import('./pages/company/settings/PortalMenuSettingsPage'), 'PortalMenuSettingsPage');
+const VendorTypesCategoriesSettingsPage = lazyNamed(() => import('./pages/company/settings/VendorTypesCategoriesSettingsPage'), 'VendorTypesCategoriesSettingsPage');
+const UserManagementSettingsPage = lazyNamed(() => import('./pages/company/settings/UserManagementSettingsPage'), 'UserManagementSettingsPage');
+const SmsSettingsPage = lazyNamed(() => import('./pages/company/settings/SmsSettingsPage'), 'SmsSettingsPage');
+const NcmSettingsPage = lazyNamed(() => import('./pages/company/settings/NcmSettingsPage'), 'NcmSettingsPage');
+const UpayaSettingsPage = lazyNamed(() => import('./pages/company/settings/UpayaSettingsPage'), 'UpayaSettingsPage');
+const CommissionDistributionSettingsPage = lazyNamed(() => import('./pages/company/settings/CommissionDistributionSettingsPage'), 'CommissionDistributionSettingsPage');
+const CommissionWalletsPage = lazyNamed(() => import('./pages/company/CommissionWalletsPage'), 'CommissionWalletsPage');
+const CompanyChatPage = lazyNamed(() => import('./pages/company/CompanyChatPage'), 'CompanyChatPage');
+const ChatSettingsPage = lazyNamed(() => import('./pages/company/settings/ChatSettingsPage'), 'ChatSettingsPage');
 
-// Rider
-import { RiderDeliveriesPage } from './pages/rider/RiderDeliveriesPage';
-import { RiderNoticesPage } from './pages/rider/RiderNoticesPage';
-import { RiderProfilePage } from './pages/rider/RiderProfilePage';
-import { RiderCommissionWalletPage } from './pages/rider/RiderCommissionWalletPage';
+// Branch (lazy-loaded per route)
+const BranchOverviewPage = lazyNamed(() => import('./pages/branch/BranchOverviewPage'), 'BranchOverviewPage');
+const BranchCreateOrderPage = lazyNamed(() => import('./pages/branch/BranchCreateOrderPage'), 'BranchCreateOrderPage');
+const BranchShipmentsPage = lazyNamed(() => import('./pages/branch/BranchShipmentsPage'), 'BranchShipmentsPage');
+const BranchReceivedShipmentsPage = lazyNamed(() => import('./pages/branch/BranchReceivedShipmentsPage'), 'BranchReceivedShipmentsPage');
+const BranchCommissionWalletPage = lazyNamed(() => import('./pages/branch/BranchCommissionWalletPage'), 'BranchCommissionWalletPage');
+const BranchTrackReceivePage = lazyNamed(() => import('./pages/branch/BranchTrackReceivePage'), 'BranchTrackReceivePage');
+const BranchShipmentReportPage = lazyNamed(() => import('./pages/branch/BranchShipmentReportPage'), 'BranchShipmentReportPage');
+const BranchCodSettlementPage = lazyNamed(() => import('./pages/branch/BranchCodSettlementPage'), 'BranchCodSettlementPage');
+const BranchRidersPage = lazyNamed(() => import('./pages/branch/BranchRidersPage'), 'BranchRidersPage');
+const BranchVendorsPage = lazyNamed(() => import('./pages/branch/BranchVendorsPage'), 'BranchVendorsPage');
+const BranchProfilePage = lazyNamed(() => import('./pages/branch/BranchProfilePage'), 'BranchProfilePage');
+const BranchDocumentsPage = lazyNamed(() => import('./pages/branch/BranchDocumentsPage'), 'BranchDocumentsPage');
+const BranchUserManagementPage = lazyNamed(() => import('./pages/branch/BranchUserManagementPage'), 'BranchUserManagementPage');
+const BranchNoticesPage = lazyNamed(() => import('./pages/branch/BranchNoticesPage'), 'BranchNoticesPage');
+const BranchChatPage = lazyNamed(() => import('./pages/branch/BranchChatPage'), 'BranchChatPage');
+
+// Customer / Vendor (lazy-loaded per route)
+const CustomerDashboardPage = lazyNamed(() => import('./pages/customer/CustomerDashboardPage'), 'CustomerDashboardPage');
+const CustomerOrdersPage = lazyNamed(() => import('./pages/customer/CustomerOrdersPage'), 'CustomerOrdersPage');
+const CustomerCreateOrderPage = lazyNamed(() => import('./pages/customer/CustomerCreateOrderPage'), 'CustomerCreateOrderPage');
+const CustomerBulkImportPage = lazyNamed(() => import('./pages/customer/CustomerBulkImportPage'), 'CustomerBulkImportPage');
+const CustomerBulkHistoryPage = lazyNamed(() => import('./pages/customer/CustomerBulkHistoryPage'), 'CustomerBulkHistoryPage');
+const CustomerCreatePickupPage = lazyNamed(() => import('./pages/customer/CustomerCreatePickupPage'), 'CustomerCreatePickupPage');
+const CustomerPickupReportPage = lazyNamed(() => import('./pages/customer/CustomerPickupReportPage'), 'CustomerPickupReportPage');
+const CustomerInvoicesPage = lazyNamed(() => import('./pages/customer/CustomerInvoicesPage'), 'CustomerInvoicesPage');
+const CustomerCodSettlementPage = lazyNamed(() => import('./pages/customer/CustomerCodSettlementPage'), 'CustomerCodSettlementPage');
+const CustomerWalletLedgerPage = lazyNamed(() => import('./pages/customer/CustomerWalletLedgerPage'), 'CustomerWalletLedgerPage');
+const CustomerNoticesPage = lazyNamed(() => import('./pages/customer/CustomerNoticesPage'), 'CustomerNoticesPage');
+const CustomerTicketsPage = lazyNamed(() => import('./pages/customer/CustomerTicketsPage'), 'CustomerTicketsPage');
+const CustomerCheckRatePage = lazyNamed(() => import('./pages/customer/CustomerCheckRatePage'), 'CustomerCheckRatePage');
+const CustomerProfilePage = lazyNamed(() => import('./pages/customer/CustomerProfilePage'), 'CustomerProfilePage');
+const CustomerAddressBookPage = lazyNamed(() => import('./pages/customer/CustomerAddressBookPage'), 'CustomerAddressBookPage');
+const CustomerDetailsPage = lazyNamed(() => import('./pages/customer/CustomerDetailsPage'), 'CustomerDetailsPage');
+const CustomerStaffPage = lazyNamed(() => import('./pages/customer/CustomerStaffPage'), 'CustomerStaffPage');
+const CustomerSmsServicePage = lazyNamed(() => import('./pages/customer/CustomerSmsServicePage'), 'CustomerSmsServicePage');
+const CustomerDocumentsPage = lazyNamed(() => import('./pages/customer/CustomerDocumentsPage'), 'CustomerDocumentsPage');
+const CustomerTermsPage = lazyNamed(() => import('./pages/customer/CustomerTermsPage'), 'CustomerTermsPage');
+const CustomerPlaceholderPage = lazyNamed(() => import('./pages/customer/CustomerPlaceholderPage'), 'CustomerPlaceholderPage');
+
+// Rider (lazy-loaded per route)
+const RiderDeliveriesPage = lazyNamed(() => import('./pages/rider/RiderDeliveriesPage'), 'RiderDeliveriesPage');
+const RiderNoticesPage = lazyNamed(() => import('./pages/rider/RiderNoticesPage'), 'RiderNoticesPage');
+const RiderProfilePage = lazyNamed(() => import('./pages/rider/RiderProfilePage'), 'RiderProfilePage');
+const RiderCommissionWalletPage = lazyNamed(() => import('./pages/rider/RiderCommissionWalletPage'), 'RiderCommissionWalletPage');
 
 function ProtectedRoute({ allowedTypes, children }) {
   const { session } = useAuth();
@@ -142,7 +180,8 @@ export function App() {
               <ModalProvider>
                 <AutoLogoutManager />
                 <ErrorBoundary title="Application Error">
-                  <Routes>
+                  <React.Suspense fallback={<RouteLoadingFallback />}>
+                    <Routes>
                 {/* Public Login & Tracking Routes */}
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/track" element={<LoginPage defaultTab="track" />} />
@@ -349,7 +388,8 @@ export function App() {
 
                   {/* Default Fallback */}
                   <Route path="*" element={<Navigate to="/login" replace />} />
-                </Routes>
+                    </Routes>
+                  </React.Suspense>
               </ErrorBoundary>
             </ModalProvider>
           </BrowserRouter>

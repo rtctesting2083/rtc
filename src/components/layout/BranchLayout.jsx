@@ -82,7 +82,7 @@ export function BranchLayout() {
     document.addEventListener('visibilitychange', handleVisibility);
     const timer = setInterval(() => {
       if (!document.hidden) checkChatConfig();
-    }, 8000);
+    }, 20000);
     return () => {
       mounted = false;
       clearInterval(timer);

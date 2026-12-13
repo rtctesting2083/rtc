@@ -1,6 +1,33 @@
 // Client API bridge to Cloudflare Pages Functions and D1 database
 
+// In-flight GET request deduplication so concurrent mounts never fire duplicate fetches
+const _inFlightGets = new Map();
+function dedupGet(key, fetcher) {
+  if (_inFlightGets.has(key)) return _inFlightGets.get(key);
+  const promise = Promise.resolve()
+    .then(fetcher)
+    .finally(() => {
+      _inFlightGets.delete(key);
+    });
+  _inFlightGets.set(key, promise);
+  return promise;
+}
+
 export const d1Api = {
+  // Consolidated bootstrap payload (theme + all reference/settings datasets in 1 round-trip)
+  getBootstrap: async (companyId = 1) => {
+    const url = `/api/bootstrap?company_id=${companyId}`;
+    return dedupGet(url, async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (e) {
+        return null;
+      }
+    });
+  },
+
   // Check health and D1 connection
   checkHealth: async () => {
     try {
@@ -1534,13 +1561,16 @@ export const d1Api = {
 
   // Read branches from D1 table 'branches'
   getBranches: async (companyId = 1) => {
-    try {
-      const res = await fetch(`/api/branches?company_id=${companyId}`);
-      if (!res.ok) return null;
-      return await res.json();
-    } catch (e) {
-      return null;
-    }
+    const url = `/api/branches?company_id=${companyId}`;
+    return dedupGet(url, async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (e) {
+        return null;
+      }
+    });
   },
 
   // Write new branch to D1 table 'branches'
@@ -1920,23 +1950,26 @@ export const d1Api = {
   },
 
   getShipments: async (companyId = 1, filters = {}) => {
-    try {
-      let url = `/api/shipments?company_id=${companyId}`;
-      if (filters.branch_id) url += `&branch_id=${filters.branch_id}`;
-      if (filters.customer_id) url += `&customer_id=${filters.customer_id}`;
-      if (filters.courier_id) url += `&courier_id=${filters.courier_id}`;
-      if (filters.tracking_number) url += `&tracking_number=${filters.tracking_number}`;
-      if (filters.client_type) url += `&client_type=${encodeURIComponent(filters.client_type)}`;
+    let url = `/api/shipments?company_id=${companyId}`;
+    if (filters.branch_id) url += `&branch_id=${filters.branch_id}`;
+    if (filters.customer_id) url += `&customer_id=${filters.customer_id}`;
+    if (filters.courier_id) url += `&courier_id=${filters.courier_id}`;
+    if (filters.tracking_number) url += `&tracking_number=${filters.tracking_number}`;
+    if (filters.client_type) url += `&client_type=${encodeURIComponent(filters.client_type)}`;
+    if (filters.refresh_live) url += `&refresh_live=1`;
 
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) return null;
-      const data = await res.json();
-      return Array.isArray(data) ? data : null;
-    } catch (e) {
-      return null;
-    }
+    return dedupGet(url, async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return null;
+        const data = await res.json();
+        return Array.isArray(data) ? data : null;
+      } catch (e) {
+        return null;
+      }
+    });
   },
 
   // Write new shipment to D1 table 'shipments'

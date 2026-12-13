@@ -40,26 +40,29 @@ function round2(n) {
   return Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 }
 
+let _branchWalletSchemaReady = false;
+
 /**
- * Ensures all 3 Three-Bucket Branch Wallet tables exist (D1-safe single statements).
+ * Ensures all 3 Three-Bucket Branch Wallet tables exist (memoized per isolate).
  */
 export async function ensureBranchWalletSchema(db) {
+  if (_branchWalletSchemaReady) return;
   try {
-    await db.prepare(
-      "CREATE TABLE IF NOT EXISTS branch_wallets (branch_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL DEFAULT 1, security_deposit_balance REAL NOT NULL DEFAULT 0, security_min_required REAL NOT NULL DEFAULT 0, operational_wallet_balance REAL NOT NULL DEFAULT 0, credit_limit REAL NOT NULL DEFAULT 0, earning_balance REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))"
-    ).run();
-
-    await db.prepare(
-      "CREATE TABLE IF NOT EXISTS branch_wallet_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_code TEXT UNIQUE NOT NULL, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, wallet_bucket TEXT NOT NULL, entry_type TEXT NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL, balance_before REAL NOT NULL, balance_after REAL NOT NULL, reference_type TEXT, reference_id TEXT, idempotency_key TEXT UNIQUE, remarks TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))"
-    ).run();
-
-    await db.prepare(
-      "CREATE TABLE IF NOT EXISTS branch_earning_payout_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, requested_amount REAL NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', payment_reference TEXT, admin_remarks TEXT, branch_notes TEXT, requested_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT)"
-    ).run();
-
-    await db.prepare(
-      "CREATE TABLE IF NOT EXISTS branch_wallet_load_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, amount REAL NOT NULL, payment_method TEXT NOT NULL DEFAULT 'Bank Transfer', reference_no TEXT, receipt_url TEXT, branch_notes TEXT, status TEXT NOT NULL DEFAULT 'PENDING', admin_remarks TEXT, transaction_code TEXT, requested_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT)"
-    ).run();
+    await db.batch([
+      db.prepare(
+        "CREATE TABLE IF NOT EXISTS branch_wallets (branch_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL DEFAULT 1, security_deposit_balance REAL NOT NULL DEFAULT 0, security_min_required REAL NOT NULL DEFAULT 0, operational_wallet_balance REAL NOT NULL DEFAULT 0, credit_limit REAL NOT NULL DEFAULT 0, earning_balance REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))"
+      ),
+      db.prepare(
+        "CREATE TABLE IF NOT EXISTS branch_wallet_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_code TEXT UNIQUE NOT NULL, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, wallet_bucket TEXT NOT NULL, entry_type TEXT NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL, balance_before REAL NOT NULL, balance_after REAL NOT NULL, reference_type TEXT, reference_id TEXT, idempotency_key TEXT UNIQUE, remarks TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+      ),
+      db.prepare(
+        "CREATE TABLE IF NOT EXISTS branch_earning_payout_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, requested_amount REAL NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', payment_reference TEXT, admin_remarks TEXT, branch_notes TEXT, requested_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT)"
+      ),
+      db.prepare(
+        "CREATE TABLE IF NOT EXISTS branch_wallet_load_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL, amount REAL NOT NULL, payment_method TEXT NOT NULL DEFAULT 'Bank Transfer', reference_no TEXT, receipt_url TEXT, branch_notes TEXT, status TEXT NOT NULL DEFAULT 'PENDING', admin_remarks TEXT, transaction_code TEXT, requested_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT)"
+      ),
+    ]);
+    _branchWalletSchemaReady = true;
   } catch (e) {
     console.warn('ensureBranchWalletSchema notice:', e?.message || e);
   }

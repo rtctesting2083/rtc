@@ -259,10 +259,13 @@ export const DEFAULT_UPAYA_LOCATIONS = [
   },
 ];
 
+let _upayaTablesReady = false;
+
 /**
- * Ensure all Upaya tables are initialized in D1 safely
+ * Ensure all Upaya tables are initialized in D1 safely (memoized per isolate)
  */
 export async function ensureUpayaTables(db) {
+  if (_upayaTablesReady) return;
   try {
     await db.prepare(`
       CREATE TABLE IF NOT EXISTS integration_upaya_settings (
@@ -425,6 +428,7 @@ export async function ensureUpayaTables(db) {
         )
       `).bind(randomSlug).run();
     }
+    _upayaTablesReady = true;
   } catch (err) {
     console.error('ensureUpayaTables error:', err);
   }
@@ -2048,12 +2052,22 @@ export async function getVendorSafeUpayaTracking(db, { trackingNumber = '', ship
 /**
  * Helper: Batch-enrich a list of vendor_order or shipments rows with live Upaya status & sanitized timeline
  */
-export async function enrichOrdersWithUpayaTracking(db, rows = [], { isSingleLookup = false, stripThirdParty = false } = {}) {
+export async function enrichOrdersWithUpayaTracking(
+  db,
+  rows = [],
+  { isSingleLookup = false, stripThirdParty = false, waitUntil = null, forceLive = false } = {}
+) {
   if (!Array.isArray(rows) || rows.length === 0) return rows;
   try {
     await ensureUpayaTables(db);
     const { results: links } = await db
-      .prepare('SELECT * FROM upaya_shipment_links ORDER BY id DESC LIMIT 500')
+      .prepare(
+        `SELECT id, internal_shipment_id, order_reference_id, tracking_code,
+                current_status, is_final_status, raw_details_json, last_synced_at
+         FROM upaya_shipment_links
+         ORDER BY id DESC
+         LIMIT 500`
+      )
       .all()
       .catch(() => ({ results: [] }));
 
@@ -2112,33 +2126,43 @@ export async function enrichOrdersWithUpayaTracking(db, rows = [], { isSingleLoo
         } catch {}
       }
       const lastSyncMs = link.last_synced_at ? Date.parse(String(link.last_synced_at).replace(' ', 'T') + (String(link.last_synced_at).includes('Z') ? '' : 'Z')) : 0;
-      const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || nowMs - lastSyncMs > 60 * 1000;
+      const staleWindowMs = isSingleLookup || forceLive ? 60 * 1000 : 3 * 60 * 1000;
+      const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || nowMs - lastSyncMs > staleWindowMs;
 
-      if (isSingleLookup && (!link.is_final_status || !hasHistory)) {
+      if ((isSingleLookup || forceLive) && (!link.is_final_status || !hasHistory)) {
         seenCodes.add(link.tracking_code);
         toRefresh.push(link);
-      } else if (!isSingleLookup && !link.is_final_status && (isStale || !hasHistory) && toRefresh.length < 15) {
+      } else if (!isSingleLookup && !link.is_final_status && (isStale || !hasHistory) && toRefresh.length < 6) {
         seenCodes.add(link.tracking_code);
         toRefresh.push(link);
       }
     }
 
     if (toRefresh.length > 0) {
-      await Promise.allSettled(
-        toRefresh.map(async (lnk) => {
-          try {
-            const live = await trackUpayaOrder(db, lnk.tracking_code);
-            if (live) {
-              lnk.current_status = live.normalizedStatus || lnk.current_status;
-              lnk.is_final_status = live.isFinalStatus ? 1 : 0;
-              lnk.raw_details_json = JSON.stringify(live);
-              lnk.last_synced_at = new Date().toISOString();
+      const runRefresh = () =>
+        Promise.allSettled(
+          toRefresh.map(async (lnk) => {
+            try {
+              const live = await trackUpayaOrder(db, lnk.tracking_code);
+              if (live) {
+                lnk.current_status = live.normalizedStatus || lnk.current_status;
+                lnk.is_final_status = live.isFinalStatus ? 1 : 0;
+                lnk.raw_details_json = JSON.stringify(live);
+                lnk.last_synced_at = new Date().toISOString();
+              }
+            } catch (err) {
+              console.warn(`Live Upaya refresh skipped for ${lnk.tracking_code}:`, err.message);
             }
-          } catch (err) {
-            console.warn(`Live Upaya refresh skipped for ${lnk.tracking_code}:`, err.message);
-          }
-        })
-      );
+          })
+        );
+
+      // On single-order lookup or explicit ?refresh_live=1, await fresh Upaya data.
+      // On list endpoints, refresh in background via waitUntil so response is instant (<200ms).
+      if (isSingleLookup || forceLive) {
+        await runRefresh();
+      } else if (typeof waitUntil === 'function') {
+        waitUntil(runRefresh());
+      }
     }
 
     return matchedPairs.map(({ row, link }) => {

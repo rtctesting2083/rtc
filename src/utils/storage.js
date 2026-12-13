@@ -169,13 +169,68 @@ export function loadCompanyState(companyId) {
   return fresh;
 }
 
+const _saveTimers = new Map();
+const _pendingStates = new Map();
+
+function stripHeavyBlobsForCache(state) {
+  if (!state || typeof state !== 'object') return state;
+  const slim = { ...state };
+  if (Array.isArray(slim.branches)) {
+    slim.branches = slim.branches.map((b) => {
+      if (!b || !b.documents) return b;
+      return {
+        ...b,
+        documents: {},
+        doc_citizenship: null,
+        doc_vat_pan: null,
+        doc_registration: null,
+        doc_kyc: null,
+        doc_agreement: null,
+      };
+    });
+  }
+  if (Array.isArray(slim.couriers)) {
+    slim.couriers = slim.couriers.map((c) => {
+      if (!c) return c;
+      if (!c.photo && !c.license_photo) return c;
+      return { ...c, photo: null, license_photo: null };
+    });
+  }
+  return slim;
+}
+
+function flushCompanyState(companyId) {
+  const state = _pendingStates.get(companyId);
+  if (!state) return;
+  _pendingStates.delete(companyId);
+  try {
+    localStorage.setItem(companyDataKey(companyId), JSON.stringify(stripHeavyBlobsForCache(state)));
+  } catch (e) {
+    // Ignore QuotaExceededError gracefully so live React state stays unaffected
+    console.warn('localStorage cache skipped:', e?.name || e);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => {
+    for (const cid of _pendingStates.keys()) {
+      flushCompanyState(cid);
+    }
+  });
+}
+
 export function saveCompanyState(companyId, state) {
   if (!companyId || !state) return;
-  try {
-    localStorage.setItem(companyDataKey(companyId), JSON.stringify(state));
-  } catch (e) {
-    console.error(e);
-  }
+  _pendingStates.set(companyId, state);
+  const existing = _saveTimers.get(companyId);
+  if (existing) clearTimeout(existing);
+  _saveTimers.set(
+    companyId,
+    setTimeout(() => {
+      _saveTimers.delete(companyId);
+      flushCompanyState(companyId);
+    }, 450)
+  );
 }
 
 export function loadSession() {
