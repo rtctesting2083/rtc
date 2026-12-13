@@ -11456,24 +11456,27 @@ export async function onRequest(context) {
               }
               return ev;
             });
-            const { third_party_courier_name, third_party_order_id, ...safeRow } = row;
             const baseSingle = {
-              ...safeRow,
-              third_party_courier_name: null,
-              third_party_order_id: null,
+              ...row,
               tracking_events: cleanEvents,
             };
+            const strip3plSingle = (item) => ({
+              ...item,
+              third_party_courier_name: null,
+              third_party_order_id: null,
+            });
             try {
               const upaya = await import('./upayaService.js');
               const [enrichedSingle] = await upaya.enrichOrdersWithUpayaTracking(db, [baseSingle], {
                 isSingleLookup: true,
                 stripThirdParty: true,
+                sourceTable: 'vendor_order',
               });
-              return jsonResponse(enrichedSingle || baseSingle);
+              return jsonResponse(strip3plSingle(enrichedSingle || baseSingle));
             } catch (upayaErr) {
               console.warn('Vendor order single Upaya enrichment skipped:', upayaErr.message);
             }
-            return jsonResponse(baseSingle);
+            return jsonResponse(strip3plSingle(baseSingle));
           }
 
           let query = 'SELECT * FROM vendor_order WHERE company_id = ?';
@@ -11494,6 +11497,7 @@ export async function onRequest(context) {
 
           let { results } = await db.prepare(query).bind(...params).all();
 
+          let fromShipmentsFallback = false;
           // Fallback to shipments table on single tracking_number lookup if order was created via admin/branch portal
           if ((!results || results.length === 0) && trackingNumber) {
             const shipFallback = await db
@@ -11503,6 +11507,29 @@ export async function onRequest(context) {
               .catch(() => null);
             if (shipFallback) {
               results = [shipFallback];
+              fromShipmentsFallback = true;
+            }
+          } else if (trackingNumber && results && results.length > 0) {
+            // Sync authoritative tracking_events_json, status, and third_party_order_id from shipments table on single lookup
+            const shipRow = await db
+              .prepare('SELECT status, status_updated_at, tracking_events_json, third_party_order_id, third_party_courier_name FROM shipments WHERE tracking_number = ? LIMIT 1')
+              .bind(trackingNumber.trim())
+              .first()
+              .catch(() => null);
+            if (shipRow) {
+              const vo = results[0];
+              let voEvCount = 0;
+              let shEvCount = 0;
+              try { voEvCount = JSON.parse(vo.tracking_events_json || '[]').length; } catch {}
+              try { shEvCount = JSON.parse(shipRow.tracking_events_json || '[]').length; } catch {}
+              results[0] = {
+                ...vo,
+                status: shipRow.status || vo.status,
+                status_updated_at: shipRow.status_updated_at || vo.status_updated_at,
+                tracking_events_json: shEvCount >= voEvCount && shipRow.tracking_events_json ? shipRow.tracking_events_json : vo.tracking_events_json,
+                third_party_order_id: shipRow.third_party_order_id || vo.third_party_order_id,
+                third_party_courier_name: shipRow.third_party_courier_name || vo.third_party_courier_name,
+              };
             }
           }
 
@@ -11525,13 +11552,16 @@ export async function onRequest(context) {
               }
               return ev;
             });
-            const { third_party_courier_name, third_party_order_id, ...safeRow } = row;
             return {
-              ...safeRow,
-              third_party_courier_name: null,
-              third_party_order_id: null,
+              ...row,
               tracking_events: cleanEvents,
             };
+          });
+
+          const strip3plRow = (item) => ({
+            ...item,
+            third_party_courier_name: null,
+            third_party_order_id: null,
           });
 
           try {
@@ -11539,15 +11569,16 @@ export async function onRequest(context) {
             const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
               isSingleLookup: Boolean(trackingNumber),
               stripThirdParty: true,
+              sourceTable: fromShipmentsFallback ? 'shipments' : 'vendor_order',
               waitUntil,
               forceLive: url.searchParams.get('refresh_live') === '1',
             });
-            return jsonResponse(enriched);
+            return jsonResponse(enriched.map(strip3plRow));
           } catch (upayaErr) {
             console.warn('Vendor orders Upaya enrichment skipped:', upayaErr.message);
           }
 
-          return jsonResponse(formatted);
+          return jsonResponse(formatted.map(strip3plRow));
         }
 
         // POST /api/vendor-orders

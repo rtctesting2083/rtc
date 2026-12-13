@@ -181,6 +181,7 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
 
   // Can admin, branch staff or rider update tracking status directly?
   const canUpdateStatus =
+    session?.type === 'company' ||
     session?.type === 'admin' ||
     session?.type === 'superadmin' ||
     session?.type === 'branch' ||
@@ -203,30 +204,35 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
 
   const customer = findCustomer(shipment?.customer_id || shipment?.vendor_id);
 
-  // Fetch live events directly from Cloudflare D1 (including live Upaya tracking if dispatched)
+  // Fetch live events directly from Cloudflare D1 (including live carrier tracking if dispatched)
+  // Admin/Branch/Rider portals query authoritative /api/shipments first; Vendor portal queries sanitized /api/vendor-orders first.
   const fetchLiveTrackingFromD1 = async () => {
     if (!shipment?.tracking_number) return;
     setIsRefreshingTracking(true);
     try {
+      const cid = company?.id || 1;
+      const encodedTrk = encodeURIComponent(shipment.tracking_number);
+      const primaryUrl = isVendorPortal
+        ? `/api/vendor-orders?company_id=${cid}&tracking_number=${encodedTrk}`
+        : `/api/shipments?company_id=${cid}&tracking_number=${encodedTrk}`;
+      const fallbackUrl = isVendorPortal
+        ? `/api/shipments?company_id=${cid}&tracking_number=${encodedTrk}`
+        : `/api/vendor-orders?company_id=${cid}&tracking_number=${encodedTrk}`;
+
       let fresh = null;
-      const res = await fetch(
-        `/api/vendor-orders?company_id=${company?.id || 1}&tracking_number=${encodeURIComponent(shipment.tracking_number)}`
-      );
+      const res = await fetch(primaryUrl);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
           fresh = data[0];
         }
       }
-      // Fallback to /api/shipments for walk-in / branch-direct shipments not mirrored in vendor_order
       if (!fresh) {
-        const sRes = await fetch(
-          `/api/shipments?company_id=${company?.id || 1}&tracking_number=${encodeURIComponent(shipment.tracking_number)}`
-        );
-        if (sRes.ok) {
-          const sData = await sRes.json();
-          if (Array.isArray(sData) && sData.length > 0) {
-            fresh = sData[0];
+        const fbRes = await fetch(fallbackUrl);
+        if (fbRes.ok) {
+          const fbData = await fbRes.json();
+          if (Array.isArray(fbData) && fbData.length > 0) {
+            fresh = fbData[0];
           }
         }
       }
@@ -261,6 +267,7 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   };
 
   useEffect(() => {
+    setRawEvents(parseInitialEvents(shipment));
     setLiveStatus(shipment?.status || 'pending');
     setLiveStatusLabel(shipment?.live_tracking_status || '');
     setLiveTrackingHub(shipment?.live_tracking_hub || '');
@@ -467,41 +474,76 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
   const returnReasonMatch = notesText.match(/Reason:\s*([^|]+)/i) || pkgDescText.match(/\(([^)]+)\)$/);
   const returnReasonStr = returnReasonMatch ? returnReasonMatch[1].trim() : '';
 
-  // Top banner subtext: e.g. "Assigned Pickup At Butwal Hub" or "Pending At Kathmandu Hub"
-  const bannerSubtext = `${statusLabel} At ${liveTrackingHub || destHubName}`;
+  // Resolve numeric branch IDs or branch objects into a clean hub label
+  const resolveEventLocation = (loc, fallbackBranch, fallbackHubName) => {
+    if (!loc) return fallbackHubName;
+    if (typeof loc === 'number' || (/^\d+$/.test(String(loc).trim()))) {
+      const found = findBranch ? findBranch(Number(loc)) : null;
+      return getHubName(found || fallbackBranch, fallbackHubName);
+    }
+    return getHubName(loc, fallbackHubName);
+  };
+
+  // Parse event timestamp safely into epoch ms for reliable chronological sorting
+  const parseEventTimestamp = (dateInput) => {
+    if (!dateInput) return 0;
+    const rawStr = String(dateInput).trim();
+    const carrierMatch = rawStr.match(/^(\d{2})-([A-Za-z]{3})-(\d{4}),?\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (carrierMatch) {
+      const parsed = Date.parse(`${carrierMatch[1]} ${carrierMatch[2]} ${carrierMatch[3]} ${carrierMatch[4]}:${carrierMatch[5]}:${carrierMatch[6] || '00'}+05:45`);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(rawStr)) {
+      const parsed = Date.parse(rawStr.replace(' ', 'T') + 'Z');
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    const ms = Date.parse(rawStr);
+    return Number.isNaN(ms) ? 0 : ms;
+  };
+
+  // Top banner subtext: show live hub if known, else origin hub for pre-transit stages and dest hub for delivery stages
+  const isOriginStage = ['pending', 'pickup_requested', 'assigned', 'pickup_assigned', 'picked_up', 'received_at_branch'].includes(statusRaw);
+  const bannerSubtext = `${statusLabel} At ${liveTrackingHub || (isOriginStage ? originHubName : destHubName)}`;
 
   // Map each real D1 tracking event to milestone stage
-  const formatTimelineEvent = (ev) => {
-    const st = String(ev.status || ev.title || 'pending').toLowerCase();
+  const formatTimelineEvent = (ev, originalIdx) => {
+    const st = String(ev.status || ev.title || 'pending').toLowerCase().trim();
+    const notesLower = String(ev.notes || '').toLowerCase();
     let title = 'Order Created';
 
     if (ev.preserve_title && ev.title) {
       title = ev.title;
-    } else if (st.includes('deliver') && !st.includes('out')) {
-      title = 'Delivered';
-    } else if (st.includes('out') || st === 'out_for_delivery') {
-      title = 'Out for Delivery';
-    } else if (st.includes('arrived') || st === 'arrived_at_destination') {
-      title = `Arrived At ${getHubName(ev.location || destBranch, destHubName)}`;
-    } else if (st.includes('dispatch') || st === 'in_transit') {
-      title = `Dispatched To ${getHubName(ev.location || destBranch, destHubName)}`;
-    } else if (st.includes('picked') || st.includes('received') || st === 'received_at_branch') {
-      title = `Received At ${getHubName(ev.location || originBranch, originHubName)}`;
-    } else if (st.includes('assign') || st.includes('pickup') || st === 'assigned') {
-      title = 'Pickup Process';
+    } else if (st === 'pending' || st === 'booked' || st === 'order_created' || /order created|shipment booked/i.test(notesLower)) {
+      title = 'Order Created';
+    } else if (st.includes('fail') || st.includes('attempt')) {
+      title = 'Delivery Attempt Failed';
     } else if (st.includes('return')) {
       title = 'Returned To Sender';
     } else if (st.includes('cancel')) {
       title = 'Order Cancelled';
-    } else if (st.includes('fail')) {
-      title = 'Delivery Attempt Failed';
+    } else if (st.includes('out') || st === 'out_for_delivery') {
+      title = 'Out for Delivery';
+    } else if (st === 'delivered' || (st.includes('deliver') && !st.includes('out') && !st.includes('fail'))) {
+      title = 'Delivered';
+    } else if (st.includes('arrived') || st === 'arrived_at_destination') {
+      title = `Arrived At ${resolveEventLocation(ev.location, destBranch, destHubName)}`;
+    } else if (st.includes('dispatch') || st === 'in_transit') {
+      title = `Dispatched To ${resolveEventLocation(ev.location, destBranch, destHubName)}`;
+    } else if (st === 'received_at_branch' || st === 'at_branch' || st.includes('received')) {
+      title = `Received At ${resolveEventLocation(ev.location, originBranch, originHubName)}`;
+    } else if (st === 'picked_up' || st.includes('picked')) {
+      title = 'Picked Up By Rider';
+    } else if (st.includes('assign') || st.includes('pickup') || st === 'assigned') {
+      title = 'Pickup Process';
     } else if (ev.title) {
       title = ev.title;
     } else {
       title = st.charAt(0).toUpperCase() + st.slice(1);
     }
 
-    const timeStr = formatTimelineTime(ev.at || ev.time || ev.created_at || shipment.created_at);
+    const rawAt = ev.at || ev.time || ev.created_at || shipment.created_at;
+    const timeStr = formatTimelineTime(rawAt);
+    const epochMs = parseEventTimestamp(rawAt);
 
     let cleanNotes = ev.notes || '';
     if (!isAdminPortal) {
@@ -511,14 +553,16 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
         /3PL|third-party|third party|external courier|external waybill|NCM|Upaya|Nepal Post|Aramex/i.test(cleanNotes);
 
       if (is3PLNote) {
-        if (st.includes('deliver') && !st.includes('out')) {
+        if (st.includes('fail')) {
+          cleanNotes = 'Delivery attempt failed.';
+        } else if (st.includes('deliver') && !st.includes('out')) {
           cleanNotes = 'Parcel successfully delivered to recipient.';
         } else if (st.includes('out')) {
           cleanNotes = 'Out for delivery to recipient address.';
         } else if (st.includes('dispatch') || st.includes('in_transit')) {
           cleanNotes = 'Dispatched for transit to destination hub.';
         } else if (st.includes('picked') || st.includes('received')) {
-          cleanNotes = 'Received and processed at origin hub.';
+          cleanNotes = 'Received and processed at hub.';
         } else {
           cleanNotes = 'Order processing in hub inventory.';
         }
@@ -528,30 +572,54 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
     return {
       title,
       time: timeStr,
+      epochMs,
+      originalIdx,
       notes: cleanNotes,
       location: ev.location || '',
       rawStatus: st,
+      isInitialBooking: title === 'Order Created' && st === 'pending',
     };
   };
 
-  // Timeline events: Reverse chronological order (latest event at top, Order Created at bottom)
-  const timelineEvents = rawEvents
-    .filter((ev) => {
-      if (isAdminPortal) return true;
-      const notes = String(ev.notes || '');
-      const title = String(ev.title || '');
-      // If event is a 3PL handover or mentions external courier, hide it completely from vendors
-      if (
-        ev.partner ||
-        /3PL|third-party|third party|external courier|external waybill|waybill|handover|handed over|NCM|Upaya|Nepal Post|Aramex|Sundar|Tiger/i.test(notes) ||
-        /3PL|third-party|third party|external courier|handover/i.test(title)
-      ) {
-        return false;
+  // Timeline events: Filtered, sorted reverse-chronologically (latest on top, Order Created at bottom), and deduplicated
+  const filteredRawEvents = (Array.isArray(rawEvents) ? rawEvents : []).filter((ev) => {
+    if (!ev) return false;
+    if (isAdminPortal) return true;
+    const notes = String(ev.notes || '');
+    const title = String(ev.title || '');
+    // Hide explicit 3PL handover/partner entries from vendors while preserving sanitized carrier_tracking updates
+    if (
+      ev.partner ||
+      /3PL|third-party|third party|external courier|external waybill|waybill|handover|handed over|NCM|Upaya|Nepal Post|Aramex|Sundar|Tiger/i.test(notes) ||
+      /3PL|third-party|third party|external courier|handover/i.test(title)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const effectiveEvents = filteredRawEvents.length > 0
+    ? filteredRawEvents
+    : [{ status: 'pending', notes: 'Order created via system.', location: originBranch?.name || null, at: shipment.created_at }];
+
+  const seenTimelineKeys = new Set();
+  const timelineEvents = effectiveEvents
+    .map((ev, idx) => formatTimelineEvent(ev, idx))
+    .sort((a, b) => {
+      // Keep Order Created anchored at the bottom
+      if (a.isInitialBooking && !b.isInitialBooking) return 1;
+      if (!a.isInitialBooking && b.isInitialBooking) return -1;
+      if (a.epochMs && b.epochMs && a.epochMs !== b.epochMs) {
+        return b.epochMs - a.epochMs;
       }
-      return true;
+      return b.originalIdx - a.originalIdx;
     })
-    .map(formatTimelineEvent)
-    .reverse();
+    .filter((ev) => {
+      const key = `${ev.title.toLowerCase()}|${ev.time}|${(ev.notes || '').toLowerCase()}`;
+      if (seenTimelineKeys.has(key)) return false;
+      seenTimelineKeys.add(key);
+      return true;
+    });
 
   const handlePrint = () => {
     printShipmentLabel(shipment, company, customer, originBranch, destBranch, {

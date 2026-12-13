@@ -2055,9 +2055,17 @@ export async function getVendorSafeUpayaTracking(db, { trackingNumber = '', ship
   }
 
   if (!link && shipmentId) {
-    link = await db.prepare(`
+    const candidateById = await db.prepare(`
       SELECT * FROM upaya_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
     `).bind(String(shipmentId)).first().catch(() => null);
+    if (candidateById) {
+      const candRef = String(candidateById.order_reference_id || '').trim().replace(/_/g, '-').toUpperCase();
+      const reqRef = trk.replace(/_/g, '-').toUpperCase();
+      // Guard against vendor_order.id colliding with an unrelated shipments.id
+      if (!reqRef || !candRef || candRef === reqRef) {
+        link = candidateById;
+      }
+    }
   }
 
   if (!link && trk) {
@@ -2136,9 +2144,11 @@ export async function getVendorSafeUpayaTracking(db, { trackingNumber = '', ship
 export async function enrichOrdersWithUpayaTracking(
   db,
   rows = [],
-  { isSingleLookup = false, stripThirdParty = false, waitUntil = null, forceLive = false } = {}
+  { isSingleLookup = false, stripThirdParty = false, waitUntil = null, forceLive = false, sourceTable = 'shipments' } = {}
 ) {
   if (!Array.isArray(rows) || rows.length === 0) return rows;
+  const sanitizeOutput = (r) =>
+    stripThirdParty ? { ...r, third_party_courier_name: null, third_party_order_id: null } : r;
   try {
     await ensureUpayaTables(db);
     const { results: links } = await db
@@ -2152,9 +2162,16 @@ export async function enrichOrdersWithUpayaTracking(
       .all()
       .catch(() => ({ results: [] }));
 
-    if (!links || links.length === 0) return rows;
+    if (!links || links.length === 0) return rows.map(sanitizeOutput);
 
     // Build fast lookup maps
+    const normalizeRefKey = (val) =>
+      String(val || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .toUpperCase();
+
     const byRef = new Map();
     const byShipId = new Map();
     const byTrkCode = new Map();
@@ -2164,6 +2181,8 @@ export async function enrichOrdersWithUpayaTracking(
         byRef.set(ref, l);
         byRef.set(ref.replace(/_/g, '-'), l);
         byRef.set(ref.replace(/[^a-zA-Z0-9_ ]/g, '_'), l);
+        const normKey = normalizeRefKey(ref);
+        if (normKey) byRef.set(normKey, l);
       }
       if (l.internal_shipment_id) {
         byShipId.set(String(l.internal_shipment_id).trim(), l);
@@ -2173,21 +2192,30 @@ export async function enrichOrdersWithUpayaTracking(
       }
     }
 
-    // Match rows to links strictly (prioritize exact third_party_order_id, then internal_shipment_id, then ref match)
+    // Match rows to links strictly:
+    // 1. Exact third_party_order_id (Upaya tracking_code)
+    // 2. Exact normalized tracking_number <-> order_reference_id (globally unique across shipments & vendor_order)
+    // 3. internal_shipment_id ONLY for 'shipments' rows AND ONLY when order_reference_id does not contradict tracking_number
+    //    (NEVER match vendor_order.id against internal_shipment_id because they use separate autoincrement sequences!)
     const matchedPairs = rows.map((row) => {
       const trk = String(row.tracking_number || '').trim();
       const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+      const trkNorm = normalizeRefKey(trk);
       const byWaybill = row.third_party_order_id ? byTrkCode.get(String(row.third_party_order_id).trim()) : null;
-      const byId = row.id ? byShipId.get(String(row.id)) : null;
-      const byReference = trk ? (byRef.get(trk) || byRef.get(trkUnderscore) || byShipId.get(trk)) : null;
+      const byReference = trk
+        ? (byRef.get(trk) || byRef.get(trkUnderscore) || (trkNorm ? byRef.get(trkNorm) : null) || byShipId.get(trk))
+        : null;
 
-      // Guard: if a link matched only by reference string, ensure it doesn't belong to a different shipment with a different waybill
-      let link = byWaybill || byId || null;
-      if (!link && byReference) {
-        const refShipId = String(byReference.internal_shipment_id || '').trim();
-        const isDifferentNumericId = /^\d+$/.test(refShipId) && row.id && refShipId !== String(row.id) && !row.third_party_order_id;
-        if (!isDifferentNumericId) {
-          link = byReference;
+      let link = byWaybill || byReference || null;
+
+      if (!link && sourceTable === 'shipments' && row.id) {
+        const candidateById = byShipId.get(String(row.id));
+        if (candidateById) {
+          const candRefNorm = normalizeRefKey(candidateById.order_reference_id);
+          // Only accept numeric ID match if tracking_number is absent or matches the link's reference
+          if (!trkNorm || !candRefNorm || candRefNorm === trkNorm) {
+            link = candidateById;
+          }
         }
       }
       return { row, link };
@@ -2247,7 +2275,7 @@ export async function enrichOrdersWithUpayaTracking(
     }
 
     return matchedPairs.map(({ row, link }) => {
-      if (!link) return row;
+      if (!link) return sanitizeOutput(row);
 
       let rawDetails = null;
       if (link.raw_details_json) {
@@ -2304,7 +2332,7 @@ export async function enrichOrdersWithUpayaTracking(
     });
   } catch (err) {
     console.warn('enrichOrdersWithUpayaTracking warning:', err.message);
-    return rows;
+    return rows.map(sanitizeOutput);
   }
 }
 
