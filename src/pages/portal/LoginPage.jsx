@@ -899,16 +899,6 @@ export function LoginPage({ defaultTab = 'login' }) {
                 )}
               </div>
             )}
-
-            <button
-              type="button"
-              className="rtc-pub-nav-btn"
-              onClick={() => setLang(lang === 'en' ? 'ne' : 'en')}
-              title="Switch Language (English / Nepali)"
-              style={{ padding: '8px 10px' }}
-            >
-              <span>{lang === 'en' ? 'नेपाली' : 'EN'}</span>
-            </button>
           </nav>
         </div>
       </header>
@@ -1457,19 +1447,6 @@ export function LoginPage({ defaultTab = 'login' }) {
           ref={loginSectionRef}
           className={`rtc-login-form-side ${activeTab !== 'login' && siteConfig.show_tracking_menu ? 'mobile-hidden' : ''}`}
         >
-          {/* Top Bar: Language Toggle & Night/Day Mode Toggle */}
-          <div className="rtc-login-top-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
-            <ThemeToggleBtn variant="pill" style={{ color: 'var(--text, #0f172a)' }} />
-            <div
-              className="rtc-lang-toggle-btn"
-              onClick={() => setLang(lang === 'en' ? 'ne' : 'en')}
-              title="Toggle Language (English / Nepali)"
-            >
-              <span className={`rtc-lang-opt ${lang === 'en' ? 'active' : ''}`}>EN</span>
-              <span className={`rtc-lang-opt ${lang === 'ne' ? 'active' : ''}`}>ने</span>
-            </div>
-          </div>
-
           {/* Center Form Section */}
           <div className="rtc-login-form-main">
             {/* RTC Logo & Title */}
@@ -1479,23 +1456,7 @@ export function LoginPage({ defaultTab = 'login' }) {
                 alt={siteConfig.brand_name}
                 className="rtc-login-brand-logo"
               />
-              <div className="rtc-login-subtitle">{currentRoleOption.title} — {t.signInTitle}</div>
-            </div>
-
-            {/* Portal Role Selector Tabs (Vendor, Branch, Rider, Admin) */}
-            <div className="rtc-role-tabs" role="tablist" aria-label="Portal Role">
-              {PORTAL_ROLE_OPTIONS.map((roleOpt) => (
-                <button
-                  key={roleOpt.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={loginRoleTab === roleOpt.key}
-                  className={`rtc-role-tab ${loginRoleTab === roleOpt.key ? 'active' : ''}`}
-                  onClick={() => setLoginRoleTab(roleOpt.key)}
-                >
-                  {roleOpt.label}
-                </button>
-              ))}
+              <div className="rtc-login-subtitle">{t.signInTitle}</div>
             </div>
 
             {/* Force Logout Security Alert */}
@@ -1561,7 +1522,7 @@ export function LoginPage({ defaultTab = 'login' }) {
                     className="rtc-field-input"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder={lang === 'en' ? currentRoleOption.placeholder : t.usernamePlaceholder}
+                    placeholder={t.usernamePlaceholder}
                     required
                     autoComplete="username"
                   />
