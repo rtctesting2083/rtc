@@ -3546,6 +3546,52 @@ export const d1Api = {
     }
   },
 
+  // Lightweight Branch Online Presence heartbeat & explicit offline signal
+  pingBranchPresence: async ({ branchId, companyId = 1, activeUserName = null, force = false } = {}) => {
+    if (!branchId) return { success: false };
+    try {
+      const res = await fetch('/api/branch/presence/ping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branch_id: Number(branchId),
+          company_id: Number(companyId || 1),
+          active_user_name: activeUserName || null,
+          force: Boolean(force),
+        }),
+      });
+      return await res.json().catch(() => ({ success: res.ok }));
+    } catch {
+      return { success: false };
+    }
+  },
+
+  markBranchOffline: async ({ branchId, companyId = 1, useBeacon = false } = {}) => {
+    if (!branchId) return { success: false };
+    const payload = JSON.stringify({
+      branch_id: Number(branchId),
+      company_id: Number(companyId || 1),
+    });
+    if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon('/api/branch/presence/offline', blob);
+        return { success: true };
+      } catch {}
+    }
+    try {
+      const res = await fetch('/api/branch/presence/offline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: payload,
+      });
+      return await res.json().catch(() => ({ success: res.ok }));
+    } catch {
+      return { success: false };
+    }
+  },
+
   getRiderCommissionWallet: async (riderId, companyId = 1) => {
     try {
       const res = await fetch(`/api/rider/commission/wallet?rider_id=${riderId}&company_id=${companyId}`);

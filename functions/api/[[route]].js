@@ -16439,10 +16439,54 @@ export async function onRequest(context) {
         path === 'chat/config' ||
         path === 'admin/settings/chat' ||
         path === 'admin/chat/conversations' ||
+        path === 'branch/presence/ping' ||
+        path === 'branch/presence/offline' ||
         /^chat\/conversations\/\d+\/messages$/.test(path) ||
         /^chat\/conversations\/\d+\/mark-read$/.test(path)
       ) {
         const chatSvc = await import('./services/AdminBranchChatService.js');
+
+        // 0a. POST /api/branch/presence/ping (Throttled online presence heartbeat)
+        if (path === 'branch/presence/ping' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const branchId = Number(body.branch_id || url.searchParams.get('branch_id') || 0);
+            const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            const activeUserName = body.active_user_name || body.user_name || null;
+            const force = Boolean(body.force);
+            if (!branchId) {
+              return jsonResponse({ success: false, error: 'Valid branch_id is required' }, 400);
+            }
+            const res = await chatSvc.pingBranchPresence(db, {
+              branchId,
+              companyId: cid,
+              activeUserName,
+              force,
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to update branch presence' }, 400);
+          }
+        }
+
+        // 0b. POST /api/branch/presence/offline (Explicit logout / tab-close offline signal)
+        if (path === 'branch/presence/offline' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const branchId = Number(body.branch_id || url.searchParams.get('branch_id') || 0);
+            const cid = Number(body.company_id || url.searchParams.get('company_id') || 1);
+            if (!branchId) {
+              return jsonResponse({ success: false, error: 'Valid branch_id is required' }, 400);
+            }
+            const res = await chatSvc.markBranchOffline(db, {
+              branchId,
+              companyId: cid,
+            });
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to mark branch offline' }, 400);
+          }
+        }
 
         // 1. GET /api/chat/config?company_id=1[&branch_id=...&role=ADMIN|BRANCH]
         if (path === 'chat/config' && method === 'GET') {

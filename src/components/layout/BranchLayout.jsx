@@ -120,6 +120,50 @@ export function BranchLayout() {
     ? (currentBranch.staffRoles || []).find((r) => r.id === Number(staffUser.role_id))
     : null;
 
+  // Lightweight Branch Online Presence heartbeat (35s interval while visible, immediate offline on unload/close)
+  useEffect(() => {
+    const activeBranchId = Number(session?.branchId || 0);
+    if (!activeBranchId || session?.type !== 'branch' || session?.viewingBranchAsAdmin) return undefined;
+
+    const cid = Number(company?.id || 1);
+    const activeUserLabel = staffUser
+      ? `${staffUser.name}${staffRole?.name ? ` (${staffRole.name})` : ''}`
+      : (currentBranch?.contact_person || 'Branch Manager');
+
+    const sendPing = (force = false) => {
+      if (typeof document !== 'undefined' && document.hidden && !force) return;
+      d1Api.pingBranchPresence({
+        branchId: activeBranchId,
+        companyId: cid,
+        activeUserName: activeUserLabel,
+        force,
+      });
+    };
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        sendPing(true);
+      }
+    };
+
+    const handleUnload = () => {
+      d1Api.markBranchOffline({ branchId: activeBranchId, companyId: cid, useBeacon: true });
+    };
+
+    sendPing(true);
+    const heartbeatTimer = setInterval(() => sendPing(false), 35000);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      clearInterval(heartbeatTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [session?.branchId, session?.type, session?.viewingBranchAsAdmin, company?.id, staffUser?.name, staffRole?.name, currentBranch?.contact_person]);
+
   const allowedPermissions = staffRole ? staffRole.permissions : null;
   const isAllowed = (key) => !allowedPermissions || allowedPermissions.includes(key);
 

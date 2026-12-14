@@ -7,33 +7,144 @@
  * and atomic `db.batch()` writes for messages and unread counters.
  */
 
+export const ONLINE_WINDOW_SECONDS = 75;
+export const PRESENCE_WRITE_THROTTLE_SECONDS = 25;
+
+let _chatSchemaReady = false;
+// Per-isolate throttle map (branchId -> last write epoch ms) to eliminate redundant D1 writes
+const _presenceThrottleCache = new Map();
+
 export async function ensureChatSchema(db) {
+  if (_chatSchemaReady) return;
   try {
-    await db
-      .prepare(
+    await db.batch([
+      db.prepare(
         "CREATE TABLE IF NOT EXISTS chat_settings (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1 UNIQUE, is_chat_enabled INTEGER NOT NULL DEFAULT 1, allow_branch_attachments INTEGER NOT NULL DEFAULT 0, allow_order_tagging INTEGER NOT NULL DEFAULT 1, polling_interval_seconds INTEGER NOT NULL DEFAULT 5, updated_by TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')))"
-      )
-      .run();
-
-    await db
-      .prepare(
+      ),
+      db.prepare(
         "CREATE TABLE IF NOT EXISTS chat_conversations (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL DEFAULT 1, branch_id INTEGER NOT NULL UNIQUE, last_message_preview TEXT, last_message_sender_role TEXT, last_message_at TEXT, admin_unread_count INTEGER NOT NULL DEFAULT 0, branch_unread_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')))"
-      )
-      .run();
-
-    await db
-      .prepare(
+      ),
+      db.prepare(
         "CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, sender_role TEXT NOT NULL, sender_user_id TEXT NOT NULL, sender_name TEXT NOT NULL, message_text TEXT NOT NULL, related_shipment_id TEXT, attachment_url TEXT, is_read_by_recipient INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')))"
-      )
-      .run();
-
-    await db
-      .prepare('CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_id ON chat_messages (conversation_id, id)')
-      .run()
-      .catch(() => {});
+      ),
+      db.prepare(
+        "CREATE TABLE IF NOT EXISTS branch_presence (branch_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL DEFAULT 1, last_seen_at TEXT NOT NULL DEFAULT (datetime('now')), active_user_name TEXT, is_explicitly_offline INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))"
+      ),
+      db.prepare('CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_id ON chat_messages (conversation_id, id)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS idx_branch_presence_last_seen ON branch_presence (last_seen_at, is_explicitly_offline)'),
+    ]);
+    _chatSchemaReady = true;
   } catch (e) {
     console.warn('ensureChatSchema notice:', e?.message || e);
   }
+}
+
+/**
+ * Lightweight, throttled branch online presence ping.
+ * Skips redundant D1 writes when the branch was already written within PRESENCE_WRITE_THROTTLE_SECONDS (25s)
+ * unless `force` is true (e.g., fresh login or tab visibility resume).
+ */
+export async function pingBranchPresence(
+  db,
+  { branchId, companyId = 1, activeUserName = null, force = false } = {}
+) {
+  const bId = Number(branchId);
+  const cid = Number(companyId || 1);
+  if (!bId) throw new Error('Valid branch_id is required');
+
+  const cleanUser = activeUserName ? String(activeUserName).trim().substring(0, 120) : null;
+  const nowMs = Date.now();
+  const prevMs = _presenceThrottleCache.get(bId) || 0;
+
+  // Fast isolate-level throttle skip (zero D1 queries when pinged again within 25s)
+  if (!force && prevMs > 0 && nowMs - prevMs < PRESENCE_WRITE_THROTTLE_SECONDS * 1000) {
+    return {
+      success: true,
+      branch_id: bId,
+      is_online: true,
+      throttled: true,
+      online_window_seconds: ONLINE_WINDOW_SECONDS,
+    };
+  }
+
+  await ensureChatSchema(db);
+
+  // D1-level upsert with conditional update guard so even across isolates,
+  // redundant writes within 25s are skipped unless branch was explicitly offline or force=true.
+  if (force) {
+    await db
+      .prepare(
+        `INSERT INTO branch_presence (branch_id, company_id, last_seen_at, active_user_name, is_explicitly_offline, updated_at)
+         VALUES (?, ?, datetime('now'), ?, 0, datetime('now'))
+         ON CONFLICT(branch_id) DO UPDATE SET
+           company_id = excluded.company_id,
+           last_seen_at = datetime('now'),
+           active_user_name = COALESCE(excluded.active_user_name, branch_presence.active_user_name),
+           is_explicitly_offline = 0,
+           updated_at = datetime('now')`
+      )
+      .bind(bId, cid, cleanUser)
+      .run();
+  } else {
+    await db
+      .prepare(
+        `INSERT INTO branch_presence (branch_id, company_id, last_seen_at, active_user_name, is_explicitly_offline, updated_at)
+         VALUES (?, ?, datetime('now'), ?, 0, datetime('now'))
+         ON CONFLICT(branch_id) DO UPDATE SET
+           company_id = excluded.company_id,
+           last_seen_at = datetime('now'),
+           active_user_name = COALESCE(excluded.active_user_name, branch_presence.active_user_name),
+           is_explicitly_offline = 0,
+           updated_at = datetime('now')
+         WHERE branch_presence.is_explicitly_offline = 1
+            OR (unixepoch('now') - unixepoch(branch_presence.last_seen_at)) >= ?`
+      )
+      .bind(bId, cid, cleanUser, PRESENCE_WRITE_THROTTLE_SECONDS)
+      .run();
+  }
+
+  _presenceThrottleCache.set(bId, nowMs);
+  if (_presenceThrottleCache.size > 1000) {
+    const oldestKey = _presenceThrottleCache.keys().next().value;
+    if (oldestKey !== undefined) _presenceThrottleCache.delete(oldestKey);
+  }
+
+  return {
+    success: true,
+    branch_id: bId,
+    is_online: true,
+    throttled: false,
+    online_window_seconds: ONLINE_WINDOW_SECONDS,
+  };
+}
+
+/**
+ * Mark a branch explicitly offline on logout or tab unload so Admin Portal reflects offline immediately.
+ */
+export async function markBranchOffline(db, { branchId, companyId = 1 } = {}) {
+  const bId = Number(branchId);
+  const cid = Number(companyId || 1);
+  if (!bId) throw new Error('Valid branch_id is required');
+
+  await ensureChatSchema(db);
+  _presenceThrottleCache.delete(bId);
+
+  await db
+    .prepare(
+      `INSERT INTO branch_presence (branch_id, company_id, last_seen_at, is_explicitly_offline, updated_at)
+       VALUES (?, ?, datetime('now'), 1, datetime('now'))
+       ON CONFLICT(branch_id) DO UPDATE SET
+         is_explicitly_offline = 1,
+         updated_at = datetime('now')`
+    )
+    .bind(bId, cid)
+    .run();
+
+  return {
+    success: true,
+    branch_id: bId,
+    is_online: false,
+  };
 }
 
 export async function getChatConfig(db, companyId = 1) {
@@ -128,7 +239,12 @@ export async function getOrCreateConversation(db, branchId, companyId = 1) {
 }
 
 /**
- * List branches + conversation threads for Admin Chat Inbox (sorted by last_message_at DESC)
+ * List branches + conversation threads + live online presence for Admin "Branch Support Chat"
+ * Deterministic top-first sorting:
+ *   1. is_online DESC (Online branches always pinned to the very top)
+ *   2. admin_unread_count DESC (Unread messages prioritized within online/offline groups)
+ *   3. COALESCE(last_message_at, last_seen_at) DESC (Most recent activity first)
+ *   4. branch_name ASC (Alphabetical tie-breaker)
  */
 export async function listAdminChatConversations(db, companyId = 1, { search = '' } = {}) {
   const cid = Number(companyId || 1);
@@ -146,40 +262,74 @@ export async function listAdminChatConversations(db, companyId = 1, { search = '
       c.last_message_sender_role,
       c.last_message_at,
       COALESCE(c.admin_unread_count, 0) AS admin_unread_count,
-      COALESCE(c.branch_unread_count, 0) AS branch_unread_count
+      COALESCE(c.branch_unread_count, 0) AS branch_unread_count,
+      p.last_seen_at,
+      p.active_user_name,
+      COALESCE(p.is_explicitly_offline, 0) AS is_explicitly_offline,
+      CASE
+        WHEN p.branch_id IS NOT NULL
+         AND COALESCE(p.is_explicitly_offline, 0) = 0
+         AND (unixepoch('now') - unixepoch(p.last_seen_at)) <= ?
+        THEN 1
+        ELSE 0
+      END AS is_online
     FROM branches b
     LEFT JOIN chat_conversations c ON c.branch_id = b.id
+    LEFT JOIN branch_presence p ON p.branch_id = b.id
     WHERE b.company_id = ?
   `;
-  const params = [cid];
+  const params = [ONLINE_WINDOW_SECONDS, cid];
 
   if (search && search.trim()) {
     const like = `%${search.trim()}%`;
-    sql += " AND (b.name LIKE ? OR COALESCE(b.branch_code, '') LIKE ? OR COALESCE(b.phone, '') LIKE ?)";
-    params.push(like, like, like);
+    sql += " AND (b.name LIKE ? OR COALESCE(b.branch_code, '') LIKE ? OR COALESCE(b.phone, '') LIKE ? OR COALESCE(p.active_user_name, '') LIKE ?)";
+    params.push(like, like, like, like);
   }
 
   sql += `
     ORDER BY
-      CASE WHEN c.last_message_at IS NOT NULL THEN 0 ELSE 1 END,
-      c.last_message_at DESC,
+      is_online DESC,
       COALESCE(c.admin_unread_count, 0) DESC,
+      CASE WHEN COALESCE(c.last_message_at, p.last_seen_at) IS NOT NULL THEN 0 ELSE 1 END ASC,
+      COALESCE(c.last_message_at, p.last_seen_at) DESC,
       b.name ASC
     LIMIT 250
   `;
 
-  const rowsRes = await db.prepare(sql).bind(...params).all();
-  const rows = rowsRes?.results || [];
+  const [rowsRes, unreadAgg, onlineAgg] = await Promise.all([
+    db.prepare(sql).bind(...params).all(),
+    db
+      .prepare('SELECT COALESCE(SUM(admin_unread_count), 0) AS total_unread FROM chat_conversations WHERE company_id = ?')
+      .bind(cid)
+      .first()
+      .catch(() => ({ total_unread: 0 })),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS online_cnt
+         FROM branch_presence p
+         INNER JOIN branches b ON b.id = p.branch_id
+         WHERE b.company_id = ?
+           AND COALESCE(p.is_explicitly_offline, 0) = 0
+           AND (unixepoch('now') - unixepoch(p.last_seen_at)) <= ?`
+      )
+      .bind(cid, ONLINE_WINDOW_SECONDS)
+      .first()
+      .catch(() => ({ online_cnt: 0 })),
+  ]);
 
-  const unreadAgg = await db
-    .prepare('SELECT COALESCE(SUM(admin_unread_count), 0) AS total_unread FROM chat_conversations WHERE company_id = ?')
-    .bind(cid)
-    .first()
-    .catch(() => ({ total_unread: 0 }));
+  const rows = (rowsRes?.results || []).map((r) => ({
+    ...r,
+    is_online: Number(r.is_online) === 1,
+    is_explicitly_offline: Number(r.is_explicitly_offline) === 1,
+    admin_unread_count: Number(r.admin_unread_count || 0),
+    branch_unread_count: Number(r.branch_unread_count || 0),
+  }));
 
   return {
     success: true,
     config,
+    online_window_seconds: ONLINE_WINDOW_SECONDS,
+    online_count: Number(onlineAgg?.online_cnt || 0),
     total_admin_unread: Number(unreadAgg?.total_unread || 0),
     conversations: rows,
   };
@@ -233,6 +383,10 @@ export async function getConversationMessages(
 
   // Mark incoming messages read atomically if requested
   const role = String(viewerRole || '').toUpperCase().trim();
+  // Piggyback throttled branch presence when branch polls chat messages (skips write if <25s elapsed)
+  if (role === 'BRANCH') {
+    await pingBranchPresence(db, { branchId: bId, companyId: cid }).catch(() => {});
+  }
   if (markRead && (role === 'ADMIN' || role === 'BRANCH')) {
     const incomingSenderRole = role === 'ADMIN' ? 'BRANCH' : 'ADMIN';
     const unreadCol = role === 'ADMIN' ? 'admin_unread_count' : 'branch_unread_count';
@@ -355,6 +509,15 @@ export async function sendChatMessage(
 
   const batchRes = await db.batch([insertMsgStmt, updateConvStmt]);
   const insertedId = batchRes?.[0]?.meta?.last_row_id;
+
+  // Refresh branch online presence when a branch sends a message (throttled to 25s)
+  if (role === 'BRANCH') {
+    await pingBranchPresence(db, {
+      branchId: bId,
+      companyId: cid,
+      activeUserName: senderName || null,
+    }).catch(() => {});
+  }
 
   const createdMsg = insertedId
     ? await db.prepare('SELECT * FROM chat_messages WHERE id = ?').bind(insertedId).first()

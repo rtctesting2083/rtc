@@ -478,6 +478,12 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    if (session?.type === 'branch' && session?.branchId && !session?.viewingBranchAsAdmin) {
+      d1Api.markBranchOffline({
+        branchId: session.branchId,
+        companyId: session.companyId || 1,
+      });
+    }
     setSession(null);
   };
 

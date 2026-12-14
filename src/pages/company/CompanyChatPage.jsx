@@ -48,6 +48,49 @@ const fmtShortDate = (iso) => {
   }
 };
 
+const fmtLastSeen = (iso) => {
+  if (!iso) return 'Offline';
+  try {
+    const str = String(iso);
+    const d = new Date(str.includes('T') ? str : str.replace(' ', 'T') + 'Z');
+    if (isNaN(d.getTime())) return 'Offline';
+    const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (diffSec < 60) return 'Last seen just now';
+    if (diffSec < 3600) return `Last seen ${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `Last seen ${Math.floor(diffSec / 3600)}h ago`;
+    return `Last seen ${fmtShortDate(iso)}`;
+  } catch {
+    return 'Offline';
+  }
+};
+
+const getBranchInitials = (name) => {
+  const words = String(name || 'BR').replace(/[^a-zA-Z0-9\s]/g, '').trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return String(words[0] || 'BR').slice(0, 2).toUpperCase();
+};
+
+// Deterministic client-side top-priority sort matching server ORDER BY:
+// 1. Online branches first -> 2. Unread DESC -> 3. Recent activity DESC -> 4. Name ASC
+const sortConversationsByPresence = (list = []) =>
+  [...list].sort((a, b) => {
+    const aOnline = a?.is_online ? 1 : 0;
+    const bOnline = b?.is_online ? 1 : 0;
+    if (bOnline !== aOnline) return bOnline - aOnline;
+
+    const aUnread = Number(a?.admin_unread_count || 0);
+    const bUnread = Number(b?.admin_unread_count || 0);
+    if (bUnread !== aUnread) return bUnread - aUnread;
+
+    const aTs = a?.last_message_at || a?.last_seen_at || '';
+    const bTs = b?.last_message_at || b?.last_seen_at || '';
+    if (aTs && !bTs) return -1;
+    if (!aTs && bTs) return 1;
+    if (aTs !== bTs) return bTs.localeCompare(aTs);
+
+    return String(a?.branch_name || '').localeCompare(String(b?.branch_name || ''));
+  });
+
 export function CompanyChatPage() {
   const navigate = useNavigate();
   const { company } = useCompany();
@@ -56,6 +99,7 @@ export function CompanyChatPage() {
 
   const [config, setConfig] = useState({ is_chat_enabled: true, allow_order_tagging: true, allow_branch_attachments: false, polling_interval_seconds: 5 });
   const [conversations, setConversations] = useState([]);
+  const [onlineCount, setOnlineCount] = useState(0);
   const [totalUnread, setTotalUnread] = useState(0);
   const [search, setSearch] = useState('');
   const [loadingList, setLoadingList] = useState(true);
@@ -90,7 +134,13 @@ export function CompanyChatPage() {
         const res = await d1Api.getAdminChatConversations(companyId, { search: search.trim() });
         if (res?.success) {
           if (res.config) setConfig(res.config);
-          setConversations(res.conversations || []);
+          const sorted = sortConversationsByPresence(res.conversations || []);
+          setConversations(sorted);
+          const nextOnline =
+            res.online_count !== undefined
+              ? Number(res.online_count || 0)
+              : sorted.filter((c) => Boolean(c.is_online)).length;
+          setOnlineCount(nextOnline);
           const nextUnread = Number(res.total_admin_unread || 0);
           setTotalUnread(nextUnread);
           window.dispatchEvent(new CustomEvent('rtc-chat-unread-updated', { detail: { role: 'ADMIN', unreadCount: nextUnread } }));
@@ -136,8 +186,10 @@ export function CompanyChatPage() {
           setMessages(list);
           lastMsgIdRef.current = list.length ? Number(list[list.length - 1].id) : 0;
           setConversations((prev) => {
-            const updated = prev.map((c) =>
-              Number(c.branch_id) === Number(selectedBranchId) ? { ...c, admin_unread_count: 0 } : c
+            const updated = sortConversationsByPresence(
+              prev.map((c) =>
+                Number(c.branch_id) === Number(selectedBranchId) ? { ...c, admin_unread_count: 0 } : c
+              )
             );
             const nextUnread = updated.reduce((sum, c) => sum + Number(c.admin_unread_count || 0), 0);
             setTotalUnread(nextUnread);
@@ -283,6 +335,13 @@ export function CompanyChatPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <MessageSquare size={20} color="#dc2626" />
           <strong style={{ fontSize: '16px', color: '#0f172a' }}>Branch Support Chat</strong>
+          <span
+            className={`rtc-chat-online-pill ${onlineCount > 0 ? '' : 'empty'}`}
+            title="Branches currently active on Branch Portal"
+          >
+            <span className={`rtc-chat-presence-dot ${onlineCount > 0 ? 'online' : 'offline'}`} />
+            <span>{onlineCount} Online</span>
+          </span>
           <span className={`rtc-chat-status-pill ${config.is_chat_enabled ? 'enabled' : 'disabled'}`}>
             <Power size={12} />
             {config.is_chat_enabled ? 'Chat Enabled' : 'Chat Disabled'}
@@ -409,20 +468,39 @@ export function CompanyChatPage() {
             ) : (
               conversations.map((c) => {
                 const isActive = Number(c.branch_id) === Number(selectedBranchId);
+                const isOnline = Boolean(c.is_online);
                 return (
                   <button
                     key={c.branch_id}
                     type="button"
-                    className={`rtc-chat-thread-item ${isActive ? 'active' : ''}`}
+                    className={`rtc-chat-thread-item ${isOnline ? 'is-online' : ''} ${isActive ? 'active' : ''}`}
                     onClick={() => {
                       setSelectedBranchId(c.branch_id);
                       setMobileShowThread(true);
                     }}
                   >
+                    <div className={`rtc-chat-avatar ${isOnline ? 'online' : ''}`} title={isOnline ? 'Branch Online' : fmtLastSeen(c.last_seen_at)}>
+                      {getBranchInitials(c.branch_name)}
+                      <span className={`rtc-chat-avatar-dot ${isOnline ? 'online' : 'offline'}`} />
+                    </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="rtc-chat-thread-name">{c.branch_name}</div>
-                      <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                        {c.branch_code || `BR-${c.branch_id}`} {c.branch_phone ? `· ${c.branch_phone}` : ''}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                        <div className="rtc-chat-thread-name" style={{ flex: 1 }}>{c.branch_name}</div>
+                        {isOnline && (
+                          <span className="rtc-chat-inline-online">
+                            <span className="rtc-chat-presence-dot online" style={{ width: '6px', height: '6px' }} />
+                            Online
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', marginTop: '1px' }}>
+                        <span>{c.branch_code || `BR-${c.branch_id}`}</span>
+                        {c.branch_phone && <span>· {c.branch_phone}</span>}
+                        {isOnline && c.active_user_name ? (
+                          <span style={{ color: '#15803d', fontWeight: 600 }}>· {c.active_user_name}</span>
+                        ) : !isOnline && c.last_seen_at ? (
+                          <span style={{ color: '#94a3b8' }}>· {fmtLastSeen(c.last_seen_at)}</span>
+                        ) : null}
                       </div>
                       <div className="rtc-chat-thread-preview">
                         {c.last_message_preview
@@ -467,13 +545,31 @@ export function CompanyChatPage() {
                   >
                     <ChevronLeft size={18} />
                   </button>
+                  <div className={`rtc-chat-avatar ${selectedThread?.is_online ? 'online' : ''}`}>
+                    {getBranchInitials(selectedThread?.branch_name || `B${selectedBranchId}`)}
+                    <span className={`rtc-chat-avatar-dot ${selectedThread?.is_online ? 'online' : 'offline'}`} />
+                  </div>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 800, fontSize: '14.5px', color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {selectedThread?.branch_name || `Branch #${selectedBranchId}`}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: '14.5px', color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {selectedThread?.branch_name || `Branch #${selectedBranchId}`}
+                      </div>
+                      {selectedThread?.is_online ? (
+                        <span className="rtc-chat-inline-online">
+                          <span className="rtc-chat-presence-dot online" style={{ width: '6px', height: '6px' }} />
+                          Online
+                        </span>
+                      ) : (
+                        <span className="rtc-chat-inline-offline">
+                          <span className="rtc-chat-presence-dot offline" style={{ width: '6px', height: '6px' }} />
+                          {fmtLastSeen(selectedThread?.last_seen_at)}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '11.5px', color: '#64748b' }}>
                       {selectedThread?.branch_code || `BR-${selectedBranchId}`}
                       {selectedThread?.branch_phone ? ` · ${selectedThread.branch_phone}` : ''}
+                      {selectedThread?.is_online && selectedThread?.active_user_name ? ` · Active: ${selectedThread.active_user_name}` : ''}
                     </div>
                   </div>
                 </div>
