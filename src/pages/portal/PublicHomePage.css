@@ -1,16 +1,22 @@
 /* ==========================================================================
    R.T.C. Courier Pvt. Ltd. — Flagship Public Logistics Website
-   Inspired by Upaya, Nepal Can Move & Gaaubesi — Powered by Cloudflare D1
+   100% Pure RTC Brand Colors (Crimson Red, Deep Maroon & Crisp White)
+   Dynamically driven by Admin Frontend Settings via CSS Custom Properties
    ========================================================================== */
 
 .rtc-web {
-  --brand-primary: #0F2A5E;
-  --brand-secondary: #E11D48;
-  --brand-accent: #F59E0B;
-  --brand-surface: #F8FAFC;
+  --brand-primary: #DC2626;
+  --brand-secondary: #B91C1C;
+  --brand-accent: #991B1B;
+  --brand-surface: #FFFBFB;
+  --brand-dark: color-mix(in srgb, var(--brand-primary) 64%, #2b0404);
+  --brand-darker: color-mix(in srgb, var(--brand-primary) 40%, #160202);
+  --brand-soft: color-mix(in srgb, var(--brand-primary) 8%, #ffffff);
+  --brand-border: color-mix(in srgb, var(--brand-primary) 22%, #ffffff);
+  --brand-shadow: color-mix(in srgb, var(--brand-primary) 28%, transparent);
   min-height: 100vh;
   background: var(--brand-surface);
-  color: #0f172a;
+  color: #18181b;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   display: flex;
   flex-direction: column;
@@ -28,21 +34,22 @@
   padding: 0 20px;
 }
 
-/* ── Announcement & Utility Strip ── */
+/* ── Announcement & Utility Strip (Deep RTC Crimson) ── */
 .rtc-web-announcement {
-  background: var(--brand-accent);
-  color: #111827;
+  background: var(--brand-primary);
+  color: #ffffff;
   text-align: center;
   padding: 7px 16px;
   font-size: 12.5px;
   font-weight: 700;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .rtc-web-utility {
-  background: #091b3d;
-  color: rgba(255, 255, 255, 0.86);
+  background: var(--brand-darker);
+  color: rgba(255, 255, 255, 0.92);
   font-size: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .rtc-web-utility-inner {
@@ -65,7 +72,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.92);
   text-decoration: none;
 }
 
@@ -76,14 +83,19 @@
 }
 
 .rtc-web-lang-pill {
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
   border-radius: 6px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.rtc-web-lang-pill:hover {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 /* ── Sticky Header Navbar ── */
@@ -91,10 +103,10 @@
   position: sticky;
   top: 0;
   z-index: 80;
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid #e2e8f0;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+  border-bottom: 1px solid var(--brand-border);
+  box-shadow: 0 4px 20px rgba(127, 29, 29, 0.06);
 }
 
 .rtc-web-nav-inner {
@@ -110,7 +122,7 @@
   align-items: center;
   gap: 10px;
   text-decoration: none;
-  color: #0f172a;
+  color: #18181b;
   cursor: pointer;
   min-width: 0;
 }
@@ -120,7 +132,7 @@
   height: 42px;
   border-radius: 10px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--brand-border);
   padding: 4px;
   object-fit: contain;
   flex-shrink: 0;
@@ -136,7 +148,7 @@
 
 .rtc-web-logo-tag {
   font-size: 11px;
-  color: #64748b;
+  color: #52525b;
   font-weight: 500;
 }
 
@@ -153,14 +165,14 @@
   border-radius: 8px;
   font-size: 13px;
   font-weight: 700;
-  color: #334155;
+  color: #27272a;
   cursor: pointer;
   transition: color 0.15s ease, background 0.15s ease;
   text-decoration: none;
 }
 
 .rtc-web-nav-link:hover {
-  background: #f1f5f9;
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -187,35 +199,35 @@
 }
 
 .rtc-web-btn-primary {
-  background: var(--brand-secondary);
+  background: var(--brand-primary);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.25);
+  box-shadow: 0 4px 14px var(--brand-shadow);
 }
 
 .rtc-web-btn-primary:hover {
-  filter: brightness(1.07);
+  background: var(--brand-dark);
   transform: translateY(-1px);
 }
 
 .rtc-web-btn-navy {
-  background: var(--brand-primary);
+  background: var(--brand-dark);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(15, 42, 94, 0.2);
+  box-shadow: 0 4px 14px var(--brand-shadow);
 }
 
 .rtc-web-btn-navy:hover {
-  filter: brightness(1.08);
+  background: var(--brand-darker);
   transform: translateY(-1px);
 }
 
 .rtc-web-btn-outline {
   background: #ffffff;
   color: var(--brand-primary);
-  border-color: #cbd5e1;
+  border-color: var(--brand-border);
 }
 
 .rtc-web-btn-outline:hover {
-  background: #f8fafc;
+  background: var(--brand-soft);
   border-color: var(--brand-primary);
 }
 
@@ -229,9 +241,9 @@
   top: calc(100% + 8px);
   width: 245px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--brand-border);
   border-radius: 13px;
-  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 20px 44px rgba(69, 10, 10, 0.16);
   padding: 6px;
   z-index: 100;
 }
@@ -247,18 +259,20 @@
   border-radius: 9px;
   cursor: pointer;
   text-align: left;
-  color: #0f172a;
+  color: #18181b;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .rtc-web-login-drop-item:hover {
-  background: #f1f5f9;
+  background: var(--brand-soft);
+  color: var(--brand-primary);
 }
 
 .rtc-web-mobile-toggle {
   display: none;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--brand-border);
   background: #ffffff;
-  color: #0f172a;
+  color: var(--brand-primary);
   width: 40px;
   height: 40px;
   border-radius: 9px;
@@ -268,7 +282,7 @@
 }
 
 .rtc-web-mobile-drawer {
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--brand-border);
   background: #ffffff;
   padding: 12px 20px 18px;
   display: flex;
@@ -276,13 +290,13 @@
   gap: 6px;
 }
 
-/* ── Hero Section with Embedded Live Order Tracker ── */
+/* ── Hero Section with Embedded Live Order Tracker (Pure RTC Red Gradient) ── */
 .rtc-web-hero {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, var(--brand-primary) 0%, #143678 52%, var(--brand-secondary) 100%);
+  background: linear-gradient(135deg, var(--brand-darker) 0%, var(--brand-dark) 46%, var(--brand-primary) 100%);
   color: #ffffff;
-  padding: 54px 0 68px;
+  padding: 56px 0 72px;
 }
 
 .rtc-web-hero::before {
@@ -290,8 +304,8 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 18% 20%, rgba(255, 255, 255, 0.1) 0%, transparent 45%),
-    radial-gradient(circle at 85% 80%, rgba(245, 158, 11, 0.16) 0%, transparent 40%);
+    radial-gradient(circle at 16% 18%, rgba(255, 255, 255, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 86% 84%, rgba(255, 255, 255, 0.08) 0%, transparent 42%);
   pointer-events: none;
 }
 
@@ -310,8 +324,9 @@
   gap: 8px;
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #ffffff;
   font-size: 12px;
   font-weight: 700;
   margin-bottom: 16px;
@@ -321,23 +336,27 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #22c55e;
-  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.3);
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.3);
 }
 
-.rtc-web-hero-h1 {
-  margin: 0;
-  font-size: clamp(28px, 4.1vw, 46px);
-  font-weight: 900;
-  line-height: 1.12;
-  letter-spacing: -0.8px;
+/* Explicit specificity to beat global h1 rule in index.css */
+.rtc-web .rtc-web-hero-h1 {
+  margin: 0 !important;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: clamp(30px, 4.2vw, 48px) !important;
+  font-weight: 900 !important;
+  line-height: 1.1 !important;
+  letter-spacing: -0.9px !important;
+  color: #ffffff !important;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.16);
 }
 
-.rtc-web-hero-p {
+.rtc-web .rtc-web-hero-p {
   margin: 16px 0 24px;
   font-size: 15.5px;
   line-height: 1.62;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(255, 255, 255, 0.94) !important;
   max-width: 560px;
 }
 
@@ -348,6 +367,29 @@
   margin-bottom: 26px;
 }
 
+.rtc-web-hero-btn-white {
+  background: #ffffff;
+  color: var(--brand-primary);
+  border: 1px solid #ffffff;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+}
+
+.rtc-web-hero-btn-white:hover {
+  background: #fff5f5;
+  transform: translateY(-1px);
+}
+
+.rtc-web-hero-btn-ghost {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+}
+
+.rtc-web-hero-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.24);
+  transform: translateY(-1px);
+}
+
 .rtc-web-hero-trust {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -356,32 +398,33 @@
 }
 
 .rtc-web-hero-trust-box {
-  background: rgba(255, 255, 255, 0.11);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 12px;
-  padding: 11px 12px;
+  padding: 12px 13px;
+  backdrop-filter: blur(4px);
 }
 
 .rtc-web-hero-trust-val {
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 900;
   color: #ffffff;
 }
 
 .rtc-web-hero-trust-lbl {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.88);
   margin-top: 2px;
 }
 
 /* Embedded Hero Order Tracking Card */
 .rtc-web-tracker-card {
   background: #ffffff;
-  color: #0f172a;
+  color: #18181b;
   border-radius: 18px;
   padding: 24px;
-  box-shadow: 0 24px 60px rgba(9, 27, 61, 0.34);
-  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 24px 60px rgba(69, 10, 10, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.7);
 }
 
 .rtc-web-tracker-head {
@@ -389,7 +432,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .rtc-web-tracker-title {
@@ -412,55 +455,65 @@
   flex: 1;
 }
 
-.rtc-web-tracker-input {
+.rtc-web .rtc-web-tracker-input {
   width: 100%;
   height: 46px;
-  padding: 0 36px 0 38px;
-  border-radius: 11px;
-  border: 2px solid #cbd5e1;
-  font-size: 14px;
+  padding: 0 36px 0 38px !important;
+  border-radius: 11px !important;
+  border: 2px solid #e4e4e7 !important;
+  background: #ffffff !important;
+  font-size: 14px !important;
   font-weight: 600;
-  color: #0f172a;
+  color: #18181b !important;
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.rtc-web-tracker-input:focus {
-  border-color: var(--brand-primary);
+.rtc-web .rtc-web-tracker-input:focus {
+  border-color: var(--brand-primary) !important;
+  box-shadow: 0 0 0 3px var(--brand-soft);
 }
 
-.rtc-web-tracker-submit {
+.rtc-web .rtc-web-tracker-submit {
   height: 46px;
-  padding: 0 20px;
+  padding: 0 22px;
   border-radius: 11px;
   border: none;
-  background: var(--brand-secondary);
+  background: var(--brand-primary);
   color: #ffffff;
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   flex-shrink: 0;
+  box-shadow: 0 6px 16px var(--brand-shadow);
+  transition: background 0.15s ease, transform 0.15s ease;
 }
 
-.rtc-web-tracker-submit:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.rtc-web .rtc-web-tracker-submit:hover:not(:disabled) {
+  background: var(--brand-dark);
+  transform: translateY(-1px);
+}
+
+.rtc-web .rtc-web-tracker-submit:disabled {
+  opacity: 0.72;
+  cursor: wait;
 }
 
 /* Tracking Result Inside Hero Card */
 .rtc-web-track-result {
   margin-top: 16px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--brand-border);
   border-radius: 14px;
   overflow: hidden;
-  background: #f8fafc;
+  background: #fffafa;
 }
 
 .rtc-web-track-res-top {
-  background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%);
+  background: linear-gradient(135deg, var(--brand-darker) 0%, var(--brand-primary) 100%);
   color: #ffffff;
   padding: 13px 16px;
   display: flex;
@@ -476,14 +529,14 @@
   gap: 4px;
   padding: 14px 12px 10px;
   background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--brand-border);
 }
 
 .rtc-web-track-step {
   text-align: center;
   font-size: 10.5px;
   font-weight: 700;
-  color: #94a3b8;
+  color: #a1a1aa;
 }
 
 .rtc-web-track-step.done {
@@ -491,7 +544,7 @@
 }
 
 .rtc-web-track-step.active {
-  color: var(--brand-secondary);
+  color: var(--brand-primary);
 }
 
 .rtc-web-track-step-circle {
@@ -502,8 +555,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #e2e8f0;
-  color: #64748b;
+  background: #f4f4f5;
+  color: #71717a;
   font-size: 11px;
   font-weight: 800;
 }
@@ -514,9 +567,9 @@
 }
 
 .rtc-web-track-step.active .rtc-web-track-step-circle {
-  background: var(--brand-secondary);
+  background: var(--brand-primary);
   color: #ffffff;
-  box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.18);
+  box-shadow: 0 0 0 4px var(--brand-soft);
 }
 
 .rtc-web-track-timeline {
@@ -545,8 +598,8 @@
 }
 
 .rtc-web-track-ev:first-child .rtc-web-track-ev-dot {
-  background: #16a34a;
-  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.22);
+  background: var(--brand-primary);
+  box-shadow: 0 0 0 3px var(--brand-border);
 }
 
 /* ── Section Generic ── */
@@ -556,8 +609,8 @@
 
 .rtc-web-section.alt {
   background: #ffffff;
-  border-top: 1px solid #e2e8f0;
-  border-bottom: 1px solid #e2e8f0;
+  border-top: 1px solid var(--brand-border);
+  border-bottom: 1px solid var(--brand-border);
 }
 
 .rtc-web-sec-head {
@@ -574,9 +627,10 @@
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.9px;
-  color: var(--brand-secondary);
-  background: rgba(225, 29, 72, 0.08);
-  padding: 5px 12px;
+  color: var(--brand-primary);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  padding: 5px 13px;
   border-radius: 999px;
   margin-bottom: 10px;
 }
@@ -585,14 +639,14 @@
   margin: 0;
   font-size: clamp(24px, 3.2vw, 34px);
   font-weight: 900;
-  color: var(--brand-primary);
+  color: #18181b;
   letter-spacing: -0.5px;
 }
 
 .rtc-web-sec-sub {
   margin: 10px 0 0;
   font-size: 14.5px;
-  color: #64748b;
+  color: #52525b;
   line-height: 1.6;
 }
 
@@ -605,9 +659,9 @@
 
 .rtc-web-metrics-grid {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--brand-border);
   border-radius: 16px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 12px 32px rgba(127, 29, 29, 0.09);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   overflow: hidden;
@@ -618,7 +672,7 @@
   display: flex;
   align-items: center;
   gap: 13px;
-  border-right: 1px solid #f1f5f9;
+  border-right: 1px solid var(--brand-soft);
 }
 
 .rtc-web-metric-item:last-child {
@@ -629,7 +683,8 @@
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: rgba(15, 42, 94, 0.08);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
   color: var(--brand-primary);
   display: flex;
   align-items: center;
@@ -640,13 +695,13 @@
 .rtc-web-metric-val {
   font-size: 21px;
   font-weight: 900;
-  color: #0f172a;
+  color: #18181b;
   line-height: 1.1;
 }
 
 .rtc-web-metric-lbl {
   font-size: 12px;
-  color: #64748b;
+  color: #52525b;
   margin-top: 3px;
 }
 
@@ -659,7 +714,7 @@
 
 .rtc-web-service-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #f1e5e5;
   border-radius: 16px;
   padding: 24px;
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
@@ -670,7 +725,7 @@
 
 .rtc-web-service-card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 16px 34px rgba(127, 29, 29, 0.1);
   border-color: var(--brand-primary);
 }
 
@@ -678,7 +733,8 @@
   width: 48px;
   height: 48px;
   border-radius: 13px;
-  background: linear-gradient(135deg, rgba(15, 42, 94, 0.1), rgba(225, 29, 72, 0.1));
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
   color: var(--brand-primary);
   display: flex;
   align-items: center;
@@ -689,22 +745,22 @@
   margin: 4px 0 0;
   font-size: 16.5px;
   font-weight: 800;
-  color: #0f172a;
+  color: #18181b;
 }
 
 .rtc-web-service-desc {
   margin: 0;
   font-size: 13.5px;
-  color: #64748b;
+  color: #52525b;
   line-height: 1.58;
 }
 
 /* ── Interactive Shipping Rate Calculator ── */
 .rtc-web-calc-shell {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--brand-border);
   border-radius: 20px;
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 14px 36px rgba(127, 29, 29, 0.08);
   overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
@@ -715,7 +771,7 @@
 }
 
 .rtc-web-calc-result-col {
-  background: linear-gradient(155deg, var(--brand-primary) 0%, #153573 60%, var(--brand-secondary) 100%);
+  background: linear-gradient(155deg, var(--brand-darker) 0%, var(--brand-dark) 48%, var(--brand-primary) 100%);
   color: #ffffff;
   padding: 28px;
   display: flex;
@@ -726,7 +782,8 @@
 
 .rtc-web-calc-tabs {
   display: inline-flex;
-  background: #f1f5f9;
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
   padding: 4px;
   border-radius: 11px;
   gap: 4px;
@@ -740,7 +797,7 @@
   border-radius: 8px;
   font-size: 13px;
   font-weight: 700;
-  color: #475569;
+  color: #52525b;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -762,20 +819,26 @@
   display: block;
   font-size: 12px;
   font-weight: 700;
-  color: #334155;
+  color: #27272a;
   margin-bottom: 5px;
 }
 
-.rtc-web-field input,
-.rtc-web-field select {
+.rtc-web .rtc-web-field input,
+.rtc-web .rtc-web-field select {
   width: 100%;
   height: 42px;
-  padding: 0 12px;
-  border-radius: 9px;
-  border: 1px solid #cbd5e1;
-  font-size: 13.5px;
-  background: #ffffff;
-  color: #0f172a;
+  padding: 0 12px !important;
+  border-radius: 9px !important;
+  border: 1px solid #d4d4d8 !important;
+  font-size: 13.5px !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+}
+
+.rtc-web .rtc-web-field input:focus,
+.rtc-web .rtc-web-field select:focus {
+  border-color: var(--brand-primary) !important;
+  box-shadow: 0 0 0 3px var(--brand-soft);
 }
 
 /* ── 4-Step How It Works ── */
@@ -787,17 +850,23 @@
 
 .rtc-web-step-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #f1e5e5;
   border-radius: 16px;
   padding: 22px 20px;
   position: relative;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rtc-web-step-card:hover {
+  border-color: var(--brand-primary);
+  box-shadow: 0 10px 24px rgba(127, 29, 29, 0.08);
 }
 
 .rtc-web-step-num {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
-  background: var(--brand-secondary);
+  background: var(--brand-primary);
   color: #ffffff;
   font-size: 14px;
   font-weight: 900;
@@ -805,6 +874,7 @@
   align-items: center;
   justify-content: center;
   margin-bottom: 14px;
+  box-shadow: 0 4px 12px var(--brand-shadow);
 }
 
 /* ── Branch Locator Directory ── */
@@ -821,14 +891,20 @@
   position: relative;
 }
 
-.rtc-web-branch-search input {
+.rtc-web .rtc-web-branch-search input {
   width: 100%;
   height: 44px;
-  padding: 0 14px 0 38px;
-  border-radius: 11px;
-  border: 1px solid #cbd5e1;
-  font-size: 13.5px;
-  background: #ffffff;
+  padding: 0 14px 0 38px !important;
+  border-radius: 11px !important;
+  border: 1px solid #d4d4d8 !important;
+  font-size: 13.5px !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+}
+
+.rtc-web .rtc-web-branch-search input:focus {
+  border-color: var(--brand-primary) !important;
+  box-shadow: 0 0 0 3px var(--brand-soft);
 }
 
 .rtc-web-prov-chips {
@@ -839,14 +915,20 @@
 }
 
 .rtc-web-prov-chip {
-  padding: 6px 12px;
+  padding: 6px 13px;
   border-radius: 999px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--brand-border);
   background: #ffffff;
-  color: #334155;
+  color: #27272a;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rtc-web-prov-chip:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
 }
 
 .rtc-web-prov-chip.active {
@@ -863,12 +945,18 @@
 
 .rtc-web-branch-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #f1e5e5;
   border-radius: 13px;
   padding: 15px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rtc-web-branch-card:hover {
+  border-color: var(--brand-primary);
+  box-shadow: 0 8px 20px rgba(127, 29, 29, 0.07);
 }
 
 /* ── 4-Portal Ecosystem Grid ── */
@@ -880,7 +968,7 @@
 
 .rtc-web-portal-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #f1e5e5;
   border-top: 4px solid var(--brand-primary);
   border-radius: 15px;
   padding: 20px;
@@ -888,6 +976,12 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rtc-web-portal-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 28px rgba(127, 29, 29, 0.09);
 }
 
 /* ── FAQ Accordion ── */
@@ -901,7 +995,7 @@
 
 .rtc-web-faq-item {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #f1e5e5;
   border-radius: 12px;
   overflow: hidden;
 }
@@ -918,20 +1012,24 @@
   text-align: left;
   font-size: 14.5px;
   font-weight: 700;
-  color: #0f172a;
+  color: #18181b;
   cursor: pointer;
+}
+
+.rtc-web-faq-q:hover {
+  color: var(--brand-primary);
 }
 
 .rtc-web-faq-a {
   padding: 0 18px 16px;
   font-size: 13.5px;
-  color: #475569;
+  color: #52525b;
   line-height: 1.6;
 }
 
-/* ── CTA Banner ── */
+/* ── CTA Banner (Pure RTC Crimson Gradient) ── */
 .rtc-web-cta-banner {
-  background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%);
+  background: linear-gradient(135deg, var(--brand-darker) 0%, var(--brand-dark) 48%, var(--brand-primary) 100%);
   color: #ffffff;
   border-radius: 20px;
   padding: 36px 32px;
@@ -940,13 +1038,18 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 20px;
+  box-shadow: 0 18px 40px rgba(127, 29, 29, 0.22);
 }
 
-/* ── Multi-Column Footer ── */
+.rtc-web .rtc-web-cta-banner h2 {
+  color: #ffffff !important;
+}
+
+/* ── Multi-Column Footer (Deep RTC Crimson-Maroon) ── */
 .rtc-web-footer {
-  background: var(--brand-primary);
-  color: rgba(255, 255, 255, 0.85);
-  border-top: 4px solid var(--brand-secondary);
+  background: var(--brand-darker);
+  color: rgba(255, 255, 255, 0.88);
+  border-top: 4px solid var(--brand-primary);
   padding: 52px 0 24px;
   margin-top: auto;
 }
@@ -956,7 +1059,7 @@
   grid-template-columns: 1.4fr 1fr 1fr 1.2fr;
   gap: 32px;
   padding-bottom: 32px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
 }
 
 .rtc-web-footer-h4 {
@@ -980,7 +1083,7 @@
 
 .rtc-web-footer-links a,
 .rtc-web-footer-links button {
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.84);
   text-decoration: none;
   background: none;
   border: none;
@@ -993,6 +1096,7 @@
 .rtc-web-footer-links a:hover,
 .rtc-web-footer-links button:hover {
   color: #ffffff;
+  text-decoration: underline;
 }
 
 .rtc-web-footer-bottom {
@@ -1003,7 +1107,7 @@
   flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.74);
 }
 
 /* ── Responsive Breakpoints ── */

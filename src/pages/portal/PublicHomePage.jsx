@@ -39,10 +39,10 @@ const DEFAULT_SITE_CONFIG = {
   brand_name: 'R.T.C. Courier Pvt. Ltd.',
   brand_tagline: 'Fast, Reliable & Nationwide Courier & Cargo Network',
   logo_url: null,
-  primary_color: '#0F2A5E',
-  secondary_color: '#E11D48',
-  accent_color: '#F59E0B',
-  surface_bg_color: '#F8FAFC',
+  primary_color: '#DC2626',
+  secondary_color: '#B91C1C',
+  accent_color: '#991B1B',
+  surface_bg_color: '#FFFBFB',
   hero_title: 'Fast, Reliable Courier & E-Commerce Logistics Across Nepal',
   hero_subtitle:
     'Door-to-door express delivery across all 77 districts, automated Cash-on-Delivery (COD) settlement, and international air cargo — tracked live from booking to doorstep.',
@@ -287,7 +287,10 @@ export function PublicHomePage() {
   const handleTrackSubmit = async (e, overrideQuery) => {
     if (e) e.preventDefault();
     const q = String(overrideQuery !== undefined ? overrideQuery : trackQuery).trim();
-    if (!q) return;
+    if (!q) {
+      trackInputRef.current?.focus();
+      return;
+    }
     setTrackingLoading(true);
     setTrackError('');
     setTrackedOrder(null);
@@ -404,10 +407,10 @@ export function PublicHomePage() {
   };
 
   const brandVars = {
-    '--brand-primary': siteConfig.primary_color || '#0F2A5E',
-    '--brand-secondary': siteConfig.secondary_color || '#E11D48',
-    '--brand-accent': siteConfig.accent_color || '#F59E0B',
-    '--brand-surface': siteConfig.surface_bg_color || '#F8FAFC',
+    '--brand-primary': siteConfig.primary_color || '#DC2626',
+    '--brand-secondary': siteConfig.secondary_color || '#B91C1C',
+    '--brand-accent': siteConfig.accent_color || '#991B1B',
+    '--brand-surface': siteConfig.surface_bg_color || '#FFFBFB',
   };
 
   const resolvedLogo = siteConfig.logo_url || rtcLogo;
@@ -441,7 +444,7 @@ export function PublicHomePage() {
             )}
           </div>
           <div className="rtc-web-utility-right">
-            <span className="rtc-web-utility-item" style={{ color: '#86efac', fontWeight: 700 }}>
+            <span className="rtc-web-utility-item" style={{ color: '#ffffff', fontWeight: 700 }}>
               ● 77 Districts Active
             </span>
             <button
@@ -597,7 +600,7 @@ export function PublicHomePage() {
             <div className="rtc-web-hero-ctas">
               <button
                 type="button"
-                className="rtc-web-btn rtc-web-btn-primary"
+                className="rtc-web-btn rtc-web-hero-btn-white"
                 style={{ padding: '12px 22px', fontSize: '14px' }}
                 onClick={() => setShowRegisterModal(true)}
               >
@@ -607,14 +610,8 @@ export function PublicHomePage() {
               </button>
               <button
                 type="button"
-                className="rtc-web-btn"
-                style={{
-                  padding: '12px 20px',
-                  fontSize: '14px',
-                  background: 'rgba(255,255,255,0.14)',
-                  color: '#ffffff',
-                  border: '1px solid rgba(255,255,255,0.3)',
-                }}
+                className="rtc-web-btn rtc-web-hero-btn-ghost"
+                style={{ padding: '12px 20px', fontSize: '14px' }}
                 onClick={() => scrollToSection('rates')}
               >
                 <Calculator size={16} />
@@ -646,7 +643,7 @@ export function PublicHomePage() {
                   <Package size={20} color={siteConfig.secondary_color} />
                   <span>{lang === 'en' ? 'Order ID Tracking' : 'अर्डर ट्र्याकिङ'}</span>
                 </h2>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803d', background: '#dcfce7', padding: '3px 9px', borderRadius: '999px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--brand-primary)', background: 'var(--brand-soft)', border: '1px solid var(--brand-border)', padding: '3px 9px', borderRadius: '999px' }}>
                   ● Live D1 Sync
                 </span>
               </div>
@@ -692,7 +689,7 @@ export function PublicHomePage() {
                     </button>
                   )}
                 </div>
-                <button type="submit" className="rtc-web-tracker-submit" disabled={trackingLoading || !trackQuery.trim()}>
+                <button type="submit" className="rtc-web-tracker-submit" disabled={trackingLoading}>
                   {trackingLoading ? <RotateCcw size={16} className="animate-spin" /> : <Search size={16} />}
                   <span>Track</span>
                 </button>
@@ -729,14 +726,14 @@ export function PublicHomePage() {
                     <div
                       key={label}
                       style={{
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
+                        background: 'var(--brand-soft)',
+                        border: '1px solid var(--brand-border)',
                         borderRadius: '10px',
                         padding: '10px 8px',
                         textAlign: 'center',
                         fontSize: '11.5px',
                         fontWeight: 700,
-                        color: '#334155',
+                        color: '#27272a',
                       }}
                     >
                       <Icon size={16} color={siteConfig.primary_color} style={{ margin: '0 auto 4px', display: 'block' }} />
@@ -1258,7 +1255,7 @@ export function PublicHomePage() {
                     <span style={{ fontSize: '11px', fontFamily: 'monospace', fontWeight: 700, color: siteConfig.primary_color, background: 'rgba(15,42,94,0.08)', padding: '2px 7px', borderRadius: '6px' }}>
                       {b.branch_code || `RTC-BR-${b.id}`}
                     </span>
-                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#15803d', background: '#dcfce7', padding: '2px 7px', borderRadius: '999px' }}>
+                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--brand-primary)', background: 'var(--brand-soft)', border: '1px solid var(--brand-border)', padding: '2px 7px', borderRadius: '999px' }}>
                       {String(b.tier || 'BRANCH').replace(/_/g, ' ')}
                     </span>
                   </div>

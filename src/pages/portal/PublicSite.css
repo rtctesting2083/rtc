@@ -4,22 +4,25 @@
    ========================================================================== */
 
 .rtc-pub-page {
-  --brand-primary: #0F2A5E;
-  --brand-secondary: #E11D48;
-  --brand-accent: #F59E0B;
-  --brand-surface: #F8FAFC;
+  --brand-primary: #DC2626;
+  --brand-secondary: #B91C1C;
+  --brand-accent: #991B1B;
+  --brand-surface: #FFFBFB;
+  --brand-dark: color-mix(in srgb, var(--brand-primary) 64%, #2b0404);
+  --brand-darker: color-mix(in srgb, var(--brand-primary) 40%, #160202);
+  --brand-soft: color-mix(in srgb, var(--brand-primary) 8%, #ffffff);
   min-height: 100vh;
   background: var(--brand-surface);
   display: flex;
   flex-direction: column;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  color: #0f172a;
+  color: #18181b;
 }
 
 /* Optional Top Announcement Bar */
 .rtc-pub-announcement {
-  background: var(--brand-accent);
-  color: #111827;
+  background: var(--brand-darker);
+  color: #ffffff;
   font-size: 12.5px;
   font-weight: 700;
   text-align: center;
@@ -32,10 +35,10 @@
   position: sticky;
   top: 0;
   z-index: 60;
-  background: var(--brand-primary);
+  background: var(--brand-darker);
   color: #ffffff;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.14);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 18px rgba(69, 10, 10, 0.18);
 }
 
 .rtc-pub-navbar-inner {
@@ -170,7 +173,7 @@
 }
 
 .rtc-pub-login-drop-item.active {
-  background: rgba(15, 42, 94, 0.08);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -186,7 +189,7 @@
 
 /* Brand Hero Strip */
 .rtc-pub-hero {
-  background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%);
+  background: linear-gradient(135deg, var(--brand-darker) 0%, var(--brand-dark) 48%, var(--brand-primary) 100%);
   color: #ffffff;
   padding: 26px 20px 38px;
 }
@@ -201,12 +204,14 @@
   gap: 16px;
 }
 
-.rtc-pub-hero-title {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 31px);
-  font-weight: 900;
-  letter-spacing: -0.4px;
-  line-height: 1.2;
+.rtc-pub-page .rtc-pub-hero-title {
+  margin: 0 !important;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: clamp(22px, 3vw, 31px) !important;
+  font-weight: 900 !important;
+  letter-spacing: -0.4px !important;
+  line-height: 1.2 !important;
+  color: #ffffff !important;
 }
 
 .rtc-pub-hero-subtitle {
@@ -262,7 +267,7 @@
 }
 
 .rtc-pub-page .rtc-track-header-card {
-  background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%) !important;
+  background: linear-gradient(135deg, var(--brand-darker) 0%, var(--brand-primary) 100%) !important;
 }
 
 /* Portal Role Selector Tabs inside Login Card */
@@ -296,7 +301,7 @@
 .rtc-role-tab.active {
   background: var(--brand-primary);
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 42, 94, 0.25);
+  box-shadow: 0 2px 6px rgba(185, 28, 28, 0.25);
 }
 
 /* Service Highlights & Trust Strip */
@@ -323,7 +328,7 @@
   width: 38px;
   height: 38px;
   border-radius: 10px;
-  background: rgba(15, 42, 94, 0.08);
+  background: var(--brand-soft);
   color: var(--brand-primary);
   display: flex;
   align-items: center;
@@ -346,7 +351,7 @@
 
 /* Footer */
 .rtc-pub-footer {
-  background: var(--brand-primary);
+  background: var(--brand-darker);
   color: rgba(255, 255, 255, 0.88);
   border-top: 3px solid var(--brand-secondary);
   padding: 20px;
