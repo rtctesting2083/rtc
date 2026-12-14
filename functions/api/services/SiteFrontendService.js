@@ -1,0 +1,479 @@
+/**
+ * SiteFrontendService.js
+ * Admin-Controlled Public Website & Login Page Settings + Safe Public Order Tracking
+ * R.T.C. Courier Pvt. Ltd. — Cloudflare Workers + Cloudflare D1 (SQLite)
+ */
+
+export const DEFAULT_FRONTEND_SETTINGS = {
+  id: 1,
+  brand_name: 'R.T.C. Courier Pvt. Ltd.',
+  brand_tagline: 'Fast, Reliable & Nationwide Courier & Cargo Network',
+  logo_url: null,
+  primary_color: '#0F2A5E',
+  secondary_color: '#E11D48',
+  accent_color: '#F59E0B',
+  surface_bg_color: '#F8FAFC',
+  hero_title: 'Track Your Shipment & Manage Deliveries Effortlessly',
+  hero_subtitle: 'Real-time parcel tracking across Nepal and international destinations.',
+  show_tracking_menu: true,
+  show_login_menu: true,
+  show_service_highlights: true,
+  support_phone: '071-540123 / 9857036839',
+  support_email: 'support@rtccourier.com.np',
+  office_address: 'Butwal-6, Palpa Road, Rupandehi, Nepal',
+  announcement_banner: '',
+  updated_by: 'SYSTEM',
+  updated_at: null,
+};
+
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+
+const PUBLIC_STATUS_LABELS = {
+  pending: 'Order Booked',
+  booked: 'Order Booked',
+  pickup_requested: 'Pickup Requested',
+  assigned: 'Pickup Assigned',
+  pickup_assigned: 'Pickup Assigned',
+  picked_up: 'Picked Up',
+  received_at_branch: 'Received at Origin Hub',
+  received_at_hub: 'Received at Origin Hub',
+  at_branch: 'Received at Hub',
+  customs_clearance: 'Customs Clearance',
+  dispatched_international: 'Dispatched Internationally',
+  in_transit: 'In Transit',
+  dispatched: 'In Transit',
+  arrived_at_destination: 'Arrived at Destination Hub',
+  out_for_delivery: 'Out for Delivery',
+  delivered: 'Delivered',
+  on_hold: 'On Hold',
+  failed: 'Delivery Attempted',
+  returned: 'Returned to Sender',
+  cancelled: 'Cancelled',
+};
+
+let _frontendSchemaReady = false;
+
+export async function ensureFrontendSettingsSchema(db) {
+  if (_frontendSchemaReady) return;
+  try {
+    await db.batch([
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS site_frontend_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          brand_name TEXT NOT NULL DEFAULT 'R.T.C. Courier Pvt. Ltd.',
+          brand_tagline TEXT NOT NULL DEFAULT 'Fast, Reliable & Nationwide Courier & Cargo Network',
+          logo_url TEXT,
+          primary_color TEXT NOT NULL DEFAULT '#0F2A5E',
+          secondary_color TEXT NOT NULL DEFAULT '#E11D48',
+          accent_color TEXT NOT NULL DEFAULT '#F59E0B',
+          surface_bg_color TEXT NOT NULL DEFAULT '#F8FAFC',
+          hero_title TEXT NOT NULL DEFAULT 'Track Your Shipment & Manage Deliveries Effortlessly',
+          hero_subtitle TEXT NOT NULL DEFAULT 'Real-time parcel tracking across Nepal and international destinations.',
+          show_tracking_menu INTEGER NOT NULL DEFAULT 1,
+          show_login_menu INTEGER NOT NULL DEFAULT 1,
+          show_service_highlights INTEGER NOT NULL DEFAULT 1,
+          support_phone TEXT DEFAULT '071-540123 / 9857036839',
+          support_email TEXT DEFAULT 'support@rtccourier.com.np',
+          office_address TEXT DEFAULT 'Butwal-6, Palpa Road, Rupandehi, Nepal',
+          announcement_banner TEXT,
+          updated_by TEXT DEFAULT 'SYSTEM',
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`
+      ),
+      db.prepare(
+        `INSERT OR IGNORE INTO site_frontend_settings (id, updated_by, updated_at)
+         VALUES (1, 'SYSTEM', datetime('now'))`
+      ),
+    ]);
+    _frontendSchemaReady = true;
+  } catch (e) {
+    console.warn('ensureFrontendSettingsSchema notice:', e?.message || e);
+  }
+}
+
+function normalizeSettingsRow(row) {
+  if (!row) return { ...DEFAULT_FRONTEND_SETTINGS };
+  return {
+    id: 1,
+    brand_name: row.brand_name || DEFAULT_FRONTEND_SETTINGS.brand_name,
+    brand_tagline: row.brand_tagline || DEFAULT_FRONTEND_SETTINGS.brand_tagline,
+    logo_url: row.logo_url || null,
+    primary_color: HEX_COLOR_RE.test(String(row.primary_color || '')) ? row.primary_color : DEFAULT_FRONTEND_SETTINGS.primary_color,
+    secondary_color: HEX_COLOR_RE.test(String(row.secondary_color || '')) ? row.secondary_color : DEFAULT_FRONTEND_SETTINGS.secondary_color,
+    accent_color: HEX_COLOR_RE.test(String(row.accent_color || '')) ? row.accent_color : DEFAULT_FRONTEND_SETTINGS.accent_color,
+    surface_bg_color: HEX_COLOR_RE.test(String(row.surface_bg_color || '')) ? row.surface_bg_color : DEFAULT_FRONTEND_SETTINGS.surface_bg_color,
+    hero_title: row.hero_title || DEFAULT_FRONTEND_SETTINGS.hero_title,
+    hero_subtitle: row.hero_subtitle || DEFAULT_FRONTEND_SETTINGS.hero_subtitle,
+    show_tracking_menu: Number(row.show_tracking_menu ?? 1) === 1,
+    show_login_menu: Number(row.show_login_menu ?? 1) === 1,
+    show_service_highlights: Number(row.show_service_highlights ?? 1) === 1,
+    support_phone: row.support_phone || '',
+    support_email: row.support_email || '',
+    office_address: row.office_address || '',
+    announcement_banner: row.announcement_banner || '',
+    updated_by: row.updated_by || 'SYSTEM',
+    updated_at: row.updated_at || null,
+  };
+}
+
+export async function getFrontendSettings(db) {
+  await ensureFrontendSettingsSchema(db);
+  const row = await db
+    .prepare('SELECT * FROM site_frontend_settings WHERE id = 1')
+    .first()
+    .catch(() => null);
+  return normalizeSettingsRow(row);
+}
+
+export async function updateFrontendSettings(db, body = {}) {
+  await ensureFrontendSettingsSchema(db);
+  const current = await getFrontendSettings(db);
+
+  const validateColor = (val, fallback, fieldLabel) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const clean = String(val).trim();
+    if (!HEX_COLOR_RE.test(clean)) {
+      throw new Error(`${fieldLabel} must be a valid 6-digit hex color (e.g., #0F2A5E).`);
+    }
+    return clean.toUpperCase();
+  };
+
+  const clampStr = (val, fallback, maxLen = 250) => {
+    if (val === undefined) return fallback;
+    if (val === null) return '';
+    return String(val).trim().substring(0, maxLen);
+  };
+
+  const primaryColor = validateColor(body.primary_color, current.primary_color, 'Primary color');
+  const secondaryColor = validateColor(body.secondary_color, current.secondary_color, 'Secondary color');
+  const accentColor = validateColor(body.accent_color, current.accent_color, 'Accent color');
+  const surfaceBgColor = validateColor(body.surface_bg_color, current.surface_bg_color, 'Surface background color');
+
+  const brandName = clampStr(body.brand_name, current.brand_name, 120) || DEFAULT_FRONTEND_SETTINGS.brand_name;
+  const brandTagline = clampStr(body.brand_tagline, current.brand_tagline, 200) || DEFAULT_FRONTEND_SETTINGS.brand_tagline;
+  const logoUrl = body.logo_url !== undefined ? (String(body.logo_url || '').trim().substring(0, 500) || null) : current.logo_url;
+  const heroTitle = clampStr(body.hero_title, current.hero_title, 180) || DEFAULT_FRONTEND_SETTINGS.hero_title;
+  const heroSubtitle = clampStr(body.hero_subtitle, current.hero_subtitle, 320) || DEFAULT_FRONTEND_SETTINGS.hero_subtitle;
+
+  const showTrackingMenu = body.show_tracking_menu !== undefined ? (body.show_tracking_menu ? 1 : 0) : (current.show_tracking_menu ? 1 : 0);
+  const showLoginMenu = body.show_login_menu !== undefined ? (body.show_login_menu ? 1 : 0) : (current.show_login_menu ? 1 : 0);
+  const showServiceHighlights =
+    body.show_service_highlights !== undefined ? (body.show_service_highlights ? 1 : 0) : (current.show_service_highlights ? 1 : 0);
+
+  const supportPhone = clampStr(body.support_phone, current.support_phone, 100);
+  const supportEmail = clampStr(body.support_email, current.support_email, 120);
+  const officeAddress = clampStr(body.office_address, current.office_address, 220);
+  const announcementBanner =
+    body.announcement_banner !== undefined
+      ? (String(body.announcement_banner || '').trim().substring(0, 260) || null)
+      : (current.announcement_banner || null);
+  const updatedBy = clampStr(body.updated_by || body.actor, 'Super Administrator', 100) || 'Super Administrator';
+
+  await db
+    .prepare(
+      `INSERT INTO site_frontend_settings (
+        id, brand_name, brand_tagline, logo_url,
+        primary_color, secondary_color, accent_color, surface_bg_color,
+        hero_title, hero_subtitle,
+        show_tracking_menu, show_login_menu, show_service_highlights,
+        support_phone, support_email, office_address, announcement_banner,
+        updated_by, updated_at
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(id) DO UPDATE SET
+        brand_name = excluded.brand_name,
+        brand_tagline = excluded.brand_tagline,
+        logo_url = excluded.logo_url,
+        primary_color = excluded.primary_color,
+        secondary_color = excluded.secondary_color,
+        accent_color = excluded.accent_color,
+        surface_bg_color = excluded.surface_bg_color,
+        hero_title = excluded.hero_title,
+        hero_subtitle = excluded.hero_subtitle,
+        show_tracking_menu = excluded.show_tracking_menu,
+        show_login_menu = excluded.show_login_menu,
+        show_service_highlights = excluded.show_service_highlights,
+        support_phone = excluded.support_phone,
+        support_email = excluded.support_email,
+        office_address = excluded.office_address,
+        announcement_banner = excluded.announcement_banner,
+        updated_by = excluded.updated_by,
+        updated_at = datetime('now')`
+    )
+    .bind(
+      brandName,
+      brandTagline,
+      logoUrl,
+      primaryColor,
+      secondaryColor,
+      accentColor,
+      surfaceBgColor,
+      heroTitle,
+      heroSubtitle,
+      showTrackingMenu,
+      showLoginMenu,
+      showServiceHighlights,
+      supportPhone,
+      supportEmail,
+      officeAddress,
+      announcementBanner,
+      updatedBy
+    )
+    .run();
+
+  const saved = await getFrontendSettings(db);
+  return {
+    success: true,
+    settings: saved,
+    message: 'Public website & login page settings saved to Cloudflare D1.',
+  };
+}
+
+function formatPublicStatusLabel(rawStatus, fallbackTitle = '') {
+  if (fallbackTitle && String(fallbackTitle).trim()) {
+    const t = String(fallbackTitle).trim();
+    if (!/3pl|upaya|ncm|third[- ]?party|external/i.test(t)) return t;
+  }
+  const key = String(rawStatus || 'pending').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  if (PUBLIC_STATUS_LABELS[key]) return PUBLIC_STATUS_LABELS[key];
+  return key.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function sanitizePublicNote(rawNote, statusCode) {
+  const txt = String(rawNote || '').trim();
+  if (!txt) return '';
+  // Strip any phone numbers, 3PL carrier names, internal IDs, or staff notes
+  if (/3pl|third[- ]?party|external courier|external waybill|waybill|upaya|ncm|handover|handed over|commission|wallet/i.test(txt)) {
+    const st = String(statusCode || '').toLowerCase();
+    if (st.includes('deliver') && !st.includes('out') && !st.includes('fail')) return 'Parcel delivered to recipient.';
+    if (st.includes('out')) return 'Parcel is out for delivery.';
+    if (st.includes('transit') || st.includes('dispatch')) return 'Parcel is in transit to destination hub.';
+    if (st.includes('receive') || st.includes('picked')) return 'Parcel processed at courier hub.';
+    return 'Shipment progress updated.';
+  }
+  // Redact any accidental 9-10 digit phone numbers in remarks
+  return txt.replace(/\b(?:\+?977[-\s]?)?(?:9[678]\d{8}|0\d{7,8})\b/g, '********');
+}
+
+function cleanBranchCityLabel(branchRow, fallback = 'Origin Hub') {
+  if (!branchRow) return fallback;
+  const name = String(branchRow.name || '').trim();
+  if (name) return name;
+  const parts = [branchRow.municipality, branchRow.district].filter(Boolean);
+  return parts.length ? parts.join(', ') : fallback;
+}
+
+/**
+ * Privacy-safe public Order ID / AWB tracking lookup.
+ * Supports both domestic (`shipments`) and international (`intl_shipments`) parcels.
+ * Strictly strips sender/receiver phone numbers, internal commissions, wallet data, admin notes, and 3PL names.
+ */
+export async function lookupPublicOrderTracking(db, rawOrderId) {
+  const q = String(rawOrderId || '').trim().replace(/^#+/, '');
+  if (!q || q.length < 3 || q.length > 80) {
+    return {
+      found: false,
+      status: 400,
+      error: 'Please enter a valid Order ID or AWB number (e.g., RTC-20261213-39 or RTC-INTL-2026-00001).',
+    };
+  }
+
+  // 1. Check International Shipments first if prefix looks international (or fallback later)
+  const searchIntl = async () => {
+    const intl = await db
+      .prepare(
+        `SELECT s.id, s.intl_awb_number, s.origin_branch_id, s.destination_country_code,
+                s.receiver_city, s.service_tier, s.status, s.created_at, s.updated_at,
+                c.country_name, c.estimated_transit_days
+         FROM intl_shipments s
+         LEFT JOIN intl_countries_and_zones c ON c.country_code = s.destination_country_code
+         WHERE LOWER(s.intl_awb_number) = LOWER(?) OR LOWER(COALESCE(s.external_awb, '')) = LOWER(?)
+         LIMIT 1`
+      )
+      .bind(q, q)
+      .first()
+      .catch(() => null);
+
+    if (!intl) return null;
+
+    const [originBranch, evRes] = await Promise.all([
+      intl.origin_branch_id
+        ? db.prepare('SELECT name, district, municipality FROM branches WHERE id = ?').bind(intl.origin_branch_id).first().catch(() => null)
+        : Promise.resolve(null),
+      db
+        .prepare(
+          `SELECT status, location_label, remarks, created_at
+           FROM intl_shipment_events
+           WHERE intl_shipment_id = ?
+           ORDER BY id ASC`
+        )
+        .bind(intl.id)
+        .all()
+        .catch(() => ({ results: [] })),
+    ]);
+
+    const events = (evRes?.results || []).map((ev) => ({
+      status_code: String(ev.status || 'BOOKED').toLowerCase(),
+      status_label: formatPublicStatusLabel(ev.status),
+      location_label: ev.location_label || 'International Gateway',
+      remarks: sanitizePublicNote(ev.remarks, ev.status),
+      event_time: ev.created_at,
+    }));
+
+    if (events.length === 0) {
+      events.push({
+        status_code: String(intl.status || 'booked').toLowerCase(),
+        status_label: formatPublicStatusLabel(intl.status),
+        location_label: cleanBranchCityLabel(originBranch, 'Kathmandu International Hub'),
+        remarks: 'International shipment booked.',
+        event_time: intl.created_at,
+      });
+    }
+
+    const destParts = [intl.receiver_city, intl.country_name || intl.destination_country_code].filter(Boolean);
+
+    return {
+      found: true,
+      shipment_mode: 'INTERNATIONAL',
+      order: {
+        order_id: intl.intl_awb_number,
+        tracking_number: intl.intl_awb_number,
+        shipment_mode: 'INTERNATIONAL',
+        status: String(intl.status || 'BOOKED').toLowerCase(),
+        status_label: formatPublicStatusLabel(intl.status),
+        origin_label: cleanBranchCityLabel(originBranch, 'Kathmandu International Hub'),
+        destination_label: destParts.join(', ') || 'International Destination',
+        service_type: String(intl.service_tier || 'STANDARD_AIR').replace(/_/g, ' '),
+        estimated_transit: intl.estimated_transit_days || null,
+        created_at: intl.created_at,
+        updated_at: intl.updated_at || intl.created_at,
+        events,
+      },
+    };
+  };
+
+  if (/^rtc-intl-/i.test(q)) {
+    const intlResult = await searchIntl();
+    if (intlResult) return intlResult;
+  }
+
+  // 2. Check Domestic Shipments (exact tracking_number or vendor_reference_id — never phone search for privacy!)
+  const qDash = q.replace(/_/g, '-');
+  const qUnder = q.replace(/-/g, '_');
+  const ship = await db
+    .prepare(
+      `SELECT id, tracking_number, vendor_reference_id, branch_id, destination_branch_id, current_branch_id,
+              service_type, order_type, status, tracking_events_json,
+              third_party_order_id, created_at, status_updated_at, updated_at, delivered_at
+       FROM shipments
+       WHERE LOWER(tracking_number) = LOWER(?)
+          OR LOWER(tracking_number) = LOWER(?)
+          OR LOWER(COALESCE(vendor_reference_id, '')) = LOWER(?)
+       ORDER BY id DESC
+       LIMIT 1`
+    )
+    .bind(q, qDash, q)
+    .first()
+    .catch(() => null);
+
+  if (ship) {
+    // Enrich with sanitized live carrier tracking if linked (strips all 3PL names/waybills)
+    let enriched = { ...ship, tracking_events: [] };
+    if (ship.tracking_events_json) {
+      try {
+        const parsed = JSON.parse(ship.tracking_events_json);
+        if (Array.isArray(parsed)) enriched.tracking_events = parsed;
+      } catch {}
+    }
+
+    try {
+      const upaya = await import('../upayaService.js');
+      const [withUpaya] = await upaya.enrichOrdersWithUpayaTracking(db, [enriched], {
+        isSingleLookup: true,
+        stripThirdParty: true,
+        sourceTable: 'shipments',
+      });
+      if (withUpaya) enriched = withUpaya;
+    } catch {}
+
+    const [originBranch, destBranch, currBranch] = await Promise.all([
+      ship.branch_id
+        ? db.prepare('SELECT name, district, municipality FROM branches WHERE id = ?').bind(ship.branch_id).first().catch(() => null)
+        : Promise.resolve(null),
+      ship.destination_branch_id
+        ? db.prepare('SELECT name, district, municipality FROM branches WHERE id = ?').bind(ship.destination_branch_id).first().catch(() => null)
+        : Promise.resolve(null),
+      ship.current_branch_id && ship.current_branch_id !== ship.branch_id
+        ? db.prepare('SELECT name, district, municipality FROM branches WHERE id = ?').bind(ship.current_branch_id).first().catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const originLabel = cleanBranchCityLabel(originBranch, 'Origin Hub');
+    const destLabel = cleanBranchCityLabel(destBranch, 'Destination Hub');
+    const currentLabel = enriched.live_tracking_hub || cleanBranchCityLabel(currBranch, originLabel);
+
+    const rawList = Array.isArray(enriched.tracking_events) ? enriched.tracking_events : [];
+    const events = rawList
+      .filter((ev) => {
+        if (!ev) return false;
+        const notes = String(ev.notes || '');
+        const title = String(ev.title || '');
+        if (ev.partner || /handover|handed over|3pl|third[- ]?party|upaya|ncm/i.test(title)) return false;
+        if (/handover to|handed over to/i.test(notes)) return false;
+        return true;
+      })
+      .map((ev) => {
+        const stCode = String(ev.status || 'pending').toLowerCase().trim();
+        const locRaw = ev.location && !/^\d+$/.test(String(ev.location).trim()) ? String(ev.location).trim() : '';
+        return {
+          status_code: stCode,
+          status_label: formatPublicStatusLabel(stCode, ev.preserve_title ? ev.title : ''),
+          location_label: locRaw || (stCode === 'pending' ? originLabel : currentLabel),
+          remarks: sanitizePublicNote(ev.notes, stCode),
+          event_time: ev.at || ev.time || ev.created_at || ship.created_at,
+        };
+      });
+
+    if (events.length === 0) {
+      events.push({
+        status_code: String(enriched.status || 'pending').toLowerCase(),
+        status_label: formatPublicStatusLabel(enriched.status, enriched.live_tracking_status),
+        location_label: originLabel,
+        remarks: 'Order booked in R.T.C. Courier network.',
+        event_time: ship.created_at,
+      });
+    }
+
+    return {
+      found: true,
+      shipment_mode: 'DOMESTIC',
+      order: {
+        order_id: ship.tracking_number,
+        tracking_number: ship.tracking_number,
+        reference_id: ship.vendor_reference_id || null,
+        shipment_mode: 'DOMESTIC',
+        status: String(enriched.status || 'pending').toLowerCase(),
+        status_label: formatPublicStatusLabel(enriched.status, enriched.live_tracking_status),
+        origin_label: originLabel,
+        destination_label: destLabel,
+        current_hub: currentLabel,
+        service_type: ship.service_type || ship.order_type || 'Door to Door Delivery',
+        created_at: ship.created_at,
+        updated_at: enriched.status_updated_at || ship.status_updated_at || ship.updated_at || ship.created_at,
+        delivered_at: ship.delivered_at || null,
+        events,
+      },
+    };
+  }
+
+  // 3. Fallback: try international if prefix wasn't RTC-INTL-
+  if (!/^rtc-intl-/i.test(q)) {
+    const intlResult = await searchIntl();
+    if (intlResult) return intlResult;
+  }
+
+  return {
+    found: false,
+    status: 404,
+    error: `No shipment found for Order ID / AWB "${q}". Please check the tracking number and try again.`,
+  };
+}

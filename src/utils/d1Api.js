@@ -3592,6 +3592,56 @@ export const d1Api = {
     }
   },
 
+  // ════════ PUBLIC WEBSITE & FRONTEND SETTINGS APIs (Cloudflare D1) ════════
+  getPublicSiteConfig: async () => {
+    try {
+      const res = await fetch('/api/public/site-config');
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  trackPublicOrder: async (orderId) => {
+    try {
+      const res = await fetch(`/api/public/track?order_id=${encodeURIComponent(String(orderId || '').trim())}`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.found) {
+        return {
+          found: false,
+          status: res.status,
+          error: json?.error || 'Order not found. Please check your Order ID / AWB number.',
+        };
+      }
+      return json;
+    } catch (e) {
+      return { found: false, error: e.message || 'Network error while tracking order.' };
+    }
+  },
+
+  getAdminFrontendSettings: async () => {
+    try {
+      const res = await fetch('/api/admin/settings/frontend');
+      return await res.json();
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  },
+
+  updateAdminFrontendSettings: async (payload = {}) => {
+    try {
+      const res = await fetch('/api/admin/settings/frontend', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  },
+
   getRiderCommissionWallet: async (riderId, companyId = 1) => {
     try {
       const res = await fetch(`/api/rider/commission/wallet?rider_id=${riderId}&company_id=${companyId}`);

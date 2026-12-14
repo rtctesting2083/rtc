@@ -58,6 +58,8 @@ export async function onRequest(context) {
       invalidateWorkerCache('branches:');
     } else if (path.startsWith('riders') || path.startsWith('couriers')) {
       invalidateWorkerCache('couriers:');
+    } else if (path.startsWith('admin/settings/frontend')) {
+      invalidateWorkerCache('site-config:');
     } else if (
       path.startsWith('setting') ||
       path.startsWith('system-theme') ||
@@ -16428,6 +16430,91 @@ export async function onRequest(context) {
             return jsonResponse(res);
           } catch (e) {
             return jsonResponse({ success: false, error: e?.message || 'Failed to process Load Balance request' }, 400);
+          }
+        }
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
+      // PUBLIC WEBSITE SETTINGS & SAFE PUBLIC ORDER TRACKING (Cloudflare D1)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (
+        path === 'public/site-config' ||
+        path === 'public/track' ||
+        path === 'admin/settings/frontend'
+      ) {
+        const siteSvc = await import('./services/SiteFrontendService.js');
+
+        // 1. GET /api/public/site-config (Cached public website & brand colors config)
+        if (path === 'public/site-config' && method === 'GET') {
+          try {
+            const forceFresh = url.searchParams.get('fresh') === '1';
+            const cacheKey = 'site-config:1';
+            if (!forceFresh) {
+              const cached = getWorkerCache(cacheKey);
+              if (cached) {
+                return jsonResponse(cached, 200, {
+                  'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+                  'X-RTC-Cache': 'HIT',
+                });
+              }
+            }
+            const settings = await siteSvc.getFrontendSettings(db);
+            const payload = { success: true, settings };
+            setWorkerCache(cacheKey, payload, 45000);
+            return jsonResponse(payload, 200, {
+              'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+              'X-RTC-Cache': 'MISS',
+            });
+          } catch (e) {
+            return jsonResponse({ success: true, settings: siteSvc.DEFAULT_FRONTEND_SETTINGS }, 200);
+          }
+        }
+
+        // 2. GET /api/public/track?order_id=<ORDER_OR_AWB> (Sanitized public domestic + intl tracking)
+        if (path === 'public/track' && method === 'GET') {
+          try {
+            const orderId =
+              url.searchParams.get('order_id') ||
+              url.searchParams.get('tracking_number') ||
+              url.searchParams.get('awb') ||
+              url.searchParams.get('q') ||
+              '';
+            const result = await siteSvc.lookupPublicOrderTracking(db, orderId);
+            if (!result.found) {
+              return jsonResponse(
+                { success: false, found: false, error: result.error || 'Shipment not found.' },
+                result.status || 404
+              );
+            }
+            return jsonResponse(
+              { success: true, found: true, shipment_mode: result.shipment_mode, order: result.order },
+              200,
+              { 'Cache-Control': 'no-store' }
+            );
+          } catch (e) {
+            return jsonResponse({ success: false, found: false, error: e?.message || 'Unable to track order' }, 400);
+          }
+        }
+
+        // 3. GET / PUT / POST /api/admin/settings/frontend
+        if (path === 'admin/settings/frontend') {
+          if (method === 'GET') {
+            try {
+              const settings = await siteSvc.getFrontendSettings(db);
+              return jsonResponse({ success: true, settings });
+            } catch (e) {
+              return jsonResponse({ success: false, error: e?.message || 'Failed to load frontend settings' }, 400);
+            }
+          }
+          if (method === 'PUT' || method === 'POST') {
+            try {
+              const body = await request.json();
+              const res = await siteSvc.updateFrontendSettings(db, body);
+              invalidateWorkerCache('site-config:');
+              return jsonResponse(res);
+            } catch (e) {
+              return jsonResponse({ success: false, error: e?.message || 'Failed to save frontend settings' }, 400);
+            }
           }
         }
       }

@@ -85,6 +85,7 @@ const GpsSettingsPage = lazyNamed(() => import('./pages/company/settings/GpsSett
 
 // Company Settings (lazy-loaded per route)
 const CompanyThemeSettingsPage = lazyNamed(() => import('./pages/company/settings/CompanyThemeSettingsPage'), 'CompanyThemeSettingsPage');
+const FrontendSettingsPage = lazyNamed(() => import('./pages/company/settings/FrontendSettingsPage'), 'FrontendSettingsPage');
 const CompanySecuritySettingsPage = lazyNamed(() => import('./pages/company/settings/CompanySecuritySettingsPage'), 'CompanySecuritySettingsPage');
 const OrderTypesSettingsPage = lazyNamed(() => import('./pages/company/settings/OrderTypesSettingsPage'), 'OrderTypesSettingsPage');
 const ExchangeReasonsSettingsPage = lazyNamed(() => import('./pages/company/settings/ExchangeReasonsSettingsPage'), 'ExchangeReasonsSettingsPage');
@@ -182,7 +183,8 @@ export function App() {
                 <ErrorBoundary title="Application Error">
                   <React.Suspense fallback={<RouteLoadingFallback />}>
                     <Routes>
-                {/* Public Login & Tracking Routes */}
+                {/* Public Website, Tracking & Login Routes */}
+                <Route path="/" element={<LoginPage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/track" element={<LoginPage defaultTab="track" />} />
                 <Route path="/tracking" element={<LoginPage defaultTab="track" />} />
@@ -248,6 +250,8 @@ export function App() {
 
                   {/* Settings sub-routes */}
                   <Route path="settings/company" element={<CompanyThemeSettingsPage />} />
+                  <Route path="settings/frontend" element={<FrontendSettingsPage />} />
+                  <Route path="settings/website" element={<FrontendSettingsPage />} />
                   <Route path="settings/gps" element={<GpsSettingsPage />} />
                   <Route path="settings/ncm" element={<NcmSettingsPage />} />
                   <Route path="settings/upaya" element={<UpayaSettingsPage />} />

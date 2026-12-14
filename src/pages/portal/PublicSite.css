@@ -1,0 +1,407 @@
+/* ==========================================================================
+   R.T.C. Courier Pvt. Ltd. — Brand Public Website & Unified Portal Login Shell
+   Dynamically themed via CSS variables from D1 `site_frontend_settings`
+   ========================================================================== */
+
+.rtc-pub-page {
+  --brand-primary: #0F2A5E;
+  --brand-secondary: #E11D48;
+  --brand-accent: #F59E0B;
+  --brand-surface: #F8FAFC;
+  min-height: 100vh;
+  background: var(--brand-surface);
+  display: flex;
+  flex-direction: column;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #0f172a;
+}
+
+/* Optional Top Announcement Bar */
+.rtc-pub-announcement {
+  background: var(--brand-accent);
+  color: #111827;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
+  padding: 7px 16px;
+  line-height: 1.4;
+}
+
+/* Sticky Brand Navigation Bar */
+.rtc-pub-navbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: var(--brand-primary);
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.14);
+}
+
+.rtc-pub-navbar-inner {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rtc-pub-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  cursor: pointer;
+  text-decoration: none;
+  color: #ffffff;
+}
+
+.rtc-pub-logo-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.rtc-pub-logo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rtc-pub-brand-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  letter-spacing: -0.2px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rtc-pub-brand-tagline {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+.rtc-pub-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rtc-pub-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.rtc-pub-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.rtc-pub-nav-btn.primary {
+  background: var(--brand-secondary);
+  border-color: var(--brand-secondary);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+}
+
+.rtc-pub-nav-btn.primary:hover {
+  filter: brightness(1.07);
+}
+
+/* Login Dropdown Menu */
+.rtc-pub-login-menu-wrap {
+  position: relative;
+}
+
+.rtc-pub-login-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 230px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.18);
+  padding: 6px;
+  z-index: 80;
+}
+
+.rtc-pub-login-drop-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  color: #0f172a;
+  transition: background 0.14s ease;
+}
+
+.rtc-pub-login-drop-item:hover {
+  background: #f1f5f9;
+}
+
+.rtc-pub-login-drop-item.active {
+  background: rgba(15, 42, 94, 0.08);
+  color: var(--brand-primary);
+}
+
+.rtc-pub-login-drop-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rtc-pub-login-drop-sub {
+  font-size: 11px;
+  color: #64748b;
+}
+
+/* Brand Hero Strip */
+.rtc-pub-hero {
+  background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%);
+  color: #ffffff;
+  padding: 26px 20px 38px;
+}
+
+.rtc-pub-hero-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.rtc-pub-hero-title {
+  margin: 0;
+  font-size: clamp(22px, 3vw, 31px);
+  font-weight: 900;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+}
+
+.rtc-pub-hero-subtitle {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.9);
+  max-width: 680px;
+  line-height: 1.5;
+}
+
+.rtc-pub-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rtc-pub-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+/* Main Workspace Wrapper overlapping hero slightly */
+.rtc-pub-workspace {
+  flex: 1;
+  width: 100%;
+  max-width: 1220px;
+  margin: -22px auto 0;
+  padding: 0 16px 32px;
+  box-sizing: border-box;
+}
+
+.rtc-pub-workspace .rtc-login-card {
+  width: 100%;
+  max-width: 100%;
+  min-height: 540px;
+  border-radius: 16px;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, 0.1);
+  border: 1px solid #e2e8f0;
+}
+
+/* Dynamic brand overrides inside LoginPage */
+.rtc-pub-page .rtc-track-submit-btn,
+.rtc-pub-page .rtc-login-submit-btn {
+  background: var(--brand-secondary) !important;
+}
+
+.rtc-pub-page .rtc-track-header-card {
+  background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%) !important;
+}
+
+/* Portal Role Selector Tabs inside Login Card */
+.rtc-role-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 16px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.rtc-role-tab {
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: 7px 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+}
+
+.rtc-role-tab:hover {
+  color: #0f172a;
+}
+
+.rtc-role-tab.active {
+  background: var(--brand-primary);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 42, 94, 0.25);
+}
+
+/* Service Highlights & Trust Strip */
+.rtc-pub-highlights {
+  margin-top: 22px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.rtc-pub-highlight-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-top: 3px solid var(--brand-accent);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.rtc-pub-highlight-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(15, 42, 94, 0.08);
+  color: var(--brand-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rtc-pub-highlight-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.rtc-pub-highlight-desc {
+  font-size: 12.5px;
+  color: #64748b;
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+/* Footer */
+.rtc-pub-footer {
+  background: var(--brand-primary);
+  color: rgba(255, 255, 255, 0.88);
+  border-top: 3px solid var(--brand-secondary);
+  padding: 20px;
+  margin-top: auto;
+}
+
+.rtc-pub-footer-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.rtc-pub-footer-contacts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.rtc-pub-footer-contact-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+@media (max-width: 900px) {
+  .rtc-pub-highlights {
+    grid-template-columns: 1fr;
+  }
+  .rtc-pub-brand-tagline {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .rtc-pub-navbar-inner {
+    padding: 8px 12px;
+  }
+  .rtc-pub-brand-title {
+    font-size: 13.5px;
+  }
+  .rtc-pub-nav-btn span.rtc-pub-hide-xs {
+    display: none;
+  }
+  .rtc-pub-hero {
+    padding: 18px 14px 30px;
+  }
+  .rtc-pub-workspace {
+    padding: 0 10px 24px;
+  }
+}

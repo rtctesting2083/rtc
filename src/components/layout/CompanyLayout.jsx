@@ -317,6 +317,7 @@ export function CompanyLayout() {
     { key: 'admin-profile', label: 'Admin Profile', Icon: UserCheck, path: '/company/settings/profile' },
     { key: 'change-password', label: 'Change Password (D1)', Icon: Key, path: '/company/settings/profile?tab=password' },
     { key: 'company-theme', label: 'Company & Theme', Icon: Palette, path: '/company/settings/company' },
+    { key: 'frontend-settings', label: 'Frontend / Website Settings', Icon: Globe, path: '/company/settings/frontend' },
     { key: 'gps-settings', label: 'GPS Fleet Tracking Config', Icon: Navigation, path: '/company/settings/gps' },
     { key: 'ncm-settings', label: 'NCM (Nepal Can Move) 3PL', Icon: Globe, path: '/company/settings/ncm' },
     { key: 'upaya-settings', label: 'Upaya 3PL API (Client v1)', Icon: Truck, path: '/company/settings/upaya' },

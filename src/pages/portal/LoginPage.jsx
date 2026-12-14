@@ -5,6 +5,7 @@ import { useCompany } from '../../context/CompanyContext';
 import { d1Api } from '../../utils/d1Api';
 import rtcLogo from '../../assets/logo-transparent.png';
 import './LoginPage.css';
+import './PublicSite.css';
 import {
   User,
   Lock,
@@ -22,6 +23,7 @@ import {
   X,
   CheckCircle2,
   ChevronRight,
+  ChevronDown,
   ArrowRight,
   Globe,
   QrCode,
@@ -38,6 +40,9 @@ import {
   Navigation,
   Calendar,
   Layers,
+  LogIn,
+  Bike,
+  Store,
 } from 'lucide-react';
 import { ThemeToggleBtn } from '../../components/common/ThemeToggleBtn';
 import { VendorFormModal } from '../../components/company/VendorFormModal';
@@ -46,6 +51,82 @@ export function LoginPage({ defaultTab = 'login' }) {
   const navigate = useNavigate();
   const { unifiedLogin } = useAuth();
   const { branches = [], addCustomer, shipments = [] } = useCompany() || {};
+
+  const DEFAULT_SITE_CONFIG = {
+    brand_name: 'R.T.C. Courier Pvt. Ltd.',
+    brand_tagline: 'Fast, Reliable & Nationwide Courier & Cargo Network',
+    logo_url: null,
+    primary_color: '#0F2A5E',
+    secondary_color: '#E11D48',
+    accent_color: '#F59E0B',
+    surface_bg_color: '#F8FAFC',
+    hero_title: 'Track Your Shipment & Manage Deliveries Effortlessly',
+    hero_subtitle: 'Real-time parcel tracking across Nepal and international destinations.',
+    show_tracking_menu: true,
+    show_login_menu: true,
+    show_service_highlights: true,
+    support_phone: '071-540123 / 9857036839',
+    support_email: 'support@rtccourier.com.np',
+    office_address: 'Butwal-6, Palpa Road, Rupandehi, Nepal',
+    announcement_banner: '',
+  };
+
+  const [siteConfig, setSiteConfig] = useState(DEFAULT_SITE_CONFIG);
+  const [loginRoleTab, setLoginRoleTab] = useState('vendor'); // 'vendor' | 'branch' | 'rider' | 'admin'
+  const [loginMenuOpen, setLoginMenuOpen] = useState(false);
+  const loginMenuRef = useRef(null);
+  const trackSectionRef = useRef(null);
+  const loginSectionRef = useRef(null);
+  const trackInputRef = useRef(null);
+  const usernameInputRef = useRef(null);
+
+  useEffect(() => {
+    d1Api
+      .getPublicSiteConfig()
+      .then((res) => {
+        if (res?.success && res.settings) {
+          setSiteConfig((prev) => ({ ...prev, ...res.settings }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (loginMenuRef.current && !loginMenuRef.current.contains(e.target)) {
+        setLoginMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const jumpToTracking = () => {
+    setActiveTab('track');
+    setLoginMenuOpen(false);
+    setTimeout(() => {
+      trackSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      trackInputRef.current?.focus();
+    }, 60);
+  };
+
+  const jumpToPortalLogin = (roleKey = 'vendor') => {
+    setLoginRoleTab(roleKey);
+    setActiveTab('login');
+    setLoginMenuOpen(false);
+    setTimeout(() => {
+      loginSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      usernameInputRef.current?.focus();
+    }, 60);
+  };
+
+  const PORTAL_ROLE_OPTIONS = [
+    { key: 'vendor', label: 'Vendor', title: 'Vendor Login', sub: 'Merchants & e-commerce stores', placeholder: 'Vendor Phone, Email or Username', Icon: Store },
+    { key: 'branch', label: 'Branch', title: 'Branch Login', sub: 'Hub & branch managers/staff', placeholder: 'Branch Phone or Staff Username', Icon: Building },
+    { key: 'rider', label: 'Rider', title: 'Rider Login', sub: 'Pickup & delivery riders', placeholder: 'Rider Phone Number', Icon: Bike },
+    { key: 'admin', label: 'Admin', title: 'Admin Login', sub: 'Head office & staff control', placeholder: 'Admin Username or Email', Icon: ShieldCheck },
+  ];
+  const currentRoleOption = PORTAL_ROLE_OPTIONS.find((r) => r.key === loginRoleTab) || PORTAL_ROLE_OPTIONS[0];
 
   const [lang, setLang] = useState('en'); // 'en' | 'ne'
   const [activeTab, setActiveTab] = useState(() => {
@@ -185,7 +266,39 @@ export function LoginPage({ defaultTab = 'login' }) {
     } catch (e) {}
 
     try {
-      // 1. Try D1 API endpoint /api/track
+      // 1. Primary: Privacy-safe Public Order ID / AWB Tracking endpoint (/api/public/track)
+      //    Supports BOTH domestic (RTC-...) and international (RTC-INTL-...) shipments
+      const pubRes = await d1Api.trackPublicOrder(q);
+      if (pubRes && pubRes.found && pubRes.order) {
+        const o = pubRes.order;
+        setTrackedOrder({
+          is_public_safe: true,
+          shipment_mode: o.shipment_mode || 'DOMESTIC',
+          tracking_number: o.tracking_number || o.order_id,
+          vendor_reference_id: o.reference_id || null,
+          status: o.status || 'pending',
+          status_label: o.status_label || '',
+          origin_branch_name: o.origin_label || 'Origin Hub',
+          destination_branch_name: o.destination_label || 'Destination Hub',
+          destination_city: o.destination_label || '',
+          service_type: o.service_type || 'Express Courier',
+          estimated_transit: o.estimated_transit || null,
+          created_at: o.created_at,
+          updated_at: o.updated_at,
+          delivered_at: o.delivered_at || null,
+          tracking_events: (o.events || []).map((ev) => ({
+            status: ev.status_code,
+            title: ev.status_label,
+            location: ev.location_label,
+            notes: ev.remarks,
+            at: ev.event_time,
+          })),
+        });
+        setTrackingLoading(false);
+        return;
+      }
+
+      // 2. Fallback to existing /api/track endpoint if needed
       const res = await d1Api.trackOrder(q);
       if (res && res.found && res.order) {
         setTrackedOrder(res.order);
@@ -688,33 +801,158 @@ export function LoginPage({ defaultTab = 'login' }) {
     },
   }[lang];
 
+  const brandVars = {
+    '--brand-primary': siteConfig.primary_color || '#0F2A5E',
+    '--brand-secondary': siteConfig.secondary_color || '#E11D48',
+    '--brand-accent': siteConfig.accent_color || '#F59E0B',
+    '--brand-surface': siteConfig.surface_bg_color || '#F8FAFC',
+  };
+
+  const resolvedLogoSrc = siteConfig.logo_url || rtcLogo;
+  const supportPhoneDisplay = siteConfig.support_phone || '071-540123 / 9857036839';
+  const supportEmailDisplay = siteConfig.support_email || 'support@rtccourier.com.np';
+
   return (
-    <div className="rtc-login-container">
+    <div className="rtc-pub-page" style={brandVars}>
+      {/* Optional Top Announcement Bar (Admin Frontend Settings) */}
+      {siteConfig.announcement_banner && siteConfig.announcement_banner.trim() && (
+        <div className="rtc-pub-announcement">
+          {siteConfig.announcement_banner}
+        </div>
+      )}
+
+      {/* Brand Navigation Header */}
+      <header className="rtc-pub-navbar">
+        <div className="rtc-pub-navbar-inner">
+          <div
+            className="rtc-pub-brand-link"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            role="button"
+            tabIndex={0}
+          >
+            <div className="rtc-pub-logo-box">
+              <img src={resolvedLogoSrc} alt={siteConfig.brand_name} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="rtc-pub-brand-title">{siteConfig.brand_name}</div>
+              <div className="rtc-pub-brand-tagline">{siteConfig.brand_tagline}</div>
+            </div>
+          </div>
+
+          <nav className="rtc-pub-nav-actions" aria-label="Primary navigation">
+            {siteConfig.show_tracking_menu && (
+              <button
+                type="button"
+                className="rtc-pub-nav-btn"
+                onClick={jumpToTracking}
+              >
+                <Search size={14} />
+                <span>{lang === 'en' ? 'Order ID Tracking' : 'अर्डर ट्र्याकिङ'}</span>
+              </button>
+            )}
+
+            {siteConfig.show_login_menu && (
+              <div className="rtc-pub-login-menu-wrap" ref={loginMenuRef}>
+                <button
+                  type="button"
+                  className="rtc-pub-nav-btn primary"
+                  onClick={() => setLoginMenuOpen((v) => !v)}
+                  aria-expanded={loginMenuOpen}
+                >
+                  <LogIn size={14} />
+                  <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
+                  <ChevronDown size={13} />
+                </button>
+
+                {loginMenuOpen && (
+                  <div className="rtc-pub-login-dropdown">
+                    {PORTAL_ROLE_OPTIONS.map(({ key, title, sub, Icon }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`rtc-pub-login-drop-item ${loginRoleTab === key ? 'active' : ''}`}
+                        onClick={() => jumpToPortalLogin(key)}
+                      >
+                        <Icon size={16} />
+                        <div>
+                          <div className="rtc-pub-login-drop-title">{title}</div>
+                          <div className="rtc-pub-login-drop-sub">{sub}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="rtc-pub-nav-btn"
+              onClick={() => setLang(lang === 'en' ? 'ne' : 'en')}
+              title="Switch Language (English / Nepali)"
+              style={{ padding: '8px 10px' }}
+            >
+              <span>{lang === 'en' ? 'नेपाली' : 'EN'}</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      {/* Brand Hero Section */}
+      <section className="rtc-pub-hero">
+        <div className="rtc-pub-hero-inner">
+          <div>
+            <h1 className="rtc-pub-hero-title">{siteConfig.hero_title}</h1>
+            <p className="rtc-pub-hero-subtitle">{siteConfig.hero_subtitle}</p>
+          </div>
+          <div className="rtc-pub-hero-badges">
+            <span className="rtc-pub-hero-badge">
+              <MapPin size={13} /> 77 Districts Coverage
+            </span>
+            <span className="rtc-pub-hero-badge">
+              <Globe size={13} /> Domestic & International
+            </span>
+            <span className="rtc-pub-hero-badge">
+              <ShieldCheck size={13} /> Live Parcel Tracking
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Public Workspace: Order ID Tracking + Unified Portal Login */}
+      <main className="rtc-pub-workspace">
       <div className={`rtc-login-card ${trackedOrder ? 'has-tracked-order' : ''}`}>
         {/* Mobile Segmented Portal Tabs (< 960px) */}
         <div className="rtc-mobile-portal-tabs">
-          <button
-            type="button"
-            className={`rtc-mobile-tab-btn ${activeTab === 'track' ? 'active' : ''}`}
-            onClick={() => setActiveTab('track')}
-          >
-            <Search size={15} />
-            <span>{lang === 'en' ? 'Track Order' : 'अर्डर ट्र्याक'}</span>
-          </button>
+          {siteConfig.show_tracking_menu && (
+            <button
+              type="button"
+              className={`rtc-mobile-tab-btn ${activeTab === 'track' ? 'active' : ''}`}
+              onClick={() => setActiveTab('track')}
+            >
+              <Search size={15} />
+              <span>{lang === 'en' ? 'Order ID Tracking' : 'अर्डर ट्र्याक'}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`rtc-mobile-tab-btn ${activeTab === 'login' ? 'active' : ''}`}
             onClick={() => setActiveTab('login')}
           >
             <Lock size={15} />
-            <span>{lang === 'en' ? 'Sign In' : 'लगइन गर्नुहोस्'}</span>
+            <span>{lang === 'en' ? 'Portal Login' : 'लगइन गर्नुहोस्'}</span>
           </button>
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════
             LEFT PANEL: Customer Self-Service Order Tracking
             ══════════════════════════════════════════════════════════════════ */}
-        <div className={`rtc-login-hero rtc-track-panel ${activeTab !== 'track' ? 'mobile-hidden' : ''}`}>
+        {siteConfig.show_tracking_menu && (
+        <div
+          id="order-tracking"
+          ref={trackSectionRef}
+          className={`rtc-login-hero rtc-track-panel ${activeTab !== 'track' ? 'mobile-hidden' : ''}`}
+        >
           <div className="rtc-track-panel-header">
             <div className="rtc-track-panel-badge">
               <span className="rtc-track-live-pulse-dot" />
@@ -741,14 +979,15 @@ export function LoginPage({ defaultTab = 'login' }) {
             <div className="rtc-track-input-wrap">
               <Search size={18} className="rtc-track-input-icon" />
               <input
+                ref={trackInputRef}
                 type="text"
                 className="rtc-track-input"
                 value={trackQuery}
                 onChange={(e) => setTrackQuery(e.target.value)}
                 placeholder={
                   lang === 'en'
-                    ? 'Enter Order ID / Tracking # (e.g. RTC-20261112-18)'
-                    : 'अर्डर वा ट्र्याकिङ कोड (उदा. RTC-20261112-18) हाल्नुहोस्'
+                    ? 'Enter Order ID / AWB (e.g. RTC-20261213-39 or RTC-INTL-...)'
+                    : 'अर्डर वा ट्र्याकिङ कोड (उदा. RTC-20261213-39) हाल्नुहोस्'
                 }
               />
               {trackQuery && (
@@ -959,8 +1198,49 @@ export function LoginPage({ defaultTab = 'login' }) {
                 </div>
               </div>
 
-              {/* Order Details Grid */}
+              {/* Order Details Grid (Public-Safe Fields Only when served by /api/public/track) */}
               <div className="rtc-track-details-grid">
+                {trackedOrder.is_public_safe ? (
+                  <>
+                    <div className="rtc-track-detail-box">
+                      <div className="rtc-track-detail-lbl">
+                        <Building size={13} color={siteConfig.primary_color} />
+                        <span>{lang === 'en' ? 'Origin Hub' : 'प्रस्थान शाखा'}</span>
+                      </div>
+                      <div className="rtc-track-detail-val">{trackedOrder.origin_branch_name || 'Origin Hub'}</div>
+                    </div>
+                    <div className="rtc-track-detail-box">
+                      <div className="rtc-track-detail-lbl">
+                        <MapPin size={13} color={siteConfig.secondary_color} />
+                        <span>{lang === 'en' ? 'Destination' : 'गन्तव्य'}</span>
+                      </div>
+                      <div className="rtc-track-detail-val">{trackedOrder.destination_branch_name || 'Destination Hub'}</div>
+                    </div>
+                    <div className="rtc-track-detail-box">
+                      <div className="rtc-track-detail-lbl">
+                        <Truck size={13} color={siteConfig.primary_color} />
+                        <span>{lang === 'en' ? 'Service Type' : 'सेवा प्रकार'}</span>
+                      </div>
+                      <div className="rtc-track-detail-val">{trackedOrder.service_type || 'Express Courier'}</div>
+                      <div className="rtc-track-detail-sub">
+                        {trackedOrder.shipment_mode === 'INTERNATIONAL' ? 'International Air Courier' : 'Domestic Express Network'}
+                      </div>
+                    </div>
+                    <div className="rtc-track-detail-box">
+                      <div className="rtc-track-detail-lbl">
+                        <Clock size={13} color="#16a34a" />
+                        <span>{lang === 'en' ? 'Last Updated' : 'अन्तिम अपडेट'}</span>
+                      </div>
+                      <div className="rtc-track-detail-val">
+                        {formatStepDateTime(trackedOrder.updated_at || trackedOrder.created_at) || '—'}
+                      </div>
+                      {trackedOrder.estimated_transit && (
+                        <div className="rtc-track-detail-sub">Est. Transit: {trackedOrder.estimated_transit}</div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                <>
                 {/* 1. Recipient Delivery Address (Full Width Span) */}
                 <div className="rtc-track-detail-box rtc-track-full-col">
                   <div className="rtc-track-detail-lbl">
@@ -1050,6 +1330,8 @@ export function LoginPage({ defaultTab = 'login' }) {
                     {trackedOrder.cod_amount > 0 ? (lang === 'en' ? 'Pay upon delivery' : 'सामान पाएपछि बुझाउने') : (lang === 'en' ? 'No COD payment needed' : 'भुक्तानी भइसकेको')}
                   </div>
                 </div>
+                </>
+                )}
               </div>
 
               {/* Rider Contact Banner if Out for Delivery */}
@@ -1150,11 +1432,16 @@ export function LoginPage({ defaultTab = 'login' }) {
             </div>
           )}
         </div>
+        )}
 
         {/* ══════════════════════════════════════════════════════════════════
             RIGHT PANEL: Authentication Form Section
             ══════════════════════════════════════════════════════════════════ */}
-        <div className={`rtc-login-form-side ${activeTab !== 'login' ? 'mobile-hidden' : ''}`}>
+        <div
+          id="portal-login"
+          ref={loginSectionRef}
+          className={`rtc-login-form-side ${activeTab !== 'login' && siteConfig.show_tracking_menu ? 'mobile-hidden' : ''}`}
+        >
           {/* Top Bar: Language Toggle & Night/Day Mode Toggle */}
           <div className="rtc-login-top-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
             <ThemeToggleBtn variant="pill" style={{ color: 'var(--text, #0f172a)' }} />
@@ -1173,11 +1460,27 @@ export function LoginPage({ defaultTab = 'login' }) {
             {/* RTC Logo & Title */}
             <div className="rtc-login-brand-header">
               <img
-                src={rtcLogo}
-                alt="RTC Real Time Courier Pvt. Ltd."
+                src={resolvedLogoSrc}
+                alt={siteConfig.brand_name}
                 className="rtc-login-brand-logo"
               />
-              <div className="rtc-login-subtitle">{t.signInTitle}</div>
+              <div className="rtc-login-subtitle">{currentRoleOption.title} — {t.signInTitle}</div>
+            </div>
+
+            {/* Portal Role Selector Tabs (Vendor, Branch, Rider, Admin) */}
+            <div className="rtc-role-tabs" role="tablist" aria-label="Portal Role">
+              {PORTAL_ROLE_OPTIONS.map((roleOpt) => (
+                <button
+                  key={roleOpt.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={loginRoleTab === roleOpt.key}
+                  className={`rtc-role-tab ${loginRoleTab === roleOpt.key ? 'active' : ''}`}
+                  onClick={() => setLoginRoleTab(roleOpt.key)}
+                >
+                  {roleOpt.label}
+                </button>
+              ))}
             </div>
 
             {/* Force Logout Security Alert */}
@@ -1238,13 +1541,13 @@ export function LoginPage({ defaultTab = 'login' }) {
                 <label className="rtc-field-label">{t.usernameLabel}</label>
                 <div className="rtc-field-input-wrap">
                   <input
+                    ref={usernameInputRef}
                     type="text"
                     className="rtc-field-input"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder={t.usernamePlaceholder}
+                    placeholder={lang === 'en' ? currentRoleOption.placeholder : t.usernamePlaceholder}
                     required
-                    autoFocus
                     autoComplete="username"
                   />
                 </div>
@@ -1307,9 +1610,9 @@ export function LoginPage({ defaultTab = 'login' }) {
 
               {/* Support Email */}
               <div className="rtc-support-email-row">
-                <Mail size={14} color="#dc2626" />
+                <Mail size={14} color={siteConfig.secondary_color} />
                 <span>
-                  Email us: <a href="mailto:support@rtccourier.com.np">support@rtccourier.com.np</a>
+                  Email us: <a href={`mailto:${supportEmailDisplay}`}>{supportEmailDisplay}</a>
                 </span>
               </div>
             </form>
@@ -1319,13 +1622,79 @@ export function LoginPage({ defaultTab = 'login' }) {
           <div className="rtc-login-footer">
             <div className="rtc-powered-by">
               <span>Powered by</span>
-              <span className="rtc-powered-badge">RTC COURIER</span>
+              <span className="rtc-powered-badge">{siteConfig.brand_name}</span>
             </div>
             <div className="rtc-version-txt">{t.version}</div>
             <div className="rtc-copyright-txt">{t.copyright}</div>
           </div>
         </div>
       </div>
+
+      {/* Compact Brand Service Highlights & Trust Strip */}
+      {siteConfig.show_service_highlights && (
+        <section className="rtc-pub-highlights" aria-label="Service Highlights">
+          <div className="rtc-pub-highlight-card">
+            <div className="rtc-pub-highlight-icon">
+              <Truck size={20} />
+            </div>
+            <div>
+              <div className="rtc-pub-highlight-title">Nationwide 77-District Network</div>
+              <div className="rtc-pub-highlight-desc">
+                Door-to-door and branch-to-branch express parcel delivery across every province, district, and municipality of Nepal.
+              </div>
+            </div>
+          </div>
+          <div className="rtc-pub-highlight-card">
+            <div className="rtc-pub-highlight-icon">
+              <Banknote size={20} />
+            </div>
+            <div>
+              <div className="rtc-pub-highlight-title">Transparent COD Management</div>
+              <div className="rtc-pub-highlight-desc">
+                Fast Cash-on-Delivery collection, vendor wallet ledgers, and automated multi-tier branch commission settlements.
+              </div>
+            </div>
+          </div>
+          <div className="rtc-pub-highlight-card">
+            <div className="rtc-pub-highlight-icon">
+              <Globe size={20} />
+            </div>
+            <div>
+              <div className="rtc-pub-highlight-title">International Air Courier</div>
+              <div className="rtc-pub-highlight-desc">
+                Cross-border express & cargo shipments with live customs milestones, volumetric rate calculator, and global AWB tracking.
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+      </main>
+
+      {/* Public Website Brand Footer */}
+      <footer className="rtc-pub-footer">
+        <div className="rtc-pub-footer-inner">
+          <div>
+            <strong>{siteConfig.brand_name}</strong> · {siteConfig.brand_tagline}
+          </div>
+          <div className="rtc-pub-footer-contacts">
+            {supportPhoneDisplay && (
+              <span className="rtc-pub-footer-contact-item">
+                <Phone size={13} /> {supportPhoneDisplay}
+              </span>
+            )}
+            {supportEmailDisplay && (
+              <a className="rtc-pub-footer-contact-item" href={`mailto:${supportEmailDisplay}`}>
+                <Mail size={13} /> {supportEmailDisplay}
+              </a>
+            )}
+            {siteConfig.office_address && (
+              <span className="rtc-pub-footer-contact-item">
+                <MapPin size={13} /> {siteConfig.office_address}
+              </span>
+            )}
+          </div>
+        </div>
+      </footer>
 
       {/* ══════════════════════════════════════════════════════════════════
           FORGOT PASSWORD MODAL
