@@ -16440,6 +16440,8 @@ export async function onRequest(context) {
       if (
         path === 'public/site-config' ||
         path === 'public/track' ||
+        path === 'public/branches' ||
+        path === 'public/rates' ||
         path === 'admin/settings/frontend'
       ) {
         const siteSvc = await import('./services/SiteFrontendService.js');
@@ -16493,6 +16495,55 @@ export async function onRequest(context) {
             );
           } catch (e) {
             return jsonResponse({ success: false, found: false, error: e?.message || 'Unable to track order' }, 400);
+          }
+        }
+
+        // 2b. GET /api/public/branches (Privacy-safe public branch locator directory)
+        if (path === 'public/branches' && method === 'GET') {
+          try {
+            const cid = Number(url.searchParams.get('company_id') || 1);
+            const q = (url.searchParams.get('q') || '').trim();
+            const province = (url.searchParams.get('province') || '').trim();
+            const limit = Number(url.searchParams.get('limit') || 60);
+            const cacheKey = `pub-branches:${cid}:${province.toLowerCase()}:${q.toLowerCase()}:${limit}`;
+            const cached = getWorkerCache(cacheKey);
+            if (cached) {
+              return jsonResponse(cached, 200, {
+                'Cache-Control': 'public, max-age=60, stale-while-revalidate=180',
+                'X-RTC-Cache': 'HIT',
+              });
+            }
+            const res = await siteSvc.listPublicBranches(db, { companyId: cid, search: q, province, limit });
+            setWorkerCache(cacheKey, res, 60000);
+            return jsonResponse(res, 200, {
+              'Cache-Control': 'public, max-age=60, stale-while-revalidate=180',
+              'X-RTC-Cache': 'MISS',
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, branches: [], error: e?.message || 'Failed to load branches' }, 400);
+          }
+        }
+
+        // 2c. GET /api/public/rates (Live Domestic zones + International countries for public calculator)
+        if (path === 'public/rates' && method === 'GET') {
+          try {
+            const cid = Number(url.searchParams.get('company_id') || 1);
+            const cacheKey = `pub-rates:${cid}`;
+            const cached = getWorkerCache(cacheKey);
+            if (cached) {
+              return jsonResponse(cached, 200, {
+                'Cache-Control': 'public, max-age=60, stale-while-revalidate=180',
+                'X-RTC-Cache': 'HIT',
+              });
+            }
+            const res = await siteSvc.getPublicShippingRates(db, cid);
+            setWorkerCache(cacheKey, res, 60000);
+            return jsonResponse(res, 200, {
+              'Cache-Control': 'public, max-age=60, stale-while-revalidate=180',
+              'X-RTC-Cache': 'MISS',
+            });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e?.message || 'Failed to load rates' }, 400);
           }
         }
 

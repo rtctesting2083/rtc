@@ -477,3 +477,162 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
     error: `No shipment found for Order ID / AWB "${q}". Please check the tracking number and try again.`,
   };
 }
+
+/**
+ * Privacy-safe Public Branch Directory (zero passwords, bank details, staff users, or KYC docs).
+ */
+export async function listPublicBranches(db, { companyId = 1, search = '', province = '', limit = 60 } = {}) {
+  const cid = Number(companyId || 1);
+  const lim = Math.min(120, Math.max(12, Number(limit || 60)));
+
+  let sql = `
+    SELECT id, branch_code, name, tier, province, district, municipality, phone, status
+    FROM branches
+    WHERE company_id = ?
+      AND COALESCE(status, 'active') != 'inactive'
+      AND COALESCE(status, 'active') != 'disabled'
+  `;
+  const params = [cid];
+
+  if (province && province.trim() && province.toLowerCase() !== 'all') {
+    sql += ' AND LOWER(COALESCE(province, \'\')) LIKE LOWER(?)';
+    params.push(`%${province.trim()}%`);
+  }
+
+  if (search && search.trim()) {
+    const like = `%${search.trim()}%`;
+    sql += ` AND (
+      name LIKE ? OR
+      COALESCE(branch_code, '') LIKE ? OR
+      COALESCE(district, '') LIKE ? OR
+      COALESCE(municipality, '') LIKE ? OR
+      COALESCE(province, '') LIKE ?
+    )`;
+    params.push(like, like, like, like, like);
+  }
+
+  sql += `
+    ORDER BY
+      CASE tier
+        WHEN 'CENTRAL_OFFICE' THEN 0
+        WHEN 'PROVINCE_HUB' THEN 1
+        WHEN 'DISTRICT_HUB' THEN 2
+        WHEN 'MUNICIPALITY_BRANCH' THEN 3
+        ELSE 4
+      END ASC,
+      name ASC
+    LIMIT ?
+  `;
+  params.push(lim);
+
+  const [listRes, statsRes, provRes] = await Promise.all([
+    db.prepare(sql).bind(...params).all().catch(() => ({ results: [] })),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS total_branches, COUNT(DISTINCT NULLIF(TRIM(district), '')) AS total_districts
+         FROM branches
+         WHERE company_id = ? AND COALESCE(status, 'active') NOT IN ('inactive', 'disabled')`
+      )
+      .bind(cid)
+      .first()
+      .catch(() => ({ total_branches: 0, total_districts: 77 })),
+    db
+      .prepare(
+        `SELECT DISTINCT TRIM(province) AS province
+         FROM branches
+         WHERE company_id = ? AND TRIM(COALESCE(province, '')) != ''
+         ORDER BY province ASC`
+      )
+      .bind(cid)
+      .all()
+      .catch(() => ({ results: [] })),
+  ]);
+
+  return {
+    success: true,
+    total_branches: Number(statsRes?.total_branches || 0),
+    total_districts: Math.max(Number(statsRes?.total_districts || 0), 77),
+    provinces: (provRes?.results || []).map((r) => r.province).filter(Boolean),
+    branches: listRes?.results || [],
+  };
+}
+
+/**
+ * Public Domestic & International Shipping Rate Reference Data (cached for fast calculator UI).
+ */
+export async function getPublicShippingRates(db, companyId = 1) {
+  const cid = Number(companyId || 1);
+
+  const [settingsRow, zonesRes, svcRes, intlCountriesRes] = await Promise.all([
+    db.prepare('SELECT first_weight_kg, default_zone, volumetric_enabled, volumetric_divisor, cod_enabled, cod_percent, cod_minimum, tax_enabled, tax_percent, services FROM delivery_charge_settings WHERE company_id = ?').bind(cid).first().catch(() => null),
+    db.prepare('SELECT zone_code, name, color, base_rate, extra_per_kg, places, districts, sort_order FROM shipping_zones WHERE company_id = ? ORDER BY sort_order ASC, id ASC').bind(cid).all().catch(() => ({ results: [] })),
+    db.prepare("SELECT id, name, code, delivery_time FROM delivery_service_types WHERE company_id = ? AND COALESCE(status, 'active') = 'active' ORDER BY id ASC").bind(cid).all().catch(() => ({ results: [] })),
+    db.prepare('SELECT country_code, country_name, zone_code, service_tier, estimated_transit_days FROM intl_countries_and_zones WHERE company_id = ? AND is_active = 1 ORDER BY country_name ASC').bind(cid).all().catch(() => ({ results: [] })),
+  ]);
+
+  const defaultZones = [
+    { zone_code: 'A', name: 'Local & Nearby Terai', base_rate: 120, extra_per_kg: 60, places: 'Butwal, Tilottama, Bhairahawa', districts: ['Rupandehi'] },
+    { zone_code: 'B', name: 'Major Inter-City Hubs', base_rate: 180, extra_per_kg: 90, places: 'Kathmandu Valley, Pokhara, Chitwan, Nepalgunj', districts: ['Kathmandu', 'Lalitpur', 'Bhaktapur', 'Kaski', 'Chitwan', 'Banke'] },
+    { zone_code: 'C', name: 'Other Terai & Inner Terai', base_rate: 215, extra_per_kg: 70, places: 'Dang, Kapilvastu, Biratnagar, Itahari, Birtamod', districts: ['Dang', 'Kapilvastu', 'Nawalpur', 'Parasi', 'Morang', 'Sunsari', 'Jhapa', 'Bardiya', 'Kailali', 'Kanchanpur', 'Parsa', 'Bara', 'Rautahat', 'Sarlahi', 'Mahottari', 'Dhanusha', 'Siraha', 'Saptari', 'Makwanpur', 'Udayapur'] },
+    { zone_code: 'D', name: 'Hill Districts', base_rate: 300, extra_per_kg: 80, places: 'Gulmi, Arghakhanchi, Palpa, Syangja, Baglung, Surkhet', districts: ['Gulmi', 'Arghakhanchi', 'Syangja', 'Baglung', 'Pyuthan', 'Rolpa', 'Gorkha', 'Palpa', 'Tanahun', 'Lamjung', 'Parbat', 'Myagdi', 'Salyan', 'Surkhet', 'Dailekh', 'Kavrepalanchok', 'Nuwakot', 'Dhading', 'Ilam', 'Dhankuta'] },
+    { zone_code: 'E', name: 'Remote Mountain & High-Hill', base_rate: 500, extra_per_kg: 100, places: 'Humla, Jumla, Mugu, Dolpa, Mustang, Manang', districts: ['Humla', 'Jumla', 'Mugu', 'Dolpa', 'Bajura', 'Kalikot', 'Jajarkot', 'Bajhang', 'Darchula', 'Achham', 'Mustang', 'Manang'] },
+  ];
+
+  const zones = (zonesRes?.results || []).length > 0
+    ? zonesRes.results.map((z) => {
+        let districts = [];
+        try { districts = JSON.parse(z.districts || '[]'); } catch {}
+        return {
+          zone_code: z.zone_code,
+          name: z.name,
+          base_rate: Number(z.base_rate || 150),
+          extra_per_kg: Number(z.extra_per_kg || 70),
+          places: z.places || '',
+          districts: Array.isArray(districts) ? districts : [],
+        };
+      })
+    : defaultZones;
+
+  let savedServices = [
+    { id: 1, name: 'Standard', surcharge_percent: 0 },
+    { id: 2, name: 'Express', surcharge_percent: 30 },
+  ];
+  if (settingsRow?.services) {
+    try {
+      const parsed = JSON.parse(settingsRow.services);
+      if (Array.isArray(parsed) && parsed.length > 0) savedServices = parsed;
+    } catch {}
+  }
+
+  const dbServices = svcRes?.results || [];
+  const services = dbServices.length > 0
+    ? dbServices.map((st) => {
+        const match = savedServices.find((s) => s.id === st.id || String(s.name || '').toLowerCase() === String(st.name || '').toLowerCase());
+        const defSur = /same\s*day/i.test(st.name || '') ? 50 : /express/i.test(st.name || '') ? 30 : 0;
+        return {
+          id: st.id,
+          name: st.name,
+          delivery_time: st.delivery_time || '',
+          surcharge_percent: match?.surcharge_percent !== undefined ? Number(match.surcharge_percent) : defSur,
+        };
+      })
+    : savedServices;
+
+  return {
+    success: true,
+    domestic: {
+      first_weight_kg: Number(settingsRow?.first_weight_kg || 2),
+      default_zone: settingsRow?.default_zone || 'C',
+      volumetric_enabled: settingsRow ? Number(settingsRow.volumetric_enabled) === 1 : true,
+      volumetric_divisor: Number(settingsRow?.volumetric_divisor || 5000),
+      cod_enabled: settingsRow ? Number(settingsRow.cod_enabled) === 1 : false,
+      cod_percent: Number(settingsRow?.cod_percent || 1.5),
+      cod_minimum: Number(settingsRow?.cod_minimum || 30),
+      tax_enabled: settingsRow ? Number(settingsRow.tax_enabled ?? 1) === 1 : false,
+      tax_percent: Number(settingsRow?.tax_percent ?? 13),
+      zones,
+      services,
+    },
+    international_countries: intlCountriesRes?.results || [],
+  };
+}

@@ -3603,6 +3603,29 @@ export const d1Api = {
     }
   },
 
+  getPublicBranches: async ({ companyId = 1, q = '', province = '', limit = 48 } = {}) => {
+    try {
+      const sp = new URLSearchParams({ company_id: String(companyId), limit: String(limit) });
+      if (q && q.trim()) sp.append('q', q.trim());
+      if (province && province !== 'all') sp.append('province', province);
+      const res = await fetch(`/api/public/branches?${sp.toString()}`);
+      if (!res.ok) return { success: false, branches: [] };
+      return await res.json();
+    } catch {
+      return { success: false, branches: [] };
+    }
+  },
+
+  getPublicRates: async (companyId = 1) => {
+    try {
+      const res = await fetch(`/api/public/rates?company_id=${companyId}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
   trackPublicOrder: async (orderId) => {
     try {
       const res = await fetch(`/api/public/track?order_id=${encodeURIComponent(String(orderId || '').trim())}`);

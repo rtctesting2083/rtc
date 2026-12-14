@@ -54,6 +54,7 @@ function RouteLoadingFallback() {
 // Portal (eager for instant initial paint on /login and /track)
 import { LoginPage } from './pages/portal/LoginPage';
 import { AutoLogoutManager } from './components/common/AutoLogoutManager';
+const PublicHomePage = lazyNamed(() => import('./pages/portal/PublicHomePage'), 'PublicHomePage');
 
 // Company (lazy-loaded per route)
 const CompanyOverviewPage = lazyNamed(() => import('./pages/company/CompanyOverviewPage'), 'CompanyOverviewPage');
@@ -184,7 +185,7 @@ export function App() {
                   <React.Suspense fallback={<RouteLoadingFallback />}>
                     <Routes>
                 {/* Public Website, Tracking & Login Routes */}
-                <Route path="/" element={<LoginPage />} />
+                <Route path="/" element={<PublicHomePage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/track" element={<LoginPage defaultTab="track" />} />
                 <Route path="/tracking" element={<LoginPage defaultTab="track" />} />

@@ -72,7 +72,13 @@ export function LoginPage({ defaultTab = 'login' }) {
   };
 
   const [siteConfig, setSiteConfig] = useState(DEFAULT_SITE_CONFIG);
-  const [loginRoleTab, setLoginRoleTab] = useState('vendor'); // 'vendor' | 'branch' | 'rider' | 'admin'
+  const [loginRoleTab, setLoginRoleTab] = useState(() => {
+    try {
+      const qRole = String(new URLSearchParams(window.location.search).get('role') || '').toLowerCase().trim();
+      if (['vendor', 'branch', 'rider', 'admin'].includes(qRole)) return qRole;
+    } catch {}
+    return 'vendor';
+  }); // 'vendor' | 'branch' | 'rider' | 'admin'
   const [loginMenuOpen, setLoginMenuOpen] = useState(false);
   const loginMenuRef = useRef(null);
   const trackSectionRef = useRef(null);
@@ -826,9 +832,10 @@ export function LoginPage({ defaultTab = 'login' }) {
         <div className="rtc-pub-navbar-inner">
           <div
             className="rtc-pub-brand-link"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            onClick={() => navigate('/')}
             role="button"
             tabIndex={0}
+            title="Back to R.T.C. Courier Home"
           >
             <div className="rtc-pub-logo-box">
               <img src={resolvedLogoSrc} alt={siteConfig.brand_name} />
@@ -840,6 +847,14 @@ export function LoginPage({ defaultTab = 'login' }) {
           </div>
 
           <nav className="rtc-pub-nav-actions" aria-label="Primary navigation">
+            <button
+              type="button"
+              className="rtc-pub-nav-btn"
+              onClick={() => navigate('/')}
+            >
+              <span>{lang === 'en' ? 'Home' : 'गृहपृष्ठ'}</span>
+            </button>
+
             {siteConfig.show_tracking_menu && (
               <button
                 type="button"
