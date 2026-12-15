@@ -837,9 +837,6 @@ export function LoginPage({ defaultTab = 'login' }) {
             tabIndex={0}
             title="Back to R.T.C. Courier Home"
           >
-            <div className="rtc-pub-logo-box">
-              <img src={resolvedLogoSrc} alt={siteConfig.brand_name} />
-            </div>
             <div style={{ minWidth: 0 }}>
               <div className="rtc-pub-brand-title">{siteConfig.brand_name}</div>
               <div className="rtc-pub-brand-tagline">{siteConfig.brand_tagline}</div>
@@ -863,17 +860,6 @@ export function LoginPage({ defaultTab = 'login' }) {
               >
                 <Search size={14} />
                 <span>{lang === 'en' ? 'Order ID Tracking' : 'अर्डर ट्र्याकिङ'}</span>
-              </button>
-            )}
-
-            {siteConfig.show_login_menu && (
-              <button
-                type="button"
-                className="rtc-pub-nav-btn primary"
-                onClick={() => jumpToPortalLogin()}
-              >
-                <LogIn size={14} />
-                <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
               </button>
             )}
           </nav>
@@ -1561,45 +1547,6 @@ export function LoginPage({ defaultTab = 'login' }) {
           </div>
         </div>
       </div>
-
-      {/* Compact Brand Service Highlights & Trust Strip */}
-      {siteConfig.show_service_highlights && (
-        <section className="rtc-pub-highlights" aria-label="Service Highlights">
-          <div className="rtc-pub-highlight-card">
-            <div className="rtc-pub-highlight-icon">
-              <Truck size={20} />
-            </div>
-            <div>
-              <div className="rtc-pub-highlight-title">Nationwide 77-District Network</div>
-              <div className="rtc-pub-highlight-desc">
-                Door-to-door and branch-to-branch express parcel delivery across every province, district, and municipality of Nepal.
-              </div>
-            </div>
-          </div>
-          <div className="rtc-pub-highlight-card">
-            <div className="rtc-pub-highlight-icon">
-              <Banknote size={20} />
-            </div>
-            <div>
-              <div className="rtc-pub-highlight-title">Transparent COD Management</div>
-              <div className="rtc-pub-highlight-desc">
-                Fast Cash-on-Delivery collection, vendor wallet ledgers, and automated multi-tier branch commission settlements.
-              </div>
-            </div>
-          </div>
-          <div className="rtc-pub-highlight-card">
-            <div className="rtc-pub-highlight-icon">
-              <Globe size={20} />
-            </div>
-            <div>
-              <div className="rtc-pub-highlight-title">International Air Courier</div>
-              <div className="rtc-pub-highlight-desc">
-                Cross-border express & cargo shipments with live customs milestones, volumetric rate calculator, and global AWB tracking.
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
       </main>
 
       {/* Public Website Brand Footer */}
