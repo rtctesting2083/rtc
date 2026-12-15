@@ -1,1 +1,0 @@
-import{j as o}from"./vendor-react-pHS8ZDsC.js";import{a7 as t}from"./index-7Y6EBNAX.js";import"./vendor-misc-BjkcW6tZ.js";import"./vendor-icons-Csug0E1f.js";import"./vendor-qrcode-DYHp6Oyq.js";function m(){return o.jsx("div",{style:{padding:"4px 0 24px"},children:o.jsx(t,{portalType:"vendor",title:"Vendor Notice Board & Announcements (सूचना)"})})}export{m as CustomerNoticesPage};

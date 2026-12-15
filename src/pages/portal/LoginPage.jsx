@@ -867,37 +867,14 @@ export function LoginPage({ defaultTab = 'login' }) {
             )}
 
             {siteConfig.show_login_menu && (
-              <div className="rtc-pub-login-menu-wrap" ref={loginMenuRef}>
-                <button
-                  type="button"
-                  className="rtc-pub-nav-btn primary"
-                  onClick={() => setLoginMenuOpen((v) => !v)}
-                  aria-expanded={loginMenuOpen}
-                >
-                  <LogIn size={14} />
-                  <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
-                  <ChevronDown size={13} />
-                </button>
-
-                {loginMenuOpen && (
-                  <div className="rtc-pub-login-dropdown">
-                    {PORTAL_ROLE_OPTIONS.map(({ key, title, sub, Icon }) => (
-                      <button
-                        key={key}
-                        type="button"
-                        className={`rtc-pub-login-drop-item ${loginRoleTab === key ? 'active' : ''}`}
-                        onClick={() => jumpToPortalLogin(key)}
-                      >
-                        <Icon size={16} />
-                        <div>
-                          <div className="rtc-pub-login-drop-title">{title}</div>
-                          <div className="rtc-pub-login-drop-sub">{sub}</div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                className="rtc-pub-nav-btn primary"
+                onClick={() => jumpToPortalLogin()}
+              >
+                <LogIn size={14} />
+                <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
+              </button>
             )}
           </nav>
         </div>

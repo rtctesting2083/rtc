@@ -503,40 +503,14 @@ export function PublicHomePage() {
             </button>
 
             {siteConfig.show_login_menu && (
-              <div className="rtc-web-login-wrap" ref={loginDropRef}>
-                <button
-                  type="button"
-                  className="rtc-web-btn rtc-web-btn-primary"
-                  onClick={() => setLoginDropOpen((v) => !v)}
-                  aria-expanded={loginDropOpen}
-                >
-                  <LogIn size={14} />
-                  <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
-                  <ChevronDown size={13} />
-                </button>
-
-                {loginDropOpen && (
-                  <div className="rtc-web-login-drop">
-                    {PORTAL_ROLES.map(({ key, label, sub, Icon }) => (
-                      <button
-                        key={key}
-                        type="button"
-                        className="rtc-web-login-drop-item"
-                        onClick={() => {
-                          setLoginDropOpen(false);
-                          navigate(`/login?role=${key}`);
-                        }}
-                      >
-                        <Icon size={17} color={siteConfig.primary_color} />
-                        <div>
-                          <div style={{ fontSize: '13px', fontWeight: 800 }}>{label}</div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>{sub}</div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                className="rtc-web-btn rtc-web-btn-primary"
+                onClick={() => navigate('/login')}
+              >
+                <LogIn size={14} />
+                <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
+              </button>
             )}
 
             <button
@@ -570,18 +544,20 @@ export function PublicHomePage() {
             <button type="button" className="rtc-web-nav-link" style={{ textAlign: 'left' }} onClick={() => scrollToSection('faq')}>
               FAQ
             </button>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' }}>
-              {PORTAL_ROLES.map(({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="rtc-web-btn rtc-web-btn-outline"
-                  onClick={() => navigate(`/login?role=${key}`)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {siteConfig.show_login_menu && (
+              <button
+                type="button"
+                className="rtc-web-btn rtc-web-btn-primary"
+                style={{ marginTop: '8px', width: '100%' }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  navigate('/login');
+                }}
+              >
+                <LogIn size={14} />
+                <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
+              </button>
+            )}
           </div>
         )}
       </header>
