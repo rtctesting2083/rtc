@@ -785,6 +785,46 @@ export function PublicHomePage() {
                     })}
                   </div>
 
+                  {/* Recipient & Sender Summary (Privacy-Masked) */}
+                  {(trackedOrder.receiver_name || trackedOrder.sender_name_masked) && (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                        gap: '10px',
+                        padding: '10px 14px',
+                        background: '#ffffff',
+                        borderBottom: '1px solid var(--brand-border)',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase', color: 'var(--brand-primary)', letterSpacing: '0.4px' }}>
+                          Recipient
+                        </div>
+                        <div style={{ fontWeight: 800, color: '#18181b', marginTop: '2px' }}>
+                          {trackedOrder.receiver_name || '—'}
+                        </div>
+                        {trackedOrder.receiver_phone_masked && (
+                          <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#52525b' }}>
+                            {trackedOrder.receiver_phone_masked}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase', color: 'var(--brand-primary)', letterSpacing: '0.4px' }}>
+                          Sender
+                        </div>
+                        <div style={{ fontWeight: 800, color: '#18181b', marginTop: '2px' }}>
+                          {trackedOrder.sender_name_masked || 'RTC Registered Merchant'}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#52525b' }}>
+                          {trackedOrder.origin_label || 'Origin Hub'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Chronological Events (Latest on Top) */}
                   <div className="rtc-web-track-timeline">
                     {[...(trackedOrder.events || [])].reverse().map((ev, i) => (

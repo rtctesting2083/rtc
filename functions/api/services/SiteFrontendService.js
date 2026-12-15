@@ -262,6 +262,24 @@ function cleanBranchCityLabel(branchRow, fallback = 'Origin Hub') {
   return parts.length ? parts.join(', ') : fallback;
 }
 
+function maskPublicPhone(rawPhone) {
+  if (!rawPhone || typeof rawPhone !== 'string') return '';
+  const cleaned = rawPhone.trim();
+  if (cleaned.length < 8) return cleaned;
+  return cleaned.slice(0, 4) + '****' + cleaned.slice(-2);
+}
+
+function maskPublicSenderName(rawName) {
+  if (!rawName || typeof rawName !== 'string') return '';
+  const cleaned = rawName.trim();
+  if (!cleaned) return '';
+  if (cleaned.includes('****')) return cleaned;
+  if (cleaned.length <= 2) return cleaned[0] + '****';
+  if (cleaned.length <= 5) return cleaned.slice(0, 2) + '****' + cleaned.slice(-1);
+  if (cleaned.length < 8) return cleaned.slice(0, 3) + '****' + cleaned.slice(-2);
+  return cleaned.slice(0, 4) + '****' + cleaned.slice(-2);
+}
+
 /**
  * Privacy-safe public Order ID / AWB tracking lookup.
  * Supports both domestic (`shipments`) and international (`intl_shipments`) parcels.
@@ -282,6 +300,7 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
     const intl = await db
       .prepare(
         `SELECT s.id, s.intl_awb_number, s.origin_branch_id, s.destination_country_code,
+                s.shipper_name, s.receiver_name, s.receiver_phone,
                 s.receiver_city, s.service_tier, s.status, s.created_at, s.updated_at,
                 c.country_name, c.estimated_transit_days
          FROM intl_shipments s
@@ -342,6 +361,9 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
         status_label: formatPublicStatusLabel(intl.status),
         origin_label: cleanBranchCityLabel(originBranch, 'Kathmandu International Hub'),
         destination_label: destParts.join(', ') || 'International Destination',
+        sender_name_masked: maskPublicSenderName(intl.shipper_name) || null,
+        receiver_name: intl.receiver_name || null,
+        receiver_phone_masked: maskPublicPhone(intl.receiver_phone) || null,
         service_type: String(intl.service_tier || 'STANDARD_AIR').replace(/_/g, ' '),
         estimated_transit: intl.estimated_transit_days || null,
         created_at: intl.created_at,
@@ -361,7 +383,8 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
   const qUnder = q.replace(/-/g, '_');
   const ship = await db
     .prepare(
-      `SELECT id, tracking_number, vendor_reference_id, branch_id, destination_branch_id, current_branch_id,
+      `SELECT id, tracking_number, vendor_reference_id, customer_id, branch_id, destination_branch_id, current_branch_id,
+              sender_name, receiver_name, receiver_phone,
               service_type, order_type, status, tracking_events_json,
               third_party_order_id, created_at, status_updated_at, updated_at, delivered_at
        FROM shipments
@@ -395,7 +418,7 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
       if (withUpaya) enriched = withUpaya;
     } catch {}
 
-    const [originBranch, destBranch, currBranch] = await Promise.all([
+    const [originBranch, destBranch, currBranch, vendorRow] = await Promise.all([
       ship.branch_id
         ? db.prepare('SELECT name, district, municipality FROM branches WHERE id = ?').bind(ship.branch_id).first().catch(() => null)
         : Promise.resolve(null),
@@ -405,7 +428,12 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
       ship.current_branch_id && ship.current_branch_id !== ship.branch_id
         ? db.prepare('SELECT name, district, municipality FROM branches WHERE id = ?').bind(ship.current_branch_id).first().catch(() => null)
         : Promise.resolve(null),
+      !ship.sender_name && ship.customer_id
+        ? db.prepare('SELECT name, business_name FROM vendors WHERE id = ?').bind(ship.customer_id).first().catch(() => null)
+        : Promise.resolve(null),
     ]);
+
+    const resolvedSenderName = ship.sender_name || vendorRow?.business_name || vendorRow?.name || null;
 
     const originLabel = cleanBranchCityLabel(originBranch, 'Origin Hub');
     const destLabel = cleanBranchCityLabel(destBranch, 'Destination Hub');
@@ -456,6 +484,9 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
         origin_label: originLabel,
         destination_label: destLabel,
         current_hub: currentLabel,
+        sender_name_masked: maskPublicSenderName(resolvedSenderName) || null,
+        receiver_name: ship.receiver_name || null,
+        receiver_phone_masked: maskPublicPhone(ship.receiver_phone) || null,
         service_type: ship.service_type || ship.order_type || 'Door to Door Delivery',
         created_at: ship.created_at,
         updated_at: enriched.status_updated_at || ship.status_updated_at || ship.updated_at || ship.created_at,

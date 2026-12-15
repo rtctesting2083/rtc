@@ -287,6 +287,9 @@ export function LoginPage({ defaultTab = 'login' }) {
           origin_branch_name: o.origin_label || 'Origin Hub',
           destination_branch_name: o.destination_label || 'Destination Hub',
           destination_city: o.destination_label || '',
+          sender_name_masked: o.sender_name_masked || null,
+          receiver_name: o.receiver_name || null,
+          receiver_phone_masked: o.receiver_phone_masked || null,
           service_type: o.service_type || 'Express Courier',
           estimated_transit: o.estimated_transit || null,
           created_at: o.created_at,
@@ -1151,17 +1154,36 @@ export function LoginPage({ defaultTab = 'login' }) {
                   <>
                     <div className="rtc-track-detail-box">
                       <div className="rtc-track-detail-lbl">
-                        <Building size={13} color={siteConfig.primary_color} />
-                        <span>{lang === 'en' ? 'Origin Hub' : 'प्रस्थान शाखा'}</span>
+                        <User size={13} color={siteConfig.primary_color} />
+                        <span>{lang === 'en' ? 'Recipient' : 'प्राप्तकर्ता'}</span>
                       </div>
-                      <div className="rtc-track-detail-val">{trackedOrder.origin_branch_name || 'Origin Hub'}</div>
+                      <div className="rtc-track-detail-val">
+                        {trackedOrder.receiver_name || (lang === 'en' ? 'Recipient on File' : 'प्राप्तकर्ता')}
+                      </div>
+                      {trackedOrder.receiver_phone_masked && (
+                        <div className="rtc-track-detail-sub" style={{ fontWeight: 700, color: '#334155' }}>
+                          {trackedOrder.receiver_phone_masked}
+                        </div>
+                      )}
+                      {trackedOrder.destination_branch_name && (
+                        <div className="rtc-track-detail-sub">
+                          {trackedOrder.destination_branch_name}
+                        </div>
+                      )}
                     </div>
                     <div className="rtc-track-detail-box">
                       <div className="rtc-track-detail-lbl">
-                        <MapPin size={13} color={siteConfig.secondary_color} />
-                        <span>{lang === 'en' ? 'Destination' : 'गन्तव्य'}</span>
+                        <Building size={13} color={siteConfig.primary_color} />
+                        <span>{lang === 'en' ? 'Sender' : 'पठाउने व्यक्ति / बिक्रेता'}</span>
                       </div>
-                      <div className="rtc-track-detail-val">{trackedOrder.destination_branch_name || 'Destination Hub'}</div>
+                      <div className="rtc-track-detail-val">
+                        {trackedOrder.sender_name_masked || (lang === 'en' ? 'RTC Registered Merchant' : 'दर्ता भएको बिक्रेता')}
+                      </div>
+                      {trackedOrder.origin_branch_name && (
+                        <div className="rtc-track-detail-sub">
+                          {trackedOrder.origin_branch_name}
+                        </div>
+                      )}
                     </div>
                     <div className="rtc-track-detail-box">
                       <div className="rtc-track-detail-lbl">
