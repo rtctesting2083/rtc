@@ -880,27 +880,6 @@ export function LoginPage({ defaultTab = 'login' }) {
         </div>
       </header>
 
-      {/* Brand Hero Section */}
-      <section className="rtc-pub-hero">
-        <div className="rtc-pub-hero-inner">
-          <div>
-            <h1 className="rtc-pub-hero-title">{siteConfig.hero_title}</h1>
-            <p className="rtc-pub-hero-subtitle">{siteConfig.hero_subtitle}</p>
-          </div>
-          <div className="rtc-pub-hero-badges">
-            <span className="rtc-pub-hero-badge">
-              <MapPin size={13} /> 77 Districts Coverage
-            </span>
-            <span className="rtc-pub-hero-badge">
-              <Globe size={13} /> Domestic & International
-            </span>
-            <span className="rtc-pub-hero-badge">
-              <ShieldCheck size={13} /> Live Parcel Tracking
-            </span>
-          </div>
-        </div>
-      </section>
-
       {/* Main Public Workspace: Order ID Tracking + Unified Portal Login */}
       <main className="rtc-pub-workspace">
       <div className={`rtc-login-card ${trackedOrder ? 'has-tracked-order' : ''}`}>
