@@ -827,6 +827,59 @@ export function LoginPage({ defaultTab = 'login' }) {
         </div>
       )}
 
+      {/* Brand Navigation Header */}
+      <header className="rtc-pub-navbar">
+        <div className="rtc-pub-navbar-inner">
+          <div
+            className="rtc-pub-brand-link"
+            onClick={() => navigate('/')}
+            role="button"
+            tabIndex={0}
+            title="Back to R.T.C. Courier Home"
+          >
+            <div className="rtc-pub-logo-box">
+              <img src={resolvedLogoSrc} alt={siteConfig.brand_name} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="rtc-pub-brand-title">{siteConfig.brand_name}</div>
+              <div className="rtc-pub-brand-tagline">{siteConfig.brand_tagline}</div>
+            </div>
+          </div>
+
+          <nav className="rtc-pub-nav-actions" aria-label="Primary navigation">
+            <button
+              type="button"
+              className="rtc-pub-nav-btn"
+              onClick={() => navigate('/')}
+            >
+              <span>{lang === 'en' ? 'Home' : 'गृहपृष्ठ'}</span>
+            </button>
+
+            {siteConfig.show_tracking_menu && (
+              <button
+                type="button"
+                className="rtc-pub-nav-btn"
+                onClick={jumpToTracking}
+              >
+                <Search size={14} />
+                <span>{lang === 'en' ? 'Order ID Tracking' : 'अर्डर ट्र्याकिङ'}</span>
+              </button>
+            )}
+
+            {siteConfig.show_login_menu && (
+              <button
+                type="button"
+                className="rtc-pub-nav-btn primary"
+                onClick={() => jumpToPortalLogin()}
+              >
+                <LogIn size={14} />
+                <span>{lang === 'en' ? 'Login' : 'लगइन'}</span>
+              </button>
+            )}
+          </nav>
+        </div>
+      </header>
+
       {/* Main Public Workspace: Order ID Tracking + Unified Portal Login */}
       <main className="rtc-pub-workspace">
       <div className={`rtc-login-card ${trackedOrder ? 'has-tracked-order' : ''}`}>
