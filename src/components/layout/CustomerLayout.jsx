@@ -57,7 +57,7 @@ import logoImg from '../../assets/logo-transparent.png';
 import '../../pages/customer/VendorDashboard.css';
 
 export function CustomerLayout() {
-  const { session, logout } = useAuth();
+  const { session, logout, exitVendorViewAsAdmin } = useAuth();
   const { company, customers, shipments = [], isPortalMenuEnabled, refreshData } = useCompany();
   const { openModal, closeModal } = useModal();
   const navigate = useNavigate();
@@ -168,6 +168,11 @@ export function CustomerLayout() {
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  const handleBackToAdmin = () => {
+    exitVendorViewAsAdmin();
+    navigate('/company/customers');
   };
 
   const handleOpenBankDetails = () => {
@@ -404,6 +409,32 @@ export function CustomerLayout() {
             <span className="vendor-badge-pill red">1</span>
           </div>
 
+          {/* Back to Admin Button when Admin is viewing Vendor without password */}
+          {session?.viewingVendorAsAdmin && (
+            <button
+              type="button"
+              onClick={handleBackToAdmin}
+              style={{
+                background: '#ffffff',
+                border: '1.5px solid #dc2626',
+                color: '#dc2626',
+                padding: '6px 12px',
+                borderRadius: '6px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+              }}
+              title="Exit Admin Vendor View and return to Admin Portal"
+            >
+              ← Back to Admin
+            </button>
+          )}
+
           {/* ── Vendor Profile Pill & Dropdown ── */}
           <div className="vendor-profile-wrapper" ref={profileDropdownRef} style={{ position: 'relative' }}>
             <button
@@ -619,6 +650,29 @@ export function CustomerLayout() {
 
                 {/* Divider Line before Logout */}
                 <div style={{ height: '1px', background: '#f1f5f9', margin: '4px 0' }} />
+
+                {session?.viewingVendorAsAdmin && (
+                  <div
+                    onClick={() => {
+                      setUserDropdownOpen(false);
+                      handleBackToAdmin();
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '9px 18px',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#b91c1c',
+                      background: '#fef2f2',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <RotateCcw size={15} color="#b91c1c" style={{ flexShrink: 0 }} />
+                    <span>Back to Admin Portal</span>
+                  </div>
+                )}
 
                 {/* Menu Item 6: Log Out */}
                 <div
@@ -1207,6 +1261,45 @@ export function CustomerLayout() {
                   Submit KYC Docs
                 </button>
               </div>
+            </div>
+          )}
+
+          {session?.viewingVendorAsAdmin && (
+            <div
+              style={{
+                margin: '12px 16px 0',
+                padding: '9px 14px',
+                borderRadius: '8px',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '8px',
+                fontSize: '12.5px',
+                color: '#991b1b',
+              }}
+            >
+              <span>
+                <strong>Admin View Mode:</strong> Logged into Vendor Portal (<strong>{vendorBusinessName}</strong>) without password.
+              </span>
+              <button
+                type="button"
+                onClick={handleBackToAdmin}
+                style={{
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '5px 12px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Back to Admin
+              </button>
             </div>
           )}
 

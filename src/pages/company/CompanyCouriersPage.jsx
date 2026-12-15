@@ -1,4 +1,6 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { StatusPill } from '../../components/common/StatusPill';
@@ -33,8 +35,16 @@ import { ConfirmSoftDeleteModal } from '../../components/common/ConfirmSoftDelet
 import { isRiderVerified } from '../../utils/helpers';
 
 export function CompanyCouriersPage() {
+  const navigate = useNavigate();
+  const { viewRiderAsAdmin } = useAuth();
   const { couriers = [], branches = [], findBranch, toggleCourierActive, updateCourier, softDeleteCourier, refreshData } = useCompany();
   const { openModal, closeModal } = useModal();
+
+  const handleViewRiderAsAdmin = (riderId) => {
+    closeModal();
+    viewRiderAsAdmin(riderId);
+    navigate('/rider/deliveries');
+  };
 
   const [refreshing, setRefreshing] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
@@ -1275,6 +1285,16 @@ export function CompanyCouriersPage() {
                       {/* Actions */}
                       <td className="td-sticky-action" style={{ padding: '12px 16px', textAlign: 'center', background: '#ffffff' }}>
                         <div style={{ display: 'inline-flex', gap: '5px', flexWrap: 'nowrap', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ fontSize: '11.5px', padding: '4px 9px', borderRadius: '5px', whiteSpace: 'nowrap' }}
+                            onClick={() => handleViewRiderAsAdmin(c.id)}
+                            title="Switch perspective into this rider portal without password"
+                          >
+                            Login ➔
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => handleOpenProfile(c)}

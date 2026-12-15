@@ -477,6 +477,39 @@ export function AuthProvider({ children }) {
     setSession(session.previousCompanySession);
   };
 
+  const viewVendorAsAdmin = (customerId) => {
+    if (!session || session.type !== 'company') return;
+    setSession((prev) => ({
+      ...prev,
+      type: 'customer',
+      customerId,
+      staffUserId: null,
+      viewingVendorAsAdmin: true,
+      previousCompanySession: prev,
+    }));
+  };
+
+  const exitVendorViewAsAdmin = () => {
+    if (!session || !session.viewingVendorAsAdmin || !session.previousCompanySession) return;
+    setSession(session.previousCompanySession);
+  };
+
+  const viewRiderAsAdmin = (riderId) => {
+    if (!session || session.type !== 'company') return;
+    setSession((prev) => ({
+      ...prev,
+      type: 'rider',
+      riderId,
+      viewingRiderAsAdmin: true,
+      previousCompanySession: prev,
+    }));
+  };
+
+  const exitRiderViewAsAdmin = () => {
+    if (!session || !session.viewingRiderAsAdmin || !session.previousCompanySession) return;
+    setSession(session.previousCompanySession);
+  };
+
   const logout = () => {
     if (session?.type === 'branch' && session?.branchId && !session?.viewingBranchAsAdmin) {
       d1Api.markBranchOffline({
@@ -499,6 +532,10 @@ export function AuthProvider({ children }) {
         loginCustomer,
         viewBranchAsAdmin,
         exitBranchViewAsAdmin,
+        viewVendorAsAdmin,
+        exitVendorViewAsAdmin,
+        viewRiderAsAdmin,
+        exitRiderViewAsAdmin,
         logout,
       }}
     >

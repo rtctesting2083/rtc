@@ -37,7 +37,7 @@ import logoImg from '../../assets/logo-transparent.png';
 import '../../pages/company/AdminDashboard.css';
 
 export function RiderLayout() {
-  const { session, logout } = useAuth();
+  const { session, logout, exitRiderViewAsAdmin } = useAuth();
   const { company, couriers, shipments, findBranch, updateCourier } = useCompany();
   const { openModal, closeModal } = useModal();
   const navigate = useNavigate();
@@ -74,6 +74,11 @@ export function RiderLayout() {
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  const handleBackToAdmin = () => {
+    exitRiderViewAsAdmin();
+    navigate('/company/couriers');
   };
 
   const handleViewProfile = () => {
@@ -445,6 +450,31 @@ export function RiderLayout() {
             </div>
           </div>
 
+          {session?.viewingRiderAsAdmin && (
+            <button
+              type="button"
+              onClick={handleBackToAdmin}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                padding: '7px 12px',
+                marginBottom: '8px',
+                background: '#dc2626',
+                color: '#ffffff',
+                border: '1px solid #b91c1c',
+                borderRadius: '6px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <span>← Back to Admin</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleLogout}
@@ -615,6 +645,31 @@ export function RiderLayout() {
               <span>Notices</span>
             </button>
 
+            {/* Back to Admin Button if viewing rider as admin */}
+            {session?.viewingRiderAsAdmin && (
+              <button
+                type="button"
+                onClick={handleBackToAdmin}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #fee2e2',
+                  color: '#dc2626',
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                  boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
+                }}
+              >
+                ← Back to Admin
+              </button>
+            )}
+
             {/* Profile Pill */}
             <button
               type="button"
@@ -647,17 +702,19 @@ export function RiderLayout() {
           <Outlet context={{ currentRider }} />
         </main>
 
-        {/* Continuous Background GPS Tracker for Active Deliveries */}
-        <RiderGpsTracker
-          rider={currentRider}
-          companyId={company?.id || 1}
-          activeShipmentId={
-            (shipments || []).find(
-              (s) => (Number(s.courier_id || s.rider_id) === Number(currentRider?.id)) &&
-                     (s.status === 'out_for_delivery' || s.status === 'picked_up' || s.status === 'in_transit' || s.status === 'assigned')
-            )?.id || null
-          }
-        />
+        {/* Continuous Background GPS Tracker for Active Deliveries (disabled during Admin View Mode) */}
+        {!session?.viewingRiderAsAdmin && (
+          <RiderGpsTracker
+            rider={currentRider}
+            companyId={company?.id || 1}
+            activeShipmentId={
+              (shipments || []).find(
+                (s) => (Number(s.courier_id || s.rider_id) === Number(currentRider?.id)) &&
+                       (s.status === 'out_for_delivery' || s.status === 'picked_up' || s.status === 'in_transit' || s.status === 'assigned')
+              )?.id || null
+            }
+          />
+        )}
       </div>
     </div>
   );

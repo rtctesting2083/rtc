@@ -40,7 +40,7 @@ import { ConfirmSoftDeleteModal } from '../../components/common/ConfirmSoftDelet
 
 export function CompanyCustomersPage() {
   const navigate = useNavigate();
-  const { session } = useAuth() || {};
+  const { session, viewVendorAsAdmin } = useAuth() || {};
   const { company, customers = [], branches = [], vendorTypes = [], vendorCategories = [], findBranch, updateCustomer, verifyVendor, softDeleteCustomer, refreshData } = useCompany();
   const { openModal, closeModal } = useModal();
 
@@ -347,6 +347,14 @@ export function CompanyCustomersPage() {
     );
   };
 
+  const handleViewVendorAsAdmin = (customerId) => {
+    closeModal();
+    if (typeof viewVendorAsAdmin === 'function') {
+      viewVendorAsAdmin(customerId);
+      navigate('/customer/dashboard');
+    }
+  };
+
   const handleOpenView = (customer) => {
     openModal(
       `Vendor Profile — ${customer.name}`,
@@ -354,6 +362,7 @@ export function CompanyCustomersPage() {
         customer={customer}
         onPreviewDocs={handlePreviewVendorDocs}
         onToggleVerification={handleToggleVerification}
+        onViewAsAdmin={handleViewVendorAsAdmin}
       />,
       'wide'
     );
@@ -1481,7 +1490,17 @@ export function CompanyCustomersPage() {
 
                       {/* Actions */}
                       <td className="td-sticky-action" style={{ padding: '12px 16px', textAlign: 'center', background: '#ffffff' }}>
-                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'center' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'center', flexWrap: 'nowrap' }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ fontSize: '11.5px', padding: '5px 10px', borderRadius: '5px', whiteSpace: 'nowrap' }}
+                            onClick={() => handleViewVendorAsAdmin(c.id)}
+                            title="Switch perspective into this vendor portal without password"
+                          >
+                            Login ➔
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => handleOpenView(c)}
@@ -1586,7 +1605,7 @@ export function CompanyCustomersPage() {
   );
 }
 
-function VendorProfileModal({ customer, onPreviewDocs, onToggleVerification }) {
+function VendorProfileModal({ customer, onPreviewDocs, onToggleVerification, onViewAsAdmin }) {
   const { findBranch } = useCompany();
   const branch = customer.branch_id ? findBranch(customer.branch_id) : null;
   const isVerified = isVendorVerified(customer);
@@ -1637,6 +1656,17 @@ function VendorProfileModal({ customer, onPreviewDocs, onToggleVerification }) {
             Vendor ID: <b style={{ color: '#dc2626' }}>{customer.vendor_code || customer.vendor_id || customer.id}</b> · Branch: <b>{branch ? branch.name : 'None'}</b>
           </div>
         </div>
+        {onViewAsAdmin && (
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => onViewAsAdmin(customer.id)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 12px', borderRadius: '6px' }}
+            title="Switch perspective into this vendor portal without password"
+          >
+            Login to Vendor Portal ➔
+          </button>
+        )}
         {onPreviewDocs && (
           <button
             type="button"
