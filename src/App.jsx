@@ -102,6 +102,7 @@ const UserManagementSettingsPage = lazyNamed(() => import('./pages/company/setti
 const SmsSettingsPage = lazyNamed(() => import('./pages/company/settings/SmsSettingsPage'), 'SmsSettingsPage');
 const NcmSettingsPage = lazyNamed(() => import('./pages/company/settings/NcmSettingsPage'), 'NcmSettingsPage');
 const UpayaSettingsPage = lazyNamed(() => import('./pages/company/settings/UpayaSettingsPage'), 'UpayaSettingsPage');
+const DhlSettingsPage = lazyNamed(() => import('./pages/company/settings/DhlSettingsPage'), 'DhlSettingsPage');
 const CommissionDistributionSettingsPage = lazyNamed(() => import('./pages/company/settings/CommissionDistributionSettingsPage'), 'CommissionDistributionSettingsPage');
 const CommissionWalletsPage = lazyNamed(() => import('./pages/company/CommissionWalletsPage'), 'CommissionWalletsPage');
 const CompanyChatPage = lazyNamed(() => import('./pages/company/CompanyChatPage'), 'CompanyChatPage');
@@ -256,6 +257,7 @@ export function App() {
                   <Route path="settings/gps" element={<GpsSettingsPage />} />
                   <Route path="settings/ncm" element={<NcmSettingsPage />} />
                   <Route path="settings/upaya" element={<UpayaSettingsPage />} />
+                  <Route path="settings/dhl" element={<DhlSettingsPage />} />
                   <Route path="settings/commission" element={<CommissionDistributionSettingsPage />} />
                   <Route path="settings/commission-distribution" element={<CommissionDistributionSettingsPage />} />
                   <Route path="settings/theme" element={<CompanyThemeSettingsPage />} />

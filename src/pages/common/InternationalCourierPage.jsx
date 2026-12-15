@@ -27,6 +27,10 @@ import { d1Api } from '../../utils/d1Api';
 import { fmtDate } from '../../utils/helpers';
 import './InternationalCourierPage.css';
 
+const DhlExpressPanel = React.lazy(() =>
+  import('../../components/dhl/DhlExpressPanel').then((m) => ({ default: m.DhlExpressPanel }))
+);
+
 const INTL_STATUS_META = {
   BOOKED: { label: 'Booked', bg: '#fef3c7', fg: '#92400e' },
   RECEIVED_AT_HUB: { label: 'Received at Hub', bg: '#dbeafe', fg: '#1d4ed8' },
@@ -648,7 +652,47 @@ export function InternationalCourierPage({ portalType = 'admin' }) {
             </button>
           </>
         )}
+        <button
+          type="button"
+          className={`intl-tab-btn ${activeTab === 'dhl' ? 'active' : ''}`}
+          onClick={() => setActiveTab('dhl')}
+          style={
+            activeTab === 'dhl'
+              ? { background: '#d40511', color: '#ffcc00', borderColor: '#d40511' }
+              : { borderColor: '#f59e0b', color: '#b45309' }
+          }
+        >
+          <Plane size={15} />
+          <span>DHL Express (MyDHL v3.4.1)</span>
+        </button>
       </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          ISOLATED TAB: DHL EXPRESS (MyDHL API v3.4.1)
+         ═══════════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'dhl' && (
+        <React.Suspense
+          fallback={
+            <div className="intl-card" style={{ padding: 20, fontWeight: 600, color: '#64748b' }}>
+              Loading DHL Express (MyDHL API v3.4.1) workspace…
+            </div>
+          }
+        >
+          <DhlExpressPanel
+            companyId={companyId}
+            portalType={portalType}
+            originBranchId={isBranch ? currentBranch?.id : null}
+            vendorId={isVendor ? Number(currentVendor?.id || session?.customerId || 0) || null : null}
+            actorName={
+              isAdmin
+                ? session?.name || 'Super Administrator'
+                : isBranch
+                ? currentBranch?.name || 'Branch Staff'
+                : currentVendor?.name || 'Vendor'
+            }
+          />
+        </React.Suspense>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════════════
           TAB 1: INTERNATIONAL SHIPMENTS LIST

@@ -16884,6 +16884,14 @@ export async function onRequest(context) {
       }
 
       // ───────────────────────────────────────────────────────────────────────────
+      // ISOLATED DHL EXPRESS (MyDHL API v3.4.1) CARRIER MODULE ROUTES (`/api/dhl/*`)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (path === 'dhl' || path.startsWith('dhl/')) {
+        const dhlRouter = await import('./carriers/dhl/router.js');
+        return await dhlRouter.handleDhlApiRequest({ db, env, request, url, path, method });
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
       // DUAL-BALANCE VENDOR SYSTEM API ROUTES (Wallet Balance + COD Balance, D1)
       // ───────────────────────────────────────────────────────────────────────────
       if (

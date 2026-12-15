@@ -321,6 +321,7 @@ export function CompanyLayout() {
     { key: 'gps-settings', label: 'GPS Fleet Tracking Config', Icon: Navigation, path: '/company/settings/gps' },
     { key: 'ncm-settings', label: 'NCM (Nepal Can Move) 3PL', Icon: Globe, path: '/company/settings/ncm' },
     { key: 'upaya-settings', label: 'Upaya 3PL API (Client v1)', Icon: Truck, path: '/company/settings/upaya' },
+    { key: 'dhl-settings', label: 'DHL Express (MyDHL v3.4.1)', Icon: Globe, path: '/company/settings/dhl' },
     { key: 'order-types', label: 'Order Type', Icon: Tag, path: '/company/settings/order-types' },
     { key: 'exchange-reasons', label: 'Exchange Reasons', Icon: RefreshCw, path: '/company/settings/exchange-reasons' },
     { key: 'return-reasons', label: 'Return Reasons (Reverse)', Icon: RotateCcw, path: '/company/settings/return-reasons' },
