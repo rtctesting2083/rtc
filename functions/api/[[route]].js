@@ -17146,7 +17146,7 @@ export async function onRequest(context) {
           return jsonResponse({ success: true, ...recResult });
         }
 
-        // 11b. Upaya COD Settlement Requests & Reconciliation
+        // 11b. Upaya COD Settlement Requests & Reconciliation (Client API v1)
         if (path === 'admin/upaya/cod-requests' && method === 'GET') {
           const dashboard = await upaya.getUpayaCodDashboard(db);
           return jsonResponse({ success: true, ...dashboard });
@@ -17160,8 +17160,26 @@ export async function onRequest(context) {
 
         if (path === 'admin/upaya/cod-requests/sync-status' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const synced = await upaya.syncUpayaCodStatuses(db, body.limit || 30);
+          const synced = await upaya.syncUpayaCodStatuses(db, body.limit || 30, {
+            senderBranch: body.sender_branch || '',
+          });
           return jsonResponse({ success: true, ...synced });
+        }
+
+        // Per-batch live Upaya sync: POST /api/admin/upaya/cod-requests/:id/sync-status
+        const codBatchSyncMatch = path.match(/^admin\/upaya\/cod-requests\/(\d+)\/sync-status$/);
+        if (codBatchSyncMatch && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const synced = await upaya.syncSingleUpayaCodRequest(db, codBatchSyncMatch[1], body.actor || 'Super Administrator');
+          return jsonResponse({ success: true, ...synced });
+        }
+
+        // Push/retry Upaya order comments for a batch: POST /api/admin/upaya/cod-requests/:id/notify-comments
+        const codBatchNotifyMatch = path.match(/^admin\/upaya\/cod-requests\/(\d+)\/notify-comments$/);
+        if (codBatchNotifyMatch && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const res = await upaya.pushCommentsForUpayaCodRequest(db, codBatchNotifyMatch[1], body);
+          return jsonResponse({ success: true, ...res });
         }
 
         if (path.startsWith('admin/upaya/cod-requests/') && (method === 'PUT' || method === 'PATCH')) {
@@ -17170,6 +17188,24 @@ export async function onRequest(context) {
           const body = await request.json().catch(() => ({}));
           const updated = await upaya.updateUpayaCodRequest(db, requestId, body);
           return jsonResponse({ success: true, request: updated });
+        }
+
+        // 11c. Upaya COD Persistent Payout Bank Profiles (Cloudflare D1)
+        if (path === 'admin/upaya/cod-bank-profiles' && method === 'GET') {
+          const profiles = await upaya.listUpayaCodBankProfiles(db);
+          return jsonResponse({ success: true, profiles });
+        }
+
+        if (path === 'admin/upaya/cod-bank-profiles' && (method === 'POST' || method === 'PUT')) {
+          const body = await request.json().catch(() => ({}));
+          const res = await upaya.saveUpayaCodBankProfile(db, body);
+          return jsonResponse({ success: true, ...res });
+        }
+
+        const codBankDelMatch = path.match(/^admin\/upaya\/cod-bank-profiles\/(\d+)$/);
+        if (codBankDelMatch && method === 'DELETE') {
+          const res = await upaya.deleteUpayaCodBankProfile(db, codBankDelMatch[1]);
+          return jsonResponse({ success: true, ...res });
         }
 
         // 12. Audit & Webhook Logs

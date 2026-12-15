@@ -408,10 +408,68 @@ export async function ensureUpayaTables(db) {
         notes TEXT,
         requested_by TEXT,
         settled_at TEXT,
+        sender_account_id INTEGER,
+        sender_branch_name TEXT,
+        payment_method TEXT DEFAULT 'Bank Transfer',
+        bank_reference_no TEXT,
+        received_amount REAL,
+        variance_amount REAL DEFAULT 0,
+        settlement_remarks TEXT,
+        settled_by TEXT,
+        order_snapshot_json TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `).run();
+
+    // Idempotent column upgrades for existing upaya_cod_requests tables
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN sender_account_id INTEGER').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN sender_branch_name TEXT').run().catch(() => {});
+    await db.prepare("ALTER TABLE upaya_cod_requests ADD COLUMN payment_method TEXT DEFAULT 'Bank Transfer'").run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN bank_reference_no TEXT').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN received_amount REAL').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN variance_amount REAL DEFAULT 0').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN settlement_remarks TEXT').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN settled_by TEXT').run().catch(() => {});
+    await db.prepare('ALTER TABLE upaya_cod_requests ADD COLUMN order_snapshot_json TEXT').run().catch(() => {});
+
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS upaya_cod_bank_profiles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        label TEXT NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT 'Bank Transfer',
+        bank_name TEXT,
+        bank_branch TEXT,
+        account_holder_name TEXT NOT NULL,
+        account_number TEXT NOT NULL,
+        sender_branch_name TEXT,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `).run();
+
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS upaya_cod_request_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL,
+        request_code TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        description TEXT NOT NULL,
+        meta_json TEXT,
+        actor TEXT DEFAULT 'Admin',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `).run();
+
+    await db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_upaya_cod_requests_status_created
+      ON upaya_cod_requests(status, created_at DESC)
+    `).run().catch(() => {});
+    await db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_upaya_cod_events_req_created
+      ON upaya_cod_request_events(request_id, created_at DESC)
+    `).run().catch(() => {});
 
     // Check if initial row exists
     const existing = await db.prepare('SELECT id FROM integration_upaya_settings WHERE id = 1').first();
@@ -2411,6 +2469,13 @@ export async function trackUpayaOrder(db, trackingCode) {
     await syncUpayaCommentsToOrderComments(db, trackingCode, data.comments);
   }
 
+  // Auto-reconcile any open COD settlement batch if Upaya now marks this order Settled
+  if (String(data.codSettlementStatus || '').toLowerCase() === 'settled') {
+    try {
+      await autoReconcileOpenCodRequests(db, 'UPAYA_LIVE_SYNC');
+    } catch {}
+  }
+
   return enriched;
 }
 
@@ -2961,11 +3026,31 @@ export async function getUpayaLogs(db, { type = '', status = '', tracking_code =
 
 // =========================================================================
 // 11. COD SETTLEMENT REQUESTS & RECONCILIATION (UPAYA CLIENT API v1)
-// Upaya Client API v1 settles COD minus delivery charges via Tickets and
-// exposes live codSettlementStatus & serviceCharge via GET /track-order.
+// Complete workflow: multi-branch account grouping, live codSettlementStatus
+// & serviceCharge sync (GET /track-order), optional order comments
+// (POST /orders/{code}/comments), D1-persisted payout bank profiles,
+// bank voucher reconciliation with variance check, and immutable audit log.
 // =========================================================================
 
-function formatCodOrderRow(row, activeRequestMap) {
+async function logUpayaCodEvent(db, { requestId, requestCode, eventType, description, meta = null, actor = 'Admin' }) {
+  try {
+    await db.prepare(`
+      INSERT INTO upaya_cod_request_events (request_id, request_code, event_type, description, meta_json, actor, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+    `).bind(
+      Number(requestId),
+      String(requestCode || ''),
+      String(eventType || 'UPDATED'),
+      String(description || ''),
+      meta ? JSON.stringify(meta) : null,
+      String(actor || 'Admin')
+    ).run();
+  } catch (e) {
+    console.warn('logUpayaCodEvent notice:', e?.message || e);
+  }
+}
+
+function formatCodOrderRow(row, activeRequestMap, defaultOriginName = 'Primary Account') {
   let raw = {};
   if (row.raw_details_json) {
     try {
@@ -2990,19 +3075,46 @@ function formatCodOrderRow(row, activeRequestMap) {
     'returned-to-vendor',
     'return-initiated',
     'returned',
+    'dispose',
+    'loss-and-damage',
   ].includes(statusNorm);
 
   const trackingCode = row.tracking_code || '';
   const openRequestCode = activeRequestMap?.get(trackingCode) || null;
+
+  const resolvedLocation =
+    row.joined_dest_location ||
+    raw.deliveryLocation ||
+    raw.delivery_location ||
+    raw.destinationLocation ||
+    raw.receiverHub ||
+    raw.deliveryAddress ||
+    raw.delivery_address ||
+    row.joined_delivery_address ||
+    '';
+
+  const resolvedSenderBranch =
+    row.sender_branch_name ||
+    raw.clientLocation ||
+    raw.clientHub ||
+    defaultOriginName ||
+    'Primary Account';
+
+  const resolvedReceiverName =
+    raw.receiverName || raw.receiver_name || row.joined_receiver_name || '';
+  const resolvedReceiverPhone =
+    raw.receiverContact || raw.receiver_contact || row.joined_receiver_phone || '';
 
   return {
     id: row.id,
     tracking_code: trackingCode,
     order_reference_id: row.order_reference_id || '',
     internal_shipment_id: row.internal_shipment_id || '',
-    receiver_name: raw.receiverName || raw.receiver_name || '',
-    receiver_phone: raw.receiverContact || raw.receiver_contact || '',
-    delivery_location: raw.deliveryLocation || raw.delivery_address || '',
+    sender_account_id: row.sender_account_id || null,
+    sender_branch_name: resolvedSenderBranch,
+    receiver_name: resolvedReceiverName,
+    receiver_phone: resolvedReceiverPhone,
+    delivery_location: resolvedLocation,
     current_status: statusNorm || 'unassigned-pickup',
     cod_amount: codAmount,
     service_charge: effectiveServiceCharge,
@@ -3014,6 +3126,7 @@ function formatCodOrderRow(row, activeRequestMap) {
     is_cancelled_or_returned: isCancelledOrReturned,
     is_eligible: codAmount > 0 && isDelivered && !isSettled,
     open_request_code: openRequestCode,
+    delivered_at: row.joined_delivered_at || raw.deliveredDate || raw.latestUpdateDate || null,
     last_synced_at: row.last_synced_at || null,
   };
 }
@@ -3024,19 +3137,26 @@ function buildUpayaCodTicketSummary(reqRow, orderDetails = []) {
     `COD Settlement Request — ${reqRow.request_code}`,
     `Date: ${createdDate}`,
     `Client: R.T.C. Courier Pvt. Ltd.`,
+  ];
+
+  if (reqRow.sender_branch_name) {
+    lines.push(`Upaya Origin Branch / Account: ${reqRow.sender_branch_name}`);
+  }
+
+  lines.push(
     `Total Orders: ${reqRow.order_count || orderDetails.length || 0}`,
     `Gross COD Amount: NPR ${Number(reqRow.total_cod_amount || 0).toLocaleString()}`,
     `Less Upaya Delivery Charges: NPR ${Number(reqRow.total_service_charge || 0).toLocaleString()}`,
-    `Net COD Receivable: NPR ${Number(reqRow.net_receivable_amount || 0).toLocaleString()}`,
-  ];
+    `Net COD Receivable: NPR ${Number(reqRow.net_receivable_amount || 0).toLocaleString()}`
+  );
 
   if (reqRow.bank_name || reqRow.account_number || reqRow.account_holder_name) {
     lines.push('');
-    lines.push('Bank Account Details for Settlement:');
-    if (reqRow.bank_name) lines.push(`- Bank Name: ${reqRow.bank_name}`);
+    lines.push(`Payout Details (${reqRow.payment_method || 'Bank Transfer'}):`);
+    if (reqRow.bank_name) lines.push(`- Bank / Wallet: ${reqRow.bank_name}`);
     if (reqRow.bank_branch) lines.push(`- Branch: ${reqRow.bank_branch}`);
     if (reqRow.account_holder_name) lines.push(`- Account Holder: ${reqRow.account_holder_name}`);
-    if (reqRow.account_number) lines.push(`- Account Number: ${reqRow.account_number}`);
+    if (reqRow.account_number) lines.push(`- Account / Wallet No.: ${reqRow.account_number}`);
   }
 
   let codes = [];
@@ -3048,17 +3168,31 @@ function buildUpayaCodTicketSummary(reqRow, orderDetails = []) {
     codes = [];
   }
 
-  if (orderDetails.length > 0) {
+  let resolvedDetails = Array.isArray(orderDetails) && orderDetails.length > 0 ? orderDetails : [];
+  if (resolvedDetails.length === 0 && reqRow.order_snapshot_json) {
+    try {
+      const snap = JSON.parse(reqRow.order_snapshot_json);
+      if (Array.isArray(snap)) resolvedDetails = snap;
+    } catch {}
+  }
+
+  if (resolvedDetails.length > 0) {
     lines.push('');
     lines.push('Order Breakdown:');
-    orderDetails.forEach((o, idx) => {
+    resolvedDetails.forEach((o, idx) => {
+      const loc = o.delivery_location ? ` | ${o.delivery_location}` : '';
       lines.push(
-        `${idx + 1}. ${o.tracking_code} (Ref: ${o.order_reference_id || '-'}) — COD: NPR ${Number(o.cod_amount || 0).toLocaleString()} | Charge: NPR ${Number(o.service_charge || 0).toLocaleString()} | Net: NPR ${Number(o.net_receivable || 0).toLocaleString()}`
+        `${idx + 1}. ${o.tracking_code} (Ref: ${o.order_reference_id || '-'}${loc}) — COD: NPR ${Number(o.cod_amount || 0).toLocaleString()} | Charge: NPR ${Number(o.service_charge || 0).toLocaleString()} | Net: NPR ${Number(o.net_receivable || 0).toLocaleString()}`
       );
     });
   } else if (codes.length > 0) {
     lines.push('');
     lines.push(`Tracking Codes (${codes.length}): ${codes.join(', ')}`);
+  }
+
+  if (reqRow.upaya_ticket_ref) {
+    lines.push('');
+    lines.push(`Upaya Ticket Reference: ${reqRow.upaya_ticket_ref}`);
   }
 
   if (reqRow.notes) {
@@ -3072,26 +3206,229 @@ function buildUpayaCodTicketSummary(reqRow, orderDetails = []) {
   return lines.join('\n');
 }
 
+async function autoReconcileOpenCodRequests(db, actor = 'UPAYA_AUTO_SYNC') {
+  const openReqsRes = await db.prepare(`
+    SELECT id, request_code, tracking_codes_json, net_receivable_amount FROM upaya_cod_requests
+    WHERE status IN ('requested', 'in_review')
+  `).all().catch(() => ({ results: [] }));
+
+  const autoSettledRequests = [];
+  for (const req of openReqsRes?.results || []) {
+    let codes = [];
+    try {
+      codes = JSON.parse(req.tracking_codes_json || '[]');
+    } catch {}
+    if (codes.length === 0) continue;
+
+    const placeholders = codes.map(() => '?').join(', ');
+    const linkStates = await db.prepare(`
+      SELECT tracking_code, cod_settlement_status FROM upaya_shipment_links
+      WHERE tracking_code IN (${placeholders})
+    `).bind(...codes).all().catch(() => ({ results: [] }));
+
+    const rows = linkStates?.results || [];
+    if (
+      rows.length === codes.length &&
+      rows.every((r) => String(r.cod_settlement_status || '').toLowerCase() === 'settled')
+    ) {
+      await db.prepare(`
+        UPDATE upaya_cod_requests
+        SET status = 'settled',
+            received_amount = COALESCE(received_amount, net_receivable_amount),
+            variance_amount = COALESCE(received_amount, net_receivable_amount) - net_receivable_amount,
+            settled_by = COALESCE(settled_by, ?),
+            settled_at = COALESCE(settled_at, datetime('now')),
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).bind(actor, req.id).run();
+
+      await logUpayaCodEvent(db, {
+        requestId: req.id,
+        requestCode: req.request_code,
+        eventType: 'AUTO_SETTLED',
+        description: `All ${codes.length} orders reported codSettlementStatus = Settled by Upaya Client API v1.`,
+        meta: { orderCount: codes.length, netReceivable: Number(req.net_receivable_amount || 0) },
+        actor,
+      });
+
+      autoSettledRequests.push(req.request_code);
+    }
+  }
+  return autoSettledRequests;
+}
+
+export async function listUpayaCodBankProfiles(db) {
+  await ensureUpayaTables(db);
+  const res = await db.prepare(`
+    SELECT * FROM upaya_cod_bank_profiles
+    ORDER BY is_default DESC, id DESC
+  `).all().catch(() => ({ results: [] }));
+  return (res?.results || []).map((r) => ({
+    ...r,
+    is_default: Number(r.is_default || 0) === 1,
+  }));
+}
+
+export async function saveUpayaCodBankProfile(db, body = {}) {
+  await ensureUpayaTables(db);
+  const id = body.id ? Number(body.id) : null;
+  const paymentMethod = String(body.payment_method || 'Bank Transfer').trim() || 'Bank Transfer';
+  const bankName = String(body.bank_name || '').trim();
+  const bankBranch = String(body.bank_branch || '').trim();
+  const accountHolderName = String(body.account_holder_name || 'R.T.C. Courier Pvt. Ltd.').trim();
+  const accountNumber = String(body.account_number || '').trim();
+  const senderBranchName = String(body.sender_branch_name || '').trim();
+  const isDefault = Boolean(body.is_default);
+  const label =
+    String(body.label || '').trim() ||
+    [bankName || paymentMethod, accountNumber ? `••••${accountNumber.slice(-4)}` : ''].filter(Boolean).join(' ');
+
+  if (!accountNumber) {
+    throw new Error('Account / Wallet Number is required.');
+  }
+
+  if (isDefault) {
+    await db.prepare('UPDATE upaya_cod_bank_profiles SET is_default = 0').run().catch(() => {});
+  }
+
+  let savedId = id;
+  if (id) {
+    await db.prepare(`
+      UPDATE upaya_cod_bank_profiles SET
+        label = ?, payment_method = ?, bank_name = ?, bank_branch = ?,
+        account_holder_name = ?, account_number = ?, sender_branch_name = ?,
+        is_default = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).bind(
+      label,
+      paymentMethod,
+      bankName || null,
+      bankBranch || null,
+      accountHolderName,
+      accountNumber,
+      senderBranchName || null,
+      isDefault ? 1 : 0,
+      id
+    ).run();
+  } else {
+    // Upsert by account_number + payment_method so duplicates aren't created
+    const existing = await db.prepare(`
+      SELECT id FROM upaya_cod_bank_profiles
+      WHERE account_number = ? AND payment_method = ?
+      LIMIT 1
+    `).bind(accountNumber, paymentMethod).first().catch(() => null);
+
+    if (existing?.id) {
+      savedId = existing.id;
+      await db.prepare(`
+        UPDATE upaya_cod_bank_profiles SET
+          label = ?, bank_name = ?, bank_branch = ?,
+          account_holder_name = ?, sender_branch_name = ?,
+          is_default = CASE WHEN ? = 1 THEN 1 ELSE is_default END,
+          updated_at = datetime('now')
+        WHERE id = ?
+      `).bind(
+        label,
+        bankName || null,
+        bankBranch || null,
+        accountHolderName,
+        senderBranchName || null,
+        isDefault ? 1 : 0,
+        existing.id
+      ).run();
+    } else {
+      const countRow = await db.prepare('SELECT COUNT(*) AS cnt FROM upaya_cod_bank_profiles').first().catch(() => ({ cnt: 0 }));
+      const effectiveDefault = isDefault || Number(countRow?.cnt || 0) === 0 ? 1 : 0;
+      const ins = await db.prepare(`
+        INSERT INTO upaya_cod_bank_profiles (
+          label, payment_method, bank_name, bank_branch,
+          account_holder_name, account_number, sender_branch_name, is_default
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        label,
+        paymentMethod,
+        bankName || null,
+        bankBranch || null,
+        accountHolderName,
+        accountNumber,
+        senderBranchName || null,
+        effectiveDefault
+      ).run();
+      savedId = ins?.meta?.last_row_id || null;
+    }
+  }
+
+  const profiles = await listUpayaCodBankProfiles(db);
+  const profile = savedId ? profiles.find((p) => p.id === savedId) || profiles[0] : profiles[0];
+  return { profile, profiles };
+}
+
+export async function deleteUpayaCodBankProfile(db, profileId) {
+  await ensureUpayaTables(db);
+  const id = Number(profileId);
+  if (!Number.isFinite(id) || id <= 0) throw new Error('Invalid bank profile ID.');
+  await db.prepare('DELETE FROM upaya_cod_bank_profiles WHERE id = ?').bind(id).run();
+  const profiles = await listUpayaCodBankProfiles(db);
+  return { deletedId: id, profiles };
+}
+
 export async function getUpayaCodDashboard(db) {
   await ensureUpayaTables(db);
 
   const settings = await getUpayaSettings(db, false);
   const env = settings?.environment || 'STAGING';
   const portalUrl = env === 'PRODUCTION' ? 'https://portal.upaya.com.np' : 'https://staging-api.upaya.com.np';
+  const defaultOriginName = settings?.default_from_branch_name || 'Primary Account';
 
-  const [linksRes, requestsRes] = await Promise.all([
+  const [linksRes, requestsRes, eventsRes, bankProfiles] = await Promise.all([
     db.prepare(`
-      SELECT * FROM upaya_shipment_links
-      ORDER BY id DESC
-    `).all().catch(() => ({ results: [] })),
+      SELECT l.*,
+             loc.name AS joined_dest_location,
+             s.receiver_name AS joined_receiver_name,
+             s.receiver_phone AS joined_receiver_phone,
+             s.delivery_address AS joined_delivery_address,
+             s.delivered_at AS joined_delivered_at
+      FROM upaya_shipment_links l
+      LEFT JOIN upaya_locations loc ON loc.area_id = l.area_id
+      LEFT JOIN shipments s ON s.third_party_order_id = l.tracking_code
+      ORDER BY l.id DESC
+    `).all().catch(async () =>
+      db.prepare('SELECT * FROM upaya_shipment_links ORDER BY id DESC').all().catch(() => ({ results: [] }))
+    ),
     db.prepare(`
       SELECT * FROM upaya_cod_requests
       ORDER BY id DESC
     `).all().catch(() => ({ results: [] })),
+    db.prepare(`
+      SELECT * FROM upaya_cod_request_events
+      ORDER BY id DESC
+      LIMIT 300
+    `).all().catch(() => ({ results: [] })),
+    listUpayaCodBankProfiles(db),
   ]);
 
   const rawLinks = linksRes?.results || [];
   const rawRequests = requestsRes?.results || [];
+  const rawEvents = eventsRes?.results || [];
+
+  // Map request_id -> events[]
+  const eventsByReqId = new Map();
+  for (const ev of rawEvents) {
+    const rid = Number(ev.request_id);
+    if (!eventsByReqId.has(rid)) eventsByReqId.set(rid, []);
+    let meta = null;
+    if (ev.meta_json) {
+      try { meta = JSON.parse(ev.meta_json); } catch {}
+    }
+    eventsByReqId.get(rid).push({
+      id: ev.id,
+      event_type: ev.event_type,
+      description: ev.description,
+      meta,
+      actor: ev.actor || 'Admin',
+      created_at: ev.created_at,
+    });
+  }
 
   // Map tracking_code -> active open COD request code
   const activeRequestMap = new Map();
@@ -3109,7 +3446,7 @@ export async function getUpayaCodDashboard(db) {
     }
   }
 
-  const allOrdersFormatted = rawLinks.map((row) => formatCodOrderRow(row, activeRequestMap));
+  const allOrdersFormatted = rawLinks.map((row) => formatCodOrderRow(row, activeRequestMap, defaultOriginName));
   const linkByCode = new Map(allOrdersFormatted.map((o) => [o.tracking_code, o]));
 
   const allCodOrders = allOrdersFormatted.filter((o) => o.cod_amount > 0);
@@ -3119,11 +3456,53 @@ export async function getUpayaCodDashboard(db) {
   const inTransitCodOrders = allCodOrders.filter(
     (o) => !o.is_delivered && !o.is_settled && !o.is_cancelled_or_returned
   );
-
+  const cancelledOrReturnedOrders = allCodOrders.filter((o) => o.is_cancelled_or_returned);
   const settledOnUpayaOrders = allCodOrders.filter((o) => o.is_settled);
+
+  // Per-Sender-Branch breakdown (critical for multi-branch Upaya accounts!)
+  const senderMap = new Map();
+  for (const o of allCodOrders) {
+    const key = o.sender_branch_name || defaultOriginName;
+    if (!senderMap.has(key)) {
+      senderMap.set(key, {
+        sender_branch_name: key,
+        sender_account_id: o.sender_account_id || null,
+        total_orders: 0,
+        eligible_count: 0,
+        eligible_gross_cod: 0,
+        eligible_service_charge: 0,
+        eligible_net_receivable: 0,
+        in_transit_count: 0,
+        in_transit_cod: 0,
+        settled_count: 0,
+      });
+    }
+    const bucket = senderMap.get(key);
+    bucket.total_orders += 1;
+    if (o.is_eligible && !o.open_request_code) {
+      bucket.eligible_count += 1;
+      bucket.eligible_gross_cod += o.cod_amount;
+      bucket.eligible_service_charge += o.service_charge;
+      bucket.eligible_net_receivable += o.net_receivable;
+    } else if (!o.is_delivered && !o.is_settled && !o.is_cancelled_or_returned) {
+      bucket.in_transit_count += 1;
+      bucket.in_transit_cod += o.cod_amount;
+    } else if (o.is_settled) {
+      bucket.settled_count += 1;
+    }
+  }
+  const senderAccountsSummary = Array.from(senderMap.values()).sort(
+    (a, b) => b.eligible_net_receivable - a.eligible_net_receivable || b.total_orders - a.total_orders
+  );
 
   const openRequests = rawRequests.filter((r) => r.status === 'requested' || r.status === 'in_review');
   const settledRequests = rawRequests.filter((r) => r.status === 'settled');
+
+  const totalReceivedAmount = settledRequests.reduce(
+    (s, r) => s + (r.received_amount !== null && r.received_amount !== undefined ? Number(r.received_amount) : Number(r.net_receivable_amount || 0)),
+    0
+  );
+  const totalVarianceAmount = settledRequests.reduce((s, r) => s + (Number(r.variance_amount) || 0), 0);
 
   const summary = {
     eligibleOrderCount: unrequestedEligibleOrders.length,
@@ -3134,6 +3513,7 @@ export async function getUpayaCodDashboard(db) {
 
     inTransitOrderCount: inTransitCodOrders.length,
     inTransitCod: inTransitCodOrders.reduce((s, o) => s + o.cod_amount, 0),
+    cancelledOrReturnedCount: cancelledOrReturnedOrders.length,
 
     pendingRequestCount: openRequests.length,
     pendingRequestedGrossCod: openRequests.reduce((s, r) => s + (Number(r.total_cod_amount) || 0), 0),
@@ -3141,6 +3521,8 @@ export async function getUpayaCodDashboard(db) {
 
     settledRequestCount: settledRequests.length,
     totalSettledAmount: settledRequests.reduce((s, r) => s + (Number(r.net_receivable_amount) || 0), 0),
+    totalReceivedAmount,
+    totalVarianceAmount,
     settledOnUpayaCount: settledOnUpayaOrders.length,
     settledOnUpayaNet: settledOnUpayaOrders.reduce((s, o) => s + o.net_receivable, 0),
   };
@@ -3148,27 +3530,50 @@ export async function getUpayaCodDashboard(db) {
   const requests = rawRequests.map((req) => {
     let trackingCodes = [];
     let commentSummary = null;
+    let snapshotOrders = [];
     try {
       trackingCodes = JSON.parse(req.tracking_codes_json || '[]');
     } catch {}
     try {
       commentSummary = req.comment_sync_summary ? JSON.parse(req.comment_sync_summary) : null;
     } catch {}
-    const orderDetails = trackingCodes.map((c) => linkByCode.get(c)).filter(Boolean);
+    try {
+      snapshotOrders = req.order_snapshot_json ? JSON.parse(req.order_snapshot_json) : [];
+    } catch {}
+
+    // Merge live link status onto snapshot so admin sees both snapshot amounts AND live Upaya codSettlementStatus
+    const liveDetails = trackingCodes.map((c) => {
+      const live = linkByCode.get(c);
+      const snap = snapshotOrders.find((s) => s.tracking_code === c);
+      if (live) return live;
+      if (snap) return snap;
+      return { tracking_code: c, cod_amount: 0, service_charge: 0, net_receivable: 0, cod_settlement_status: 'Unknown' };
+    });
+
+    const settledOrdersInBatch = liveDetails.filter((o) => String(o.cod_settlement_status || '').toLowerCase() === 'settled').length;
+
     return {
       ...req,
       tracking_codes: trackingCodes,
+      order_details: liveDetails,
+      settled_orders_in_batch: settledOrdersInBatch,
       notify_via_comments: Boolean(req.notify_via_comments),
       comment_sync_summary: commentSummary,
-      ticket_summary_text: buildUpayaCodTicketSummary(req, orderDetails),
+      events: eventsByReqId.get(Number(req.id)) || [],
+      ticket_summary_text: buildUpayaCodTicketSummary(req, liveDetails),
     };
   });
 
   return {
     environment: env,
     portalUrl,
+    defaultOriginName,
     summary,
+    senderAccountsSummary,
+    bankProfiles,
     eligibleOrders,
+    inTransitOrders: inTransitCodOrders,
+    settledOrders: settledOnUpayaOrders,
     allCodOrders,
     requests,
   };
@@ -3177,18 +3582,23 @@ export async function getUpayaCodDashboard(db) {
 export async function createUpayaCodRequest(db, body = {}) {
   await ensureUpayaTables(db);
 
+  const settings = await getUpayaSettings(db, false);
+  const defaultOriginName = settings?.default_from_branch_name || 'Primary Account';
+
   const requestedCodes = Array.isArray(body.tracking_codes)
     ? [...new Set(body.tracking_codes.map((c) => String(c || '').trim()).filter(Boolean))]
     : [];
 
+  const paymentMethod = String(body.payment_method || 'Bank Transfer').trim() || 'Bank Transfer';
   const bankName = String(body.bank_name || '').trim();
   const bankBranch = String(body.bank_branch || '').trim();
   const accountHolderName = String(body.account_holder_name || '').trim();
   const accountNumber = String(body.account_number || '').trim();
   const upayaTicketRef = String(body.upaya_ticket_ref || '').trim();
   const notes = String(body.notes || '').trim();
-  const requestedBy = String(body.requested_by || 'Admin').trim();
+  const requestedBy = String(body.requested_by || 'Super Administrator').trim();
   const notifyViaComments = Boolean(body.notify_via_comments);
+  const saveBankProfile = Boolean(body.save_bank_profile);
 
   // Check for active open requests to prevent duplicate COD requests for same order
   const openReqs = await db.prepare(`
@@ -3214,13 +3624,29 @@ export async function createUpayaCodRequest(db, body = {}) {
     }
 
     const placeholders = requestedCodes.map(() => '?').join(', ');
-    const rowsRes = await db.prepare(
-      `SELECT * FROM upaya_shipment_links WHERE tracking_code IN (${placeholders})`
-    ).bind(...requestedCodes).all();
+    const rowsRes = await db.prepare(`
+      SELECT l.*,
+             loc.name AS joined_dest_location,
+             s.receiver_name AS joined_receiver_name,
+             s.receiver_phone AS joined_receiver_phone,
+             s.delivery_address AS joined_delivery_address,
+             s.delivered_at AS joined_delivered_at
+      FROM upaya_shipment_links l
+      LEFT JOIN upaya_locations loc ON loc.area_id = l.area_id
+      LEFT JOIN shipments s ON s.third_party_order_id = l.tracking_code
+      WHERE l.tracking_code IN (${placeholders})
+    `).bind(...requestedCodes).all().catch(async () =>
+      db.prepare(`SELECT * FROM upaya_shipment_links WHERE tracking_code IN (${placeholders})`).bind(...requestedCodes).all()
+    );
 
-    selectedOrders = (rowsRes?.results || []).map((row) => formatCodOrderRow(row, openCodeMap));
+    selectedOrders = (rowsRes?.results || []).map((row) => formatCodOrderRow(row, openCodeMap, defaultOriginName));
     if (selectedOrders.length === 0) {
       throw new Error('None of the selected Upaya tracking codes were found in the system.');
+    }
+
+    const alreadySettled = selectedOrders.find((o) => o.is_settled);
+    if (alreadySettled) {
+      throw new Error(`Order ${alreadySettled.tracking_code} is already marked Settled on Upaya.`);
     }
   }
 
@@ -3240,19 +3666,56 @@ export async function createUpayaCodRequest(db, body = {}) {
     netReceivableAmount = Math.max(0, totalCodAmount - totalServiceCharge);
   }
 
+  // Determine Sender Account / Branch metadata for the batch
+  const distinctSenders = [...new Set(selectedOrders.map((o) => o.sender_branch_name).filter(Boolean))];
+  const senderBranchName =
+    String(body.sender_branch_name || '').trim() ||
+    (distinctSenders.length === 1 ? distinctSenders[0] : distinctSenders.length > 1 ? `Mixed (${distinctSenders.join(', ')})` : defaultOriginName);
+  const senderAccountId =
+    selectedOrders.length > 0 && distinctSenders.length === 1
+      ? selectedOrders[0].sender_account_id || null
+      : null;
+
   const now = new Date();
   const datePart = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
   const randPart = Math.random().toString(36).substring(2, 6).toUpperCase();
   const requestCode = `UP-COD-${datePart}-${randPart}`;
 
   const finalCodes = selectedOrders.map((o) => o.tracking_code);
+  const orderSnapshot = selectedOrders.map((o) => ({
+    tracking_code: o.tracking_code,
+    order_reference_id: o.order_reference_id,
+    sender_branch_name: o.sender_branch_name,
+    receiver_name: o.receiver_name,
+    delivery_location: o.delivery_location,
+    cod_amount: o.cod_amount,
+    service_charge: o.service_charge,
+    net_receivable: o.net_receivable,
+    cod_settlement_status: o.cod_settlement_status,
+    current_status: o.current_status,
+  }));
+
+  // Optional: persist bank profile to D1 for all admins
+  if (saveBankProfile && accountNumber) {
+    try {
+      await saveUpayaCodBankProfile(db, {
+        payment_method: paymentMethod,
+        bank_name: bankName,
+        bank_branch: bankBranch,
+        account_holder_name: accountHolderName || 'R.T.C. Courier Pvt. Ltd.',
+        account_number: accountNumber,
+        sender_branch_name: distinctSenders.length === 1 ? senderBranchName : '',
+        is_default: true,
+      });
+    } catch {}
+  }
 
   // Optional: send COD settlement request comment to Upaya on selected orders
   let commentNotifications = null;
   if (notifyViaComments && finalCodes.length > 0) {
     const commentResults = { attempted: 0, succeeded: 0, failed: 0, errors: [] };
     const maxNotify = finalCodes.slice(0, 20);
-    const bankLine = bankName && accountNumber ? ` Bank: ${bankName} (${accountNumber}).` : '';
+    const bankLine = bankName && accountNumber ? ` ${paymentMethod}: ${bankName} (${accountNumber}).` : (accountNumber ? ` ${paymentMethod}: ${accountNumber}.` : '');
     const ticketLine = upayaTicketRef ? ` Ticket: ${upayaTicketRef}.` : '';
     const commentText = `COD Settlement Requested (${requestCode}) by R.T.C. Courier.${bankLine}${ticketLine}`;
 
@@ -3273,10 +3736,11 @@ export async function createUpayaCodRequest(db, body = {}) {
     INSERT INTO upaya_cod_requests (
       request_code, tracking_codes_json, order_count,
       total_cod_amount, total_service_charge, net_receivable_amount,
-      bank_name, bank_branch, account_holder_name, account_number,
+      payment_method, bank_name, bank_branch, account_holder_name, account_number,
+      sender_account_id, sender_branch_name, order_snapshot_json,
       upaya_ticket_ref, notify_via_comments, comment_sync_summary,
       status, notes, requested_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)
   `).bind(
     requestCode,
     JSON.stringify(finalCodes),
@@ -3284,10 +3748,14 @@ export async function createUpayaCodRequest(db, body = {}) {
     totalCodAmount,
     totalServiceCharge,
     netReceivableAmount,
+    paymentMethod,
     bankName || null,
     bankBranch || null,
     accountHolderName || null,
     accountNumber || null,
+    senderAccountId,
+    senderBranchName || null,
+    JSON.stringify(orderSnapshot),
     upayaTicketRef || null,
     notifyViaComments ? 1 : 0,
     commentNotifications ? JSON.stringify(commentNotifications) : null,
@@ -3300,16 +3768,41 @@ export async function createUpayaCodRequest(db, body = {}) {
     ? await db.prepare('SELECT * FROM upaya_cod_requests WHERE id = ?').bind(createdId).first()
     : await db.prepare('SELECT * FROM upaya_cod_requests WHERE request_code = ?').bind(requestCode).first();
 
+  if (createdRow?.id) {
+    await logUpayaCodEvent(db, {
+      requestId: createdRow.id,
+      requestCode,
+      eventType: 'CREATED',
+      description: `Created COD settlement batch (${orderCount} order${orderCount === 1 ? '' : 's'}, Gross NPR ${totalCodAmount.toLocaleString()}, Charge NPR ${totalServiceCharge.toLocaleString()}, Net NPR ${netReceivableAmount.toLocaleString()}).`,
+      meta: { orderCount, totalCodAmount, totalServiceCharge, netReceivableAmount, senderBranchName, paymentMethod },
+      actor: requestedBy,
+    });
+
+    if (commentNotifications && commentNotifications.attempted > 0) {
+      await logUpayaCodEvent(db, {
+        requestId: createdRow.id,
+        requestCode,
+        eventType: 'COMMENT_PUSHED',
+        description: `Pushed Upaya order comments via Client API v1: ${commentNotifications.succeeded}/${commentNotifications.attempted} succeeded.`,
+        meta: commentNotifications,
+        actor: requestedBy,
+      });
+    }
+  }
+
   const ticketSummaryText = buildUpayaCodTicketSummary(createdRow || {
     request_code: requestCode,
     order_count: orderCount,
     total_cod_amount: totalCodAmount,
     total_service_charge: totalServiceCharge,
     net_receivable_amount: netReceivableAmount,
+    payment_method: paymentMethod,
     bank_name: bankName,
     bank_branch: bankBranch,
     account_holder_name: accountHolderName,
     account_number: accountNumber,
+    sender_branch_name: senderBranchName,
+    upaya_ticket_ref: upayaTicketRef,
     notes,
   }, selectedOrders);
 
@@ -3317,6 +3810,7 @@ export async function createUpayaCodRequest(db, body = {}) {
     request: {
       ...(createdRow || {}),
       tracking_codes: finalCodes,
+      order_details: selectedOrders,
       notify_via_comments: notifyViaComments,
       comment_sync_summary: commentNotifications,
       ticket_summary_text: ticketSummaryText,
@@ -3344,140 +3838,421 @@ export async function updateUpayaCodRequest(db, requestId, body = {}) {
     throw new Error(`Invalid status. Must be one of: ${allowedStatuses.join(', ')}`);
   }
 
+  const actor = String(body.actor || body.settled_by || 'Super Administrator').trim();
   const nextTicketRef = body.upaya_ticket_ref !== undefined ? String(body.upaya_ticket_ref || '').trim() : existing.upaya_ticket_ref;
   const nextNotes = body.notes !== undefined ? String(body.notes || '').trim() : existing.notes;
+  const nextPaymentMethod = body.payment_method !== undefined ? String(body.payment_method || 'Bank Transfer').trim() : (existing.payment_method || 'Bank Transfer');
   const nextBankName = body.bank_name !== undefined ? String(body.bank_name || '').trim() : existing.bank_name;
   const nextBankBranch = body.bank_branch !== undefined ? String(body.bank_branch || '').trim() : existing.bank_branch;
   const nextHolder = body.account_holder_name !== undefined ? String(body.account_holder_name || '').trim() : existing.account_holder_name;
   const nextAccountNum = body.account_number !== undefined ? String(body.account_number || '').trim() : existing.account_number;
+  const nextBankRefNo = body.bank_reference_no !== undefined ? String(body.bank_reference_no || '').trim() : existing.bank_reference_no;
+  const nextSettlementRemarks = body.settlement_remarks !== undefined ? String(body.settlement_remarks || '').trim() : existing.settlement_remarks;
 
   const isBecomingSettled = nextStatus === 'settled' && existing.status !== 'settled';
-  const settledAt = nextStatus === 'settled' ? (existing.settled_at || new Date().toISOString()) : (nextStatus === 'cancelled' ? null : existing.settled_at);
-
-  await db.prepare(`
-    UPDATE upaya_cod_requests SET
-      status = ?,
-      upaya_ticket_ref = ?,
-      notes = ?,
-      bank_name = ?,
-      bank_branch = ?,
-      account_holder_name = ?,
-      account_number = ?,
-      settled_at = ?,
-      updated_at = datetime('now')
-    WHERE id = ?
-  `).bind(
-    nextStatus,
-    nextTicketRef || null,
-    nextNotes || null,
-    nextBankName || null,
-    nextBankBranch || null,
-    nextHolder || null,
-    nextAccountNum || null,
-    settledAt,
-    id
-  ).run();
+  const isReopening = (nextStatus === 'requested' || nextStatus === 'in_review') && existing.status === 'cancelled';
 
   let trackingCodes = [];
   try {
     trackingCodes = JSON.parse(existing.tracking_codes_json || '[]');
   } catch {}
 
-  // When manually marked settled, reflect Settled status on linked Upaya orders if not yet settled
+  // If reopening a cancelled batch, make sure none of its tracking codes are in another active batch
+  if (isReopening && trackingCodes.length > 0) {
+    const otherOpen = await db.prepare(`
+      SELECT request_code, tracking_codes_json FROM upaya_cod_requests
+      WHERE id != ? AND status IN ('requested', 'in_review')
+    `).bind(id).all().catch(() => ({ results: [] }));
+    const openSet = new Map();
+    for (const r of otherOpen?.results || []) {
+      try {
+        for (const c of JSON.parse(r.tracking_codes_json || '[]')) openSet.set(c, r.request_code);
+      } catch {}
+    }
+    const conflict = trackingCodes.find((c) => openSet.has(c));
+    if (conflict) {
+      throw new Error(`Cannot reopen: order ${conflict} is already in open request ${openSet.get(conflict)}.`);
+    }
+  }
+
+  let nextReceivedAmount = existing.received_amount;
+  if (body.received_amount !== undefined && body.received_amount !== '' && body.received_amount !== null) {
+    const parsedRec = Number(body.received_amount);
+    if (Number.isFinite(parsedRec) && parsedRec >= 0) {
+      nextReceivedAmount = parsedRec;
+    }
+  } else if (isBecomingSettled && (nextReceivedAmount === null || nextReceivedAmount === undefined)) {
+    nextReceivedAmount = Number(existing.net_receivable_amount || 0);
+  }
+
+  const nextVarianceAmount =
+    nextReceivedAmount !== null && nextReceivedAmount !== undefined
+      ? Number((Number(nextReceivedAmount) - Number(existing.net_receivable_amount || 0)).toFixed(2))
+      : Number(existing.variance_amount || 0);
+
+  const settledAt =
+    nextStatus === 'settled'
+      ? (body.settled_at ? String(body.settled_at).trim() : (existing.settled_at || new Date().toISOString()))
+      : (nextStatus === 'cancelled' || isReopening ? null : existing.settled_at);
+
+  const nextSettledBy =
+    nextStatus === 'settled'
+      ? (existing.settled_by || actor)
+      : (nextStatus === 'cancelled' || isReopening ? null : existing.settled_by);
+
+  const batchStmts = [
+    db.prepare(`
+      UPDATE upaya_cod_requests SET
+        status = ?,
+        upaya_ticket_ref = ?,
+        notes = ?,
+        payment_method = ?,
+        bank_name = ?,
+        bank_branch = ?,
+        account_holder_name = ?,
+        account_number = ?,
+        bank_reference_no = ?,
+        received_amount = ?,
+        variance_amount = ?,
+        settlement_remarks = ?,
+        settled_by = ?,
+        settled_at = ?,
+        updated_at = datetime('now')
+      WHERE id = ?
+    `).bind(
+      nextStatus,
+      nextTicketRef || null,
+      nextNotes || null,
+      nextPaymentMethod || 'Bank Transfer',
+      nextBankName || null,
+      nextBankBranch || null,
+      nextHolder || null,
+      nextAccountNum || null,
+      nextBankRefNo || null,
+      nextReceivedAmount !== undefined ? nextReceivedAmount : null,
+      nextVarianceAmount,
+      nextSettlementRemarks || null,
+      nextSettledBy || null,
+      settledAt,
+      id
+    ),
+  ];
+
+  // When marked settled, reflect Settled status on linked Upaya orders atomically
   if (isBecomingSettled && trackingCodes.length > 0) {
     const placeholders = trackingCodes.map(() => '?').join(', ');
-    await db.prepare(`
-      UPDATE upaya_shipment_links
-      SET cod_settlement_status = 'Settled', last_synced_at = datetime('now')
-      WHERE tracking_code IN (${placeholders})
-    `).bind(...trackingCodes).run().catch(() => {});
+    batchStmts.push(
+      db.prepare(`
+        UPDATE upaya_shipment_links
+        SET cod_settlement_status = 'Settled', last_synced_at = datetime('now')
+        WHERE tracking_code IN (${placeholders})
+      `).bind(...trackingCodes)
+    );
+  }
+
+  await db.batch(batchStmts);
+
+  // Write audit event describing what changed
+  if (nextStatus !== existing.status) {
+    const evType =
+      nextStatus === 'settled' ? 'SETTLED'
+      : nextStatus === 'in_review' ? 'IN_REVIEW'
+      : nextStatus === 'cancelled' ? 'CANCELLED'
+      : isReopening ? 'REOPENED' : 'UPDATED';
+    let desc = `Status changed from ${existing.status} to ${nextStatus}.`;
+    if (nextStatus === 'settled') {
+      const refPart = nextBankRefNo ? ` Voucher/Ref: ${nextBankRefNo}.` : '';
+      const varPart = nextVarianceAmount !== 0 ? ` Variance: NPR ${nextVarianceAmount.toLocaleString()}.` : '';
+      desc = `Confirmed bank settlement of NPR ${Number(nextReceivedAmount || 0).toLocaleString()} (expected NPR ${Number(existing.net_receivable_amount || 0).toLocaleString()}).${refPart}${varPart}`;
+    }
+    await logUpayaCodEvent(db, {
+      requestId: id,
+      requestCode: existing.request_code,
+      eventType: evType,
+      description: desc,
+      meta: { bank_reference_no: nextBankRefNo || null, received_amount: nextReceivedAmount, variance_amount: nextVarianceAmount, settlement_remarks: nextSettlementRemarks || null },
+      actor,
+    });
+  } else if (body.upaya_ticket_ref !== undefined && nextTicketRef !== (existing.upaya_ticket_ref || '')) {
+    await logUpayaCodEvent(db, {
+      requestId: id,
+      requestCode: existing.request_code,
+      eventType: 'TICKET_LINKED',
+      description: nextTicketRef ? `Linked Upaya Support Ticket Ref # ${nextTicketRef}.` : 'Cleared Upaya Support Ticket Ref #.',
+      meta: { upaya_ticket_ref: nextTicketRef || null },
+      actor,
+    });
+  } else {
+    await logUpayaCodEvent(db, {
+      requestId: id,
+      requestCode: existing.request_code,
+      eventType: 'UPDATED',
+      description: 'Updated COD request reconciliation / payout details.',
+      actor,
+    });
   }
 
   const updated = await db.prepare('SELECT * FROM upaya_cod_requests WHERE id = ?').bind(id).first();
   let commentSummary = null;
+  let snapshotOrders = [];
   try {
     commentSummary = updated?.comment_sync_summary ? JSON.parse(updated.comment_sync_summary) : null;
+  } catch {}
+  try {
+    snapshotOrders = updated?.order_snapshot_json ? JSON.parse(updated.order_snapshot_json) : [];
   } catch {}
 
   return {
     ...updated,
     tracking_codes: trackingCodes,
+    order_details: snapshotOrders,
     notify_via_comments: Boolean(updated?.notify_via_comments),
     comment_sync_summary: commentSummary,
-    ticket_summary_text: buildUpayaCodTicketSummary(updated, []),
+    ticket_summary_text: buildUpayaCodTicketSummary(updated, snapshotOrders),
   };
 }
 
-export async function syncUpayaCodStatuses(db, limit = 30) {
+/**
+ * Sync live Upaya API v1 status (GET /track-order) for a SPECIFIC COD Request Batch
+ */
+export async function syncSingleUpayaCodRequest(db, requestId, actor = 'Super Administrator') {
+  await ensureUpayaTables(db);
+  const id = Number(requestId);
+  if (!Number.isFinite(id) || id <= 0) throw new Error('Invalid COD request ID.');
+
+  const req = await db.prepare('SELECT * FROM upaya_cod_requests WHERE id = ?').bind(id).first();
+  if (!req) throw new Error('COD request not found.');
+
+  let codes = [];
+  try {
+    codes = JSON.parse(req.tracking_codes_json || '[]');
+  } catch {}
+  if (codes.length === 0) {
+    return {
+      requestCode: req.request_code,
+      totalChecked: 0,
+      syncedCount: 0,
+      settledCount: 0,
+      autoSettled: false,
+      results: [],
+    };
+  }
+
+  const results = [];
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < codes.length; i += CHUNK_SIZE) {
+    const chunk = codes.slice(i, i + CHUNK_SIZE);
+    const settledChunk = await Promise.all(
+      chunk.map(async (code) => {
+        try {
+          const tracked = await trackUpayaOrder(db, code);
+          return {
+            trackingCode: code,
+            status: tracked.normalizedStatus,
+            codAmount: Number(tracked.codAmount ?? 0),
+            codSettlementStatus: tracked.codSettlementStatus || 'Not Settled',
+            serviceCharge: Number(tracked.serviceCharge) || 0,
+            serviceChargeStatus: tracked.serviceChargeStatus || null,
+            success: true,
+          };
+        } catch (err) {
+          return { trackingCode: code, success: false, error: err.message };
+        }
+      })
+    );
+    results.push(...settledChunk);
+  }
+
+  // Recompute live figures from upaya_shipment_links if request is still open
+  const placeholders = codes.map(() => '?').join(', ');
+  const freshLinks = await db.prepare(`
+    SELECT * FROM upaya_shipment_links WHERE tracking_code IN (${placeholders})
+  `).bind(...codes).all().catch(() => ({ results: [] }));
+
+  const formatted = (freshLinks?.results || []).map((row) => formatCodOrderRow(row, null));
+  const settledCount = formatted.filter((o) => o.is_settled).length;
+
+  let autoSettled = false;
+  if (req.status === 'requested' || req.status === 'in_review') {
+    const nextGross = formatted.reduce((s, o) => s + o.cod_amount, 0);
+    const nextCharge = formatted.reduce((s, o) => s + o.service_charge, 0);
+    const nextNet = formatted.reduce((s, o) => s + o.net_receivable, 0);
+    const allSettledNow = formatted.length === codes.length && settledCount === codes.length;
+
+    if (allSettledNow) {
+      autoSettled = true;
+      await db.prepare(`
+        UPDATE upaya_cod_requests SET
+          total_cod_amount = ?,
+          total_service_charge = ?,
+          net_receivable_amount = ?,
+          status = 'settled',
+          received_amount = COALESCE(received_amount, ?),
+          variance_amount = COALESCE(received_amount, ?) - ?,
+          settled_by = COALESCE(settled_by, 'UPAYA_LIVE_SYNC'),
+          settled_at = COALESCE(settled_at, datetime('now')),
+          updated_at = datetime('now')
+        WHERE id = ?
+      `).bind(nextGross, nextCharge, nextNet, nextNet, nextNet, nextNet, id).run();
+    } else if (formatted.length > 0) {
+      await db.prepare(`
+        UPDATE upaya_cod_requests SET
+          total_cod_amount = ?,
+          total_service_charge = ?,
+          net_receivable_amount = ?,
+          updated_at = datetime('now')
+        WHERE id = ?
+      `).bind(nextGross, nextCharge, nextNet, id).run();
+    }
+  }
+
+  const syncedCount = results.filter((r) => r.success).length;
+  await logUpayaCodEvent(db, {
+    requestId: id,
+    requestCode: req.request_code,
+    eventType: autoSettled ? 'AUTO_SETTLED' : 'STATUS_SYNCED',
+    description: autoSettled
+      ? `Live batch sync verified all ${settledCount}/${codes.length} orders Settled on Upaya — batch automatically marked Settled.`
+      : `Live batch sync refreshed ${syncedCount}/${codes.length} orders from Upaya (${settledCount}/${codes.length} settled on Upaya).`,
+    meta: { syncedCount, totalChecked: codes.length, settledCount, autoSettled },
+    actor,
+  });
+
+  return {
+    requestCode: req.request_code,
+    totalChecked: codes.length,
+    syncedCount,
+    settledCount,
+    autoSettled,
+    results,
+  };
+}
+
+/**
+ * Push or Retry Upaya Order Comments (POST /orders/{code}/comments) for an existing COD Request Batch
+ */
+export async function pushCommentsForUpayaCodRequest(db, requestId, body = {}) {
+  await ensureUpayaTables(db);
+  const id = Number(requestId);
+  if (!Number.isFinite(id) || id <= 0) throw new Error('Invalid COD request ID.');
+
+  const req = await db.prepare('SELECT * FROM upaya_cod_requests WHERE id = ?').bind(id).first();
+  if (!req) throw new Error('COD request not found.');
+
+  let codes = [];
+  try {
+    codes = JSON.parse(req.tracking_codes_json || '[]');
+  } catch {}
+  if (codes.length === 0) {
+    throw new Error('This COD request has no linked Upaya tracking codes.');
+  }
+
+  const actor = String(body.actor || 'Super Administrator').trim();
+  const customMessage = String(body.message || '').trim();
+  const bankLine = req.bank_name && req.account_number
+    ? ` ${req.payment_method || 'Bank'}: ${req.bank_name} (${req.account_number}).`
+    : (req.account_number ? ` Account: ${req.account_number}.` : '');
+  const ticketLine = req.upaya_ticket_ref ? ` Upaya Ticket: ${req.upaya_ticket_ref}.` : '';
+  const commentText =
+    customMessage ||
+    `COD Settlement Request (${req.request_code}) — Net NPR ${Number(req.net_receivable_amount || 0).toLocaleString()} by R.T.C. Courier.${bankLine}${ticketLine}`;
+
+  const commentResults = { attempted: 0, succeeded: 0, failed: 0, errors: [] };
+  const targetCodes = codes.slice(0, 25);
+
+  for (const code of targetCodes) {
+    commentResults.attempted += 1;
+    try {
+      await addUpayaOrderComment(db, code, commentText);
+      commentResults.succeeded += 1;
+    } catch (err) {
+      commentResults.failed += 1;
+      commentResults.errors.push({ trackingCode: code, error: err.message });
+    }
+  }
+
+  await db.prepare(`
+    UPDATE upaya_cod_requests
+    SET notify_via_comments = 1,
+        comment_sync_summary = ?,
+        updated_at = datetime('now')
+    WHERE id = ?
+  `).bind(JSON.stringify(commentResults), id).run();
+
+  await logUpayaCodEvent(db, {
+    requestId: id,
+    requestCode: req.request_code,
+    eventType: 'COMMENT_PUSHED',
+    description: `Pushed Upaya order comments (${commentResults.succeeded}/${commentResults.attempted} succeeded): "${commentText.slice(0, 120)}"`,
+    meta: commentResults,
+    actor,
+  });
+
+  return {
+    requestCode: req.request_code,
+    commentText,
+    commentNotifications: commentResults,
+  };
+}
+
+export async function syncUpayaCodStatuses(db, limit = 30, { senderBranch = '' } = {}) {
   await ensureUpayaTables(db);
 
+  const safeLimit = Math.min(60, Math.max(1, Number(limit) || 30));
+  const branchFilter = String(senderBranch || '').trim();
+
   // Prioritize orders with COD > 0 that are not yet marked Settled
-  const candidatesRes = await db.prepare(`
+  let sql = `
     SELECT tracking_code FROM upaya_shipment_links
     WHERE cod_amount > 0
       AND tracking_code IS NOT NULL
       AND (cod_settlement_status IS NULL OR LOWER(cod_settlement_status) != 'settled')
+  `;
+  const binds = [];
+  if (branchFilter && branchFilter.toLowerCase() !== 'all') {
+    sql += ' AND LOWER(COALESCE(sender_branch_name, \'\')) = LOWER(?)';
+    binds.push(branchFilter);
+  }
+  sql += `
     ORDER BY
       CASE WHEN current_status = 'delivered' THEN 0 ELSE 1 END ASC,
       last_synced_at ASC
     LIMIT ?
-  `).bind(Math.min(50, Math.max(1, Number(limit) || 30))).all();
+  `;
+  binds.push(safeLimit);
 
+  const candidatesRes = await db.prepare(sql).bind(...binds).all();
   const candidates = candidatesRes?.results || [];
   const results = [];
 
-  for (const row of candidates) {
-    try {
-      const tracked = await trackUpayaOrder(db, row.tracking_code);
-      results.push({
-        trackingCode: row.tracking_code,
-        status: tracked.normalizedStatus,
-        codSettlementStatus: tracked.codSettlementStatus || null,
-        serviceCharge: Number(tracked.serviceCharge) || 0,
-        success: true,
-      });
-    } catch (err) {
-      results.push({
-        trackingCode: row.tracking_code,
-        success: false,
-        error: err.message,
-      });
-    }
+  // Parallel chunked calls (5 at a time) for fast Worker execution without rate-limit spikes
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < candidates.length; i += CHUNK_SIZE) {
+    const chunk = candidates.slice(i, i + CHUNK_SIZE);
+    const chunkRes = await Promise.all(
+      chunk.map(async (row) => {
+        try {
+          const tracked = await trackUpayaOrder(db, row.tracking_code);
+          return {
+            trackingCode: row.tracking_code,
+            status: tracked.normalizedStatus,
+            codSettlementStatus: tracked.codSettlementStatus || null,
+            serviceCharge: Number(tracked.serviceCharge) || 0,
+            success: true,
+          };
+        } catch (err) {
+          return {
+            trackingCode: row.tracking_code,
+            success: false,
+            error: err.message,
+          };
+        }
+      })
+    );
+    results.push(...chunkRes);
   }
 
-  // Check if any open COD request batch now has all its orders Settled on Upaya
-  const openReqsRes = await db.prepare(`
-    SELECT id, request_code, tracking_codes_json FROM upaya_cod_requests
-    WHERE status IN ('requested', 'in_review')
-  `).all().catch(() => ({ results: [] }));
-
-  const autoSettledRequests = [];
-  for (const req of openReqsRes?.results || []) {
-    let codes = [];
-    try {
-      codes = JSON.parse(req.tracking_codes_json || '[]');
-    } catch {}
-    if (codes.length === 0) continue;
-
-    const placeholders = codes.map(() => '?').join(', ');
-    const linkStates = await db.prepare(`
-      SELECT tracking_code, cod_settlement_status FROM upaya_shipment_links
-      WHERE tracking_code IN (${placeholders})
-    `).bind(...codes).all().catch(() => ({ results: [] }));
-
-    const rows = linkStates?.results || [];
-    if (
-      rows.length === codes.length &&
-      rows.every((r) => String(r.cod_settlement_status || '').toLowerCase() === 'settled')
-    ) {
-      await db.prepare(`
-        UPDATE upaya_cod_requests
-        SET status = 'settled', settled_at = datetime('now'), updated_at = datetime('now')
-        WHERE id = ?
-      `).bind(req.id).run();
-      autoSettledRequests.push(req.request_code);
-    }
-  }
+  const autoSettledRequests = await autoReconcileOpenCodRequests(db, 'UPAYA_LIVE_SYNC');
 
   return {
     totalChecked: candidates.length,

@@ -134,7 +134,7 @@ export const upayaApi = {
     return fetchJson(`/logs?${params.toString()}`);
   },
 
-  // 8. COD Settlement Requests & Reconciliation
+  // 8. COD Settlement Requests & Reconciliation (Upaya Client API v1)
   getCodRequests: () => fetchJson('/cod-requests'),
   createCodRequest: (payload) =>
     fetchJson('/cod-requests', {
@@ -146,9 +146,29 @@ export const upayaApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  syncCodStatuses: (limit = 30) =>
+  syncCodStatuses: (limit = 30, senderBranch = '') =>
     fetchJson('/cod-requests/sync-status', {
       method: 'POST',
-      body: JSON.stringify({ limit }),
+      body: JSON.stringify({ limit, sender_branch: senderBranch || undefined }),
+    }),
+  syncCodRequestBatch: (id, actor = 'Super Administrator') =>
+    fetchJson(`/cod-requests/${encodeURIComponent(id)}/sync-status`, {
+      method: 'POST',
+      body: JSON.stringify({ actor }),
+    }),
+  pushCodRequestComments: (id, message = '', actor = 'Super Administrator') =>
+    fetchJson(`/cod-requests/${encodeURIComponent(id)}/notify-comments`, {
+      method: 'POST',
+      body: JSON.stringify({ message, actor }),
+    }),
+  getCodBankProfiles: () => fetchJson('/cod-bank-profiles'),
+  saveCodBankProfile: (payload) =>
+    fetchJson('/cod-bank-profiles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteCodBankProfile: (id) =>
+    fetchJson(`/cod-bank-profiles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 };
