@@ -234,6 +234,7 @@ export function CompanyShipmentsPage({ view }) {
   const [selectedOrderType, setSelectedOrderType] = useState('all');
   const [selectedCourierFilter, setSelectedCourierFilter] = useState('all');
   const [selectedHub, setSelectedHub] = useState('all');
+  const [selectedVendor, setSelectedVendor] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
 
   const orderStatusOptions = useMemo(() => [
@@ -286,6 +287,7 @@ export function CompanyShipmentsPage({ view }) {
     orderType: 'all',
     courierFilter: 'all',
     hub: 'all',
+    vendor: 'all',
     status: 'all',
   });
 
@@ -372,6 +374,15 @@ export function CompanyShipmentsPage({ view }) {
     }));
   };
 
+  const handleVendorChange = (vendorVal) => {
+    const val = vendorVal || 'all';
+    setSelectedVendor(val);
+    setAppliedFilters((prev) => ({
+      ...prev,
+      vendor: val,
+    }));
+  };
+
   const applyPreset = (presetKey, shouldApply = false) => {
     const now = new Date();
     const fmt = (d) => d.toISOString().slice(0, 10);
@@ -450,6 +461,7 @@ export function CompanyShipmentsPage({ view }) {
       orderType: selectedOrderType,
       courierFilter: selectedCourierFilter,
       hub: selectedHub,
+      vendor: selectedVendor,
       status: selectedStatus,
     });
     setDatePickerOpen(false);
@@ -463,6 +475,7 @@ export function CompanyShipmentsPage({ view }) {
     setSelectedOrderType('all');
     setSelectedCourierFilter('all');
     setSelectedHub('all');
+    setSelectedVendor('all');
     setSelectedStatus('all');
     setAppliedFilters({
       startDate: '',
@@ -472,6 +485,7 @@ export function CompanyShipmentsPage({ view }) {
       orderType: 'all',
       courierFilter: 'all',
       hub: 'all',
+      vendor: 'all',
       status: 'all',
     });
     setDatePickerOpen(false);
@@ -780,9 +794,84 @@ export function CompanyShipmentsPage({ view }) {
         destination_branch_id: s.destination_branch_id,
         current_branch_id: s.current_branch_id,
         customer_id: s.customer_id,
+        vendor_id: s.vendor_id,
+        resolved_vendor_id: cust?.id ?? s.vendor_id ?? s.customer_id ?? null,
+        resolved_vendor_name: cust?.name || cust?.business_name || s.vendor_name || s.sender_name || '',
+        resolved_vendor_phone: cust?.phone || s.vendor_phone || s.sender_phone || '',
       };
     });
   }, [shipments, directShipments, findBranch, findCustomer, branches, customers]);
+
+  // Build searchable Vendor filter options (all registered vendors + any sender on orders, with live order counts)
+  const vendorOptions = useMemo(() => {
+    const orderCountById = new Map();
+    const orderCountByName = new Map();
+    const extraSenders = new Map();
+
+    (allOrders || []).forEach((o) => {
+      const vid = o.resolved_vendor_id ? String(o.resolved_vendor_id) : null;
+      if (vid) {
+        orderCountById.set(vid, (orderCountById.get(vid) || 0) + 1);
+      } else {
+        const sName = String(o.sender_name || '').trim();
+        if (sName && sName !== '—') {
+          const key = sName.toLowerCase();
+          orderCountByName.set(key, (orderCountByName.get(key) || 0) + 1);
+          if (!extraSenders.has(key)) {
+            extraSenders.set(key, {
+              name: sName,
+              phone: o.sender_phone && o.sender_phone !== '—' ? o.sender_phone : '',
+            });
+          }
+        }
+      }
+    });
+
+    const items = [];
+    const seenIds = new Set();
+    const seenNames = new Set();
+
+    (customers || []).forEach((c) => {
+      if (!c || !c.id) return;
+      const idStr = String(c.id);
+      if (seenIds.has(idStr)) return;
+      seenIds.add(idStr);
+      const displayName = (c.name || c.business_name || `Vendor #${c.id}`).trim();
+      seenNames.add(displayName.toLowerCase());
+      const contactPart = c.contact_person && !displayName.toLowerCase().includes(c.contact_person.toLowerCase())
+        ? c.contact_person
+        : '';
+      const subParts = [c.phone, contactPart].filter(Boolean);
+      const cnt = orderCountById.get(idStr) || 0;
+      items.push({
+        value: `id:${idStr}`,
+        label: displayName,
+        subtext: subParts.length > 0 ? subParts.join(' · ') : undefined,
+        code: c.vendor_code || c.code || undefined,
+        badge: cnt > 0 ? `${cnt}` : undefined,
+        _orderCount: cnt,
+      });
+    });
+
+    extraSenders.forEach((info, key) => {
+      if (seenNames.has(key)) return;
+      const cnt = orderCountByName.get(key) || 0;
+      items.push({
+        value: `name:${key}`,
+        label: info.name,
+        subtext: info.phone || undefined,
+        badge: cnt > 0 ? `${cnt}` : undefined,
+        _orderCount: cnt,
+      });
+    });
+
+    items.sort((a, b) => {
+      if (b._orderCount !== a._orderCount) return b._orderCount - a._orderCount;
+      return a.label.localeCompare(b.label);
+    });
+
+    return [{ value: 'all', label: 'All Vendors' }, ...items];
+  }, [customers, allOrders]);
 
   // Tab counts
   const exchangeCount = useMemo(() => {
@@ -881,6 +970,37 @@ export function CompanyShipmentsPage({ view }) {
         if (!matchId && !matchName) return false;
       }
 
+      // Vendor Filter
+      if (appliedFilters.vendor && appliedFilters.vendor !== 'all') {
+        const vSel = String(appliedFilters.vendor);
+        if (vSel.startsWith('id:')) {
+          const targetId = Number(vSel.slice(3));
+          const s = o.rawShipment || {};
+          const directIdMatch =
+            Number(o.resolved_vendor_id) === targetId ||
+            Number(o.customer_id) === targetId ||
+            Number(o.vendor_id) === targetId ||
+            Number(s.customer_id) === targetId ||
+            Number(s.vendor_id) === targetId;
+
+          if (!directIdMatch) {
+            const targetVendor = findCustomer ? findCustomer(targetId) : (customers || []).find((c) => Number(c.id) === targetId);
+            if (!targetVendor) return false;
+            const targetPhone = String(targetVendor.phone || '').trim();
+            const targetName = String(targetVendor.name || targetVendor.business_name || '').trim().toLowerCase();
+            const orderPhone = String(o.resolved_vendor_phone || o.sender_phone || '').trim();
+            const orderName = String(o.resolved_vendor_name || o.sender_name || '').trim().toLowerCase();
+            const phoneMatch = Boolean(targetPhone && orderPhone && orderPhone === targetPhone);
+            const nameMatch = Boolean(targetName && orderName && orderName === targetName);
+            if (!phoneMatch && !nameMatch) return false;
+          }
+        } else if (vSel.startsWith('name:')) {
+          const targetName = vSel.slice(5);
+          const orderName = String(o.resolved_vendor_name || o.sender_name || '').trim().toLowerCase();
+          if (orderName !== targetName) return false;
+        }
+      }
+
       // Current Status Filter
       if (appliedFilters.status && appliedFilters.status !== 'all') {
         const selSt = appliedFilters.status.toLowerCase();
@@ -912,7 +1032,7 @@ export function CompanyShipmentsPage({ view }) {
 
       return true;
     });
-  }, [allOrders, activeTab, appliedFilters, searchParams]);
+  }, [allOrders, activeTab, appliedFilters, searchParams, findCustomer, customers]);
 
   // Multi-selection
   const isAllSelected = displayOrders.length > 0 && displayOrders.every((o) => selectedOrderIds.includes(o.id));
@@ -2745,6 +2865,32 @@ export function CompanyShipmentsPage({ view }) {
                     onChange={handleBranchChange}
                     branches={vendorBranches}
                     placeholder="Select Branch"
+                  />
+                </div>
+
+                {/* 1b. Vendor Dropdown */}
+                <div style={{ flex: '1.2', minWidth: '165px' }}>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#475569',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.4px',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    Vendor
+                  </label>
+                  <SearchableSelect
+                    value={selectedVendor}
+                    onChange={handleVendorChange}
+                    options={vendorOptions}
+                    placeholder="All Vendors"
+                    searchPlaceholder="Search vendor name or phone..."
+                    height="38px"
+                    minDropdownWidth="260px"
                   />
                 </div>
 
