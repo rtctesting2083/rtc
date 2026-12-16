@@ -16892,6 +16892,14 @@ export async function onRequest(context) {
       }
 
       // ───────────────────────────────────────────────────────────────────────────
+      // ENTERPRISE VENDOR COD PAYMENT SETTLEMENT ENGINE (`/api/admin/vendor-cod/*`)
+      // ───────────────────────────────────────────────────────────────────────────
+      if (path === 'admin/vendor-cod' || path.startsWith('admin/vendor-cod/')) {
+        const vcsRouter = await import('./services/VendorCodSettlementRouter.js');
+        return await vcsRouter.handleVendorCodSettlementRequest({ db, request, url, path, method });
+      }
+
+      // ───────────────────────────────────────────────────────────────────────────
       // DUAL-BALANCE VENDOR SYSTEM API ROUTES (Wallet Balance + COD Balance, D1)
       // ───────────────────────────────────────────────────────────────────────────
       if (

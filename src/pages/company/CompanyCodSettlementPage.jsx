@@ -7,6 +7,12 @@ import { SettlementDetailReportModal } from '../../components/common/SettlementD
 import { AdminSettleCodModal } from '../../components/company/AdminSettleCodModal';
 import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import d1Api from '../../utils/d1Api';
+
+const VendorCodSettlementSuite = React.lazy(() =>
+  import('../../components/company/VendorCodSettlementSuite').then((m) => ({
+    default: m.VendorCodSettlementSuite,
+  }))
+);
 import {
   Banknote,
   Send,
@@ -48,8 +54,8 @@ export function CompanyCodSettlementPage({ presetBranchId = null }) {
 
   const { openModal, closeModal } = useModal();
 
-  // Active Tab: 'vendors' | 'statements' | 'all' | 'walk_in' | 'riders'
-  const [activeTab, setActiveTab] = useState('vendors');
+  // Active Tab: 'payment_engine' (Admin default) | 'requests' | 'vendors' | 'statements' | 'all' | 'walk_in' | 'riders'
+  const [activeTab, setActiveTab] = useState(presetBranchId ? 'vendors' : 'payment_engine');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -712,6 +718,29 @@ export function CompanyCodSettlementPage({ presetBranchId = null }) {
           overflowX: 'auto',
         }}
       >
+        {!presetBranchId && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('payment_engine')}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: '10px 18px',
+              fontSize: '13.5px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              borderBottom: activeTab === 'payment_engine' ? '3px solid #16a34a' : '3px solid transparent',
+              color: activeTab === 'payment_engine' ? '#15803d' : '#64748b',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <ShieldCheck size={16} /> Vendor Payment Settlement (Audited)
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setActiveTab('requests')}
@@ -853,7 +882,26 @@ export function CompanyCodSettlementPage({ presetBranchId = null }) {
         </button>
       </div>
 
-      {/* ── Global Filter Bar ── */}
+      {/* ── Audited Vendor COD Payment Settlement Suite (Admin Default Tab) ── */}
+      {!presetBranchId && activeTab === 'payment_engine' && (
+        <React.Suspense
+          fallback={
+            <div className="panel" style={{ padding: '24px', color: '#64748b', fontWeight: 600 }}>
+              Loading Vendor COD Payment Settlement Workspace…
+            </div>
+          }
+        >
+          <VendorCodSettlementSuite
+            onGlobalRefresh={() => {
+              if (typeof loadCodRequests === 'function') loadCodRequests();
+              if (typeof refreshData === 'function') refreshData();
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {/* ── Global Filter Bar (Legacy Tabs) ── */}
+      {activeTab !== 'payment_engine' && (
       <div
         className="panel"
         style={{
@@ -925,6 +973,7 @@ export function CompanyCodSettlementPage({ presetBranchId = null }) {
           )}
         </div>
       </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════
           TAB 1: 🏢 VENDOR COD SETTLEMENTS (Deduct Delivery Charges)
