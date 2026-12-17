@@ -287,6 +287,8 @@ export function LoginPage({ defaultTab = 'login' }) {
           origin_branch_name: o.origin_label || 'Origin Hub',
           destination_branch_name: o.destination_label || 'Destination Hub',
           destination_city: o.destination_label || '',
+          delivery_address: o.delivery_address || o.receiver_address || '',
+          receiver_address: o.delivery_address || o.receiver_address || '',
           sender_name_masked: o.sender_name_masked || null,
           receiver_name: o.receiver_name || null,
           receiver_phone_masked: o.receiver_phone_masked || null,
@@ -1118,6 +1120,68 @@ export function LoginPage({ defaultTab = 'login' }) {
                   </div>
                 </div>
               </div>
+
+              {/* Delivery Address Strip */}
+              {(trackedOrder.delivery_address || trackedOrder.receiver_address || trackedOrder.destination_branch_name || trackedOrder.destination_city) && (
+                <div
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderLeft: '4px solid #dc2626',
+                    borderRadius: '12px',
+                    padding: '12px 16px',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '10px',
+                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '8px',
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      marginTop: '1px',
+                    }}
+                  >
+                    <MapPin size={16} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        color: '#64748b',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                        marginBottom: '2px',
+                      }}
+                    >
+                      {lang === 'en' ? 'Delivery Address' : 'डेलिभरी ठेगाना'}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                        color: '#0f172a',
+                        lineHeight: 1.4,
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {trackedOrder.delivery_address ||
+                        trackedOrder.receiver_address ||
+                        trackedOrder.destination_branch_name ||
+                        trackedOrder.destination_city}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Visual 5-Stage Stepper Progress Bar */}
               <div className="rtc-track-stepper-card">

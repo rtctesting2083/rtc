@@ -361,6 +361,9 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
         status_label: formatPublicStatusLabel(intl.status),
         origin_label: cleanBranchCityLabel(originBranch, 'Kathmandu International Hub'),
         destination_label: destParts.join(', ') || 'International Destination',
+        delivery_address: [intl.receiver_address, intl.receiver_city, intl.receiver_postal_code, intl.country_name || intl.destination_country_code]
+          .filter(Boolean)
+          .join(', ') || destParts.join(', ') || null,
         sender_name_masked: maskPublicSenderName(intl.shipper_name) || null,
         receiver_name: intl.receiver_name || null,
         receiver_phone_masked: maskPublicPhone(intl.receiver_phone) || null,
@@ -384,7 +387,7 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
   const ship = await db
     .prepare(
       `SELECT id, tracking_number, vendor_reference_id, customer_id, branch_id, destination_branch_id, current_branch_id,
-              sender_name, receiver_name, receiver_phone,
+              sender_name, receiver_name, receiver_phone, delivery_address,
               service_type, order_type, status, tracking_events_json,
               third_party_order_id, created_at, status_updated_at, updated_at, delivered_at
        FROM shipments
@@ -483,6 +486,7 @@ export async function lookupPublicOrderTracking(db, rawOrderId) {
         status_label: formatPublicStatusLabel(enriched.status, enriched.live_tracking_status),
         origin_label: originLabel,
         destination_label: destLabel,
+        delivery_address: ship.delivery_address || null,
         current_hub: currentLabel,
         sender_name_masked: maskPublicSenderName(resolvedSenderName) || null,
         receiver_name: ship.receiver_name || null,
