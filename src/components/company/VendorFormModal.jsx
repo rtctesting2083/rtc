@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext';
 import { useModal } from '../../context/ModalContext';
 import { AddressFields } from '../common/AddressFields';
@@ -248,9 +249,35 @@ export function VendorFormModal({
 
           {/* PAN / VAT Number */}
           <div>
-            <label style={labelStyle}>
-              PAN / VAT Number (9 Digits)
-            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '5px' }}>
+              <label style={{ ...labelStyle, marginBottom: 0 }}>
+                PAN / VAT Number (9 Digits)
+              </label>
+              <a
+                href="https://ird.gov.np/pan-search/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Verify PAN / VAT on IRD Portal"
+                aria-label="Verify PAN / VAT on IRD Portal"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '22px',
+                  height: '22px',
+                  borderRadius: '6px',
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#2563eb',
+                  textDecoration: 'none',
+                  cursor: 'pointer',
+                  transition: 'background 0.15s ease, color 0.15s ease',
+                  flexShrink: 0,
+                }}
+              >
+                <ExternalLink size={13} strokeWidth={2.25} />
+              </a>
+            </div>
             <input
               style={inputStyle}
               value={panVatNumber}

@@ -1,1 +1,0 @@
-import{j as r}from"./vendor-react-pHS8ZDsC.js";import{a8 as i}from"./index-C8ckVHW6.js";import"./vendor-misc-BjkcW6tZ.js";import"./vendor-icons-BHyFwIzE.js";import"./vendor-qrcode-DYHp6Oyq.js";function p(){return r.jsx("div",{children:r.jsx(i,{portalType:"branch",title:"Branch Hub Notices & Advisories (शाखा सूचना)"})})}export{p as BranchNoticesPage};
