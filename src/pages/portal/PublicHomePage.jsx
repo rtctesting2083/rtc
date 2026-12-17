@@ -619,9 +619,6 @@ export function PublicHomePage() {
                   <Package size={20} color={siteConfig.secondary_color} />
                   <span>{lang === 'en' ? 'Order ID Tracking' : 'अर्डर ट्र्याकिङ'}</span>
                 </h2>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--brand-primary)', background: 'var(--brand-soft)', border: '1px solid var(--brand-border)', padding: '3px 9px', borderRadius: '999px' }}>
-                  ● Live D1 Sync
-                </span>
               </div>
 
               <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#64748b' }}>
