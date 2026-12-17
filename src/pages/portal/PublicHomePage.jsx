@@ -16,8 +16,13 @@ import {
   Clock,
   Phone,
   Mail,
+  Building,
   Building2,
   Bike,
+  Copy,
+  Navigation,
+  Share2,
+  User,
   Store,
   Calculator,
   CheckCircle2,
@@ -145,22 +150,41 @@ const FAQS = [
   },
 ];
 
-function getProgressStage(status) {
-  const s = String(status || 'pending').toLowerCase();
-  if (s === 'delivered') return 5;
-  if (s.includes('out') || s === 'failed') return 4;
-  if (s.includes('transit') || s.includes('dispatch') || s.includes('arrived') || s.includes('customs')) return 3;
-  if (s.includes('picked') || s.includes('receive') || s.includes('assign')) return 2;
-  return 1;
+// Cross-browser date parser (handles ISO, SQLite UTC, and carrier Nepal Time "01-Dec-2026, 16:35:10" formats)
+function parseEventDate(raw) {
+  if (!raw) return null;
+  if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+  const str = String(raw).trim();
+  if (!str) return null;
+
+  // Carrier local Nepal Time format: "01-Dec-2026, 16:35:10" or "01-Dec-2026 16:35:10" (UTC+05:45)
+  const dmy = str.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (dmy) {
+    const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    const mIdx = months[dmy[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      const utcMs =
+        Date.UTC(Number(dmy[3]), mIdx, Number(dmy[1]), Number(dmy[4]), Number(dmy[5]), Number(dmy[6] || 0)) -
+        (5 * 60 + 45) * 60000;
+      return new Date(utcMs);
+    }
+  }
+
+  // SQLite UTC string: "YYYY-MM-DD HH:MM:SS"
+  if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}(:\d{2})?$/.test(str)) {
+    const utcDate = new Date(str.replace(' ', 'T') + 'Z');
+    if (!isNaN(utcDate.getTime())) return utcDate;
+  }
+
+  const parsed = new Date(str);
+  return isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function fmtPublicDate(val) {
-  if (!val) return '';
+function formatStepDateTime(ts) {
+  const d = parseEventDate(ts);
+  if (!d) return null;
   try {
-    const str = String(val).trim();
-    const d = new Date(str.includes('T') ? str : str.replace(' ', 'T') + 'Z');
-    if (isNaN(d.getTime())) return str;
-    return d.toLocaleString('en-US', {
+    return d.toLocaleDateString('en-US', {
       timeZone: 'Asia/Kathmandu',
       month: 'short',
       day: 'numeric',
@@ -168,7 +192,229 @@ function fmtPublicDate(val) {
       minute: '2-digit',
     });
   } catch {
-    return String(val);
+    return d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+}
+
+function getMilestoneSteps(order, lang = 'en') {
+  const status = (order?.status || 'pending').toLowerCase().trim();
+  const rawEvents = Array.isArray(order?.tracking_events) ? order.tracking_events : [];
+  const hasTransitHistory = rawEvents.some((ev) => {
+    const st = String(ev?.status || '').toLowerCase().trim();
+    const note = String(ev?.notes || '').toLowerCase();
+    return st === 'in_transit' || st === 'dispatched' || st === 'arrived_at_destination' || note.includes('transit hub');
+  });
+  const atDifferentBranch =
+    order?.branch_id &&
+    order?.current_branch_id &&
+    Number(order.branch_id) !== Number(order.current_branch_id);
+
+  let currentStep = 1;
+  if (status === 'received_at_branch' && (hasTransitHistory || atDifferentBranch)) currentStep = 3;
+  else if (status === 'picked_up' || status === 'received_at_branch' || status === 'assigned' || status === 'at_origin_hub') currentStep = 2;
+  else if (status === 'in_transit' || status === 'dispatched' || status === 'reached_destination' || status === 'at_hub' || status === 'arrived_at_destination') currentStep = 3;
+  else if (status === 'out_for_delivery') currentStep = 4;
+  else if (status === 'delivered') currentStep = 5;
+  else if (status === 'cancelled' || status === 'returned') currentStep = -1;
+
+  const hasCarrierEvents = rawEvents.some((ev) => ev && ev.source === 'carrier_tracking');
+  const filteredEvents = hasCarrierEvents
+    ? rawEvents.filter((ev) => {
+        if (!ev) return false;
+        if (ev.source === 'carrier_tracking') return true;
+        const st = String(ev.status || '').toLowerCase().trim();
+        const n = String(ev.notes || '').toLowerCase();
+        return (
+          st === 'pending' ||
+          n.includes('order created') ||
+          n.includes('shipment booked') ||
+          n.includes('order received')
+        );
+      })
+    : rawEvents;
+
+  const sortedEvents = filteredEvents
+    .map((ev, idx) => {
+      const d = parseEventDate(ev?.at || ev?.timestamp || ev?.time);
+      return {
+        ...ev,
+        _ms: d ? d.getTime() : null,
+        _date: d,
+        _idx: idx,
+        _isCarrier: ev?.source === 'carrier_tracking',
+        _status: String(ev?.status || '').toLowerCase().trim(),
+        _title: String(ev?.title || ev?.notes || '').toLowerCase().trim(),
+      };
+    })
+    .sort((a, b) => {
+      if (a._ms !== null && b._ms !== null && a._ms !== b._ms) return a._ms - b._ms;
+      return a._idx - b._idx;
+    });
+
+  // Step 1: Booked
+  const bookedEv =
+    sortedEvents.find((e) => !e._isCarrier && (e._status === 'pending' || e._title.includes('created') || e._title.includes('booked'))) ||
+    sortedEvents.find((e) => e._status === 'pending' && !e._title.includes('unassigned')) ||
+    null;
+  const bookedDate = bookedEv?._date || parseEventDate(order?.created_at) || sortedEvents[0]?._date || null;
+  const bookedMs = bookedDate ? bookedDate.getTime() : null;
+
+  // Step 5: Delivered
+  const deliveredEv = [...sortedEvents].reverse().find((e) => {
+    const st = e._status;
+    if (!st) return false;
+    if (st.includes('out_for_delivery') || st.includes('out for delivery') || st.includes('undeliver') || st.includes('not_deliver') || st.includes('return')) {
+      return false;
+    }
+    return st === 'delivered' || st.includes('delivered');
+  });
+  const deliveredDate =
+    currentStep === 5
+      ? deliveredEv?._date ||
+        parseEventDate(order?.delivered_at) ||
+        parseEventDate(order?.status_updated_at) ||
+        parseEventDate(order?.updated_at)
+      : null;
+  const deliveredMs = deliveredDate ? deliveredDate.getTime() : null;
+
+  // Step 4: Out for Delivery
+  const outEv = [...sortedEvents].reverse().find((e) => {
+    const matches =
+      e._status === 'out_for_delivery' ||
+      e._status.includes('out_for_delivery') ||
+      e._title.includes('dispatched with rider') ||
+      e._title.includes('out for delivery');
+    if (!matches) return false;
+    if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+    if (deliveredMs !== null && e._ms !== null && e._ms > deliveredMs) return false;
+    return true;
+  });
+  const outDate = currentStep >= 4 ? (outEv?._date || null) : null;
+  const outMs = outDate ? outDate.getTime() : null;
+
+  // Step 3: In Transit
+  const upperForTransit = outMs ?? deliveredMs;
+  const transitEv = sortedEvents.find((e) => {
+    const isOut =
+      e._status.includes('out_for_delivery') ||
+      e._title.includes('dispatched with rider') ||
+      e._title.includes('out for delivery');
+    if (isOut) return false;
+    const matches =
+      e._status === 'in_transit' ||
+      e._status === 'dispatched' ||
+      e._status === 'reached_destination' ||
+      e._status === 'arrived_at_destination' ||
+      e._status.includes('transit') ||
+      e._title.includes('prepared for transit') ||
+      e._title.includes('in transit');
+    if (!matches) return false;
+    if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+    if (upperForTransit !== null && e._ms !== null && e._ms > upperForTransit) return false;
+    return true;
+  });
+  const transitDate = currentStep >= 3 ? (transitEv?._date || null) : null;
+  const transitMs = transitDate ? transitDate.getTime() : null;
+
+  // Step 2: Origin Hub
+  const upperForOrigin = transitMs ?? outMs ?? deliveredMs;
+  const isValidOriginWindow = (e) => {
+    if (e === bookedEv || e === transitEv || e === outEv || e === deliveredEv) return false;
+    if (upperForOrigin !== null && e._ms !== null && e._ms > upperForOrigin) return false;
+    if (bookedMs !== null && e._ms !== null && e._ms < bookedMs) return false;
+    if (e._title.includes('unassigned')) return false;
+    const isDestHub = e._title.includes('received at hub') && transitMs !== null && e._ms !== null && e._ms >= transitMs;
+    if (isDestHub) return false;
+    return true;
+  };
+
+  const originEv =
+    sortedEvents.find(
+      (e) =>
+        isValidOriginWindow(e) &&
+        (e._status === 'picked_up' ||
+          e._status === 'received_at_branch' ||
+          e._status === 'at_origin_hub' ||
+          e._title.includes('picked up') ||
+          e._title.includes('received at branch') ||
+          e._title.includes('origin'))
+    ) ||
+    sortedEvents.find(
+      (e) =>
+        isValidOriginWindow(e) &&
+        (e._status === 'assigned' || e._title.includes('assigned pickup'))
+    ) ||
+    null;
+  const originDate = currentStep >= 2 ? (originEv?._date || null) : null;
+
+  return [
+    {
+      id: 1,
+      title: lang === 'en' ? 'Booked' : 'अर्डर दर्ता',
+      subtitle: lang === 'en' ? 'Registered' : 'दर्ता भयो',
+      time: formatStepDateTime(bookedDate),
+      completed: currentStep >= 1,
+      active: currentStep === 1,
+    },
+    {
+      id: 2,
+      title: lang === 'en' ? 'Origin Hub' : 'प्रस्थान शाखा',
+      subtitle: order?.origin_branch_name || (lang === 'en' ? 'Sorted' : 'शाखामा प्राप्त'),
+      time: formatStepDateTime(originDate),
+      completed: currentStep >= 2,
+      active: currentStep === 2,
+    },
+    {
+      id: 3,
+      title: lang === 'en' ? 'In Transit' : 'बाटोमा',
+      subtitle: lang === 'en' ? 'Linehaul' : 'शाखा तर्फ',
+      time: formatStepDateTime(transitDate),
+      completed: currentStep >= 3,
+      active: currentStep === 3,
+    },
+    {
+      id: 4,
+      title: lang === 'en' ? 'Out for Delivery' : 'डेलिभरीमा',
+      subtitle: order?.rider_name ? `${lang === 'en' ? 'Rider:' : 'राइडर:'} ${order.rider_name}` : (lang === 'en' ? 'With Courier' : 'डेलिभरीमा'),
+      time: formatStepDateTime(outDate),
+      completed: currentStep >= 4,
+      active: currentStep === 4,
+    },
+    {
+      id: 5,
+      title: lang === 'en' ? 'Delivered' : 'डेलिभरी सम्पन्न',
+      subtitle: lang === 'en' ? 'Delivered' : 'सम्पन्न',
+      time: formatStepDateTime(deliveredDate),
+      completed: currentStep >= 5,
+      active: false,
+      deliveredComplete: currentStep === 5,
+    },
+  ];
+}
+
+function getStatusBadge(status, lang = 'en') {
+  const s = (status || 'pending').toLowerCase();
+  switch (s) {
+    case 'delivered':
+      return { label: lang === 'en' ? 'DELIVERED' : 'डेलिभरी सम्पन्न', bg: '#dcfce7', color: '#15803d', border: '#bbf7d0', icon: CheckCircle2 };
+    case 'out_for_delivery':
+      return { label: lang === 'en' ? 'OUT FOR DELIVERY' : 'डेलिभरीमा', bg: '#fef3c7', color: '#b45309', border: '#fde68a', icon: Truck };
+    case 'in_transit':
+      return { label: lang === 'en' ? 'IN TRANSIT' : 'बाटोमा', bg: '#e0e7ff', color: '#4338ca', border: '#c7d2fe', icon: Navigation };
+    case 'picked_up':
+    case 'reached_destination':
+    case 'at_hub':
+      return { label: lang === 'en' ? 'AT HUB / SORTING' : 'शाखामा प्राप्त', bg: '#f3e8ff', color: '#7e22ce', border: '#e9d5ff', icon: Building };
+    case 'cancelled':
+    case 'returned':
+      return { label: lang === 'en' ? 'CANCELLED / RETURNED' : 'रद्द / फिर्ता', bg: '#fee2e2', color: '#b91c1c', border: '#fecaca', icon: AlertCircle };
+    default:
+      return { label: lang === 'en' ? 'ORDER BOOKED' : 'दर्ता भएको', bg: '#f1f5f9', color: '#0f172a', border: '#e2e8f0', icon: Package };
   }
 }
 
@@ -190,6 +436,8 @@ export function PublicHomePage() {
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackedOrder, setTrackedOrder] = useState(null);
   const [trackError, setTrackError] = useState('');
+  const [copiedTrackNum, setCopiedTrackNum] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Public Rates & Calculator State
   const [rateData, setRateData] = useState(null);
@@ -294,13 +542,84 @@ export function PublicHomePage() {
     setTrackingLoading(true);
     setTrackError('');
     setTrackedOrder(null);
-    const res = await d1Api.trackPublicOrder(q);
-    if (res?.found && res.order) {
-      setTrackedOrder(res.order);
-    } else {
-      setTrackError(res?.error || `No shipment found for "${q}".`);
+    try {
+      // 1. Primary privacy-safe public tracking API (supports Domestic & International)
+      const pubRes = await d1Api.trackPublicOrder(q);
+      if (pubRes?.found && pubRes.order) {
+        const o = pubRes.order;
+        setTrackedOrder({
+          is_public_safe: true,
+          shipment_mode: o.shipment_mode || 'DOMESTIC',
+          tracking_number: o.tracking_number || o.order_id,
+          vendor_reference_id: o.reference_id || null,
+          status: o.status || 'pending',
+          status_label: o.status_label || '',
+          origin_branch_name: o.origin_label || 'Origin Hub',
+          destination_branch_name: o.destination_label || 'Destination Hub',
+          destination_city: o.destination_label || '',
+          delivery_address: o.delivery_address || o.receiver_address || '',
+          receiver_address: o.delivery_address || o.receiver_address || '',
+          sender_name_masked: o.sender_name_masked || null,
+          receiver_name: o.receiver_name || null,
+          receiver_phone_masked: o.receiver_phone_masked || null,
+          service_type: o.service_type || 'Express Courier',
+          estimated_transit: o.estimated_transit || null,
+          created_at: o.created_at,
+          updated_at: o.updated_at,
+          delivered_at: o.delivered_at || null,
+          tracking_events: (o.events || []).map((ev) => ({
+            status: ev.status_code,
+            title: ev.status_label,
+            location: ev.location_label,
+            notes: ev.remarks,
+            at: ev.event_time,
+          })),
+        });
+        setTrackingLoading(false);
+        return;
+      }
+
+      // 2. Fallback to existing /api/track endpoint if needed
+      const res = await d1Api.trackOrder(q);
+      if (res?.found && res.order) {
+        setTrackedOrder(res.order);
+        setTrackingLoading(false);
+        return;
+      }
+
+      setTrackError(
+        res?.error ||
+          pubRes?.error ||
+          (lang === 'en'
+            ? `No package found matching "${q}". Please check your tracking number or contact RTC support.`
+            : `"${q}" नम्बर भएको कुनै पनि पार्सल फेला परेन। कृपया कोड पुनः जाँच गर्नुहोस्।`)
+      );
+    } catch {
+      setTrackError(
+        lang === 'en'
+          ? 'Failed to fetch tracking details. Please try again or contact RTC helpline.'
+          : 'ट्र्याकिङ विवरण लोड गर्न सकिएन। कृपया पुनः प्रयास गर्नुहोस्।'
+      );
+    } finally {
+      setTrackingLoading(false);
     }
-    setTrackingLoading(false);
+  };
+
+  const handleCopyTrackingNum = (num) => {
+    try {
+      navigator.clipboard.writeText(num);
+      setCopiedTrackNum(true);
+      setTimeout(() => setCopiedTrackNum(false), 2000);
+    } catch {}
+  };
+
+  const handleCopyShareLink = (num) => {
+    try {
+      const shareUrl = `${window.location.origin}/?track=${encodeURIComponent(num)}`;
+      navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {}
   };
 
   // All districts derived from live D1 shipping zones for Domestic Rate Calculator
@@ -414,7 +733,6 @@ export function PublicHomePage() {
   };
 
   const resolvedLogo = siteConfig.logo_url || rtcLogo;
-  const stageIdx = trackedOrder ? getProgressStage(trackedOrder.status) : 0;
 
   return (
     <div className="rtc-web" style={brandVars}>
@@ -564,7 +882,7 @@ export function PublicHomePage() {
 
       {/* HERO SECTION + EMBEDDED LIVE ORDER TRACKING */}
       <section className="rtc-web-hero" id="track">
-        <div className="rtc-web-container rtc-web-hero-grid">
+        <div className={`rtc-web-container rtc-web-hero-grid ${trackedOrder ? 'has-tracked-order' : ''}`}>
           <div>
             <div className="rtc-web-hero-pill">
               <span className="rtc-web-pulse-dot" />
@@ -716,129 +1034,371 @@ export function PublicHomePage() {
                 </div>
               )}
 
-              {trackedOrder && (
-                <div className="rtc-web-track-result">
-                  <div className="rtc-web-track-res-top">
-                    <div>
-                      <div style={{ fontSize: '11px', opacity: 0.85, fontWeight: 600 }}>
-                        {trackedOrder.shipment_mode === 'INTERNATIONAL' ? 'INTERNATIONAL AWB' : 'ORDER TRACKING ID'}
-                      </div>
-                      <div style={{ fontSize: '16px', fontWeight: 900, fontFamily: 'monospace' }}>
-                        {trackedOrder.tracking_number}
-                      </div>
-                    </div>
-                    <span
-                      style={{
-                        background: '#ffffff',
-                        color: siteConfig.primary_color,
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '11.5px',
-                        fontWeight: 800,
-                      }}
-                    >
-                      {trackedOrder.status_label}
-                    </span>
-                  </div>
-
-                  {/* Route Strip */}
-                  <div
-                    style={{
-                      padding: '10px 14px',
-                      background: '#ffffff',
-                      borderBottom: '1px solid #e2e8f0',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: '#334155',
-                    }}
-                  >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {trackedOrder.origin_label}
-                    </span>
-                    <ChevronRight size={15} color={siteConfig.secondary_color} style={{ flexShrink: 0 }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'right' }}>
-                      {trackedOrder.destination_label}
-                    </span>
-                  </div>
-
-                  {/* 5-Stage Progress Stepper */}
-                  <div className="rtc-web-track-stepper">
-                    {['Booked', 'Picked Up', 'In Transit', 'Out for Delivery', 'Delivered'].map((label, idx) => {
-                      const num = idx + 1;
-                      const isDone = stageIdx > num || (num === 5 && stageIdx === 5);
-                      const isActive = stageIdx === num && num < 5;
-                      return (
-                        <div key={label} className={`rtc-web-track-step ${isDone ? 'done' : ''} ${isActive ? 'active' : ''}`}>
-                          <div className="rtc-web-track-step-circle">
-                            {isDone ? <Check size={13} strokeWidth={3} /> : num}
-                          </div>
-                          <div>{label}</div>
+              {trackedOrder && !trackingLoading && (
+                <div className="rtc-home-track-result-wrapper">
+                  {/* Header Card */}
+                  <div className="rtc-home-track-header-card">
+                    <div className="rtc-home-track-header-top">
+                      <div className="rtc-home-track-id-badge-wrap">
+                        <span className="rtc-home-track-id-label">
+                          {trackedOrder.shipment_mode === 'INTERNATIONAL'
+                            ? lang === 'en'
+                              ? 'International AWB'
+                              : 'अन्तर्राष्ट्रिय AWB'
+                            : lang === 'en'
+                            ? 'Tracking ID'
+                            : 'ट्र्याकिङ कोड'}
+                        </span>
+                        <div className="rtc-home-track-id-row">
+                          <span className="rtc-home-track-id-code">{trackedOrder.tracking_number}</span>
+                          <button
+                            type="button"
+                            className="rtc-home-track-copy-btn"
+                            onClick={() => handleCopyTrackingNum(trackedOrder.tracking_number)}
+                            title="Copy Tracking Number"
+                          >
+                            {copiedTrackNum ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
+                            <span>{copiedTrackNum ? (lang === 'en' ? 'Copied' : 'कपी भयो') : (lang === 'en' ? 'Copy' : 'कपी')}</span>
+                          </button>
                         </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Recipient & Sender Summary (Privacy-Masked) */}
-                  {(trackedOrder.receiver_name || trackedOrder.sender_name_masked) && (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                        gap: '10px',
-                        padding: '10px 14px',
-                        background: '#ffffff',
-                        borderBottom: '1px solid var(--brand-border)',
-                        fontSize: '12px',
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase', color: 'var(--brand-primary)', letterSpacing: '0.4px' }}>
-                          Recipient
-                        </div>
-                        <div style={{ fontWeight: 800, color: '#18181b', marginTop: '2px' }}>
-                          {trackedOrder.receiver_name || '—'}
-                        </div>
-                        {trackedOrder.receiver_phone_masked && (
-                          <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#52525b' }}>
-                            {trackedOrder.receiver_phone_masked}
-                          </div>
+                        {trackedOrder.vendor_reference_id && (
+                          <span className="rtc-home-track-ref-id">
+                            {lang === 'en' ? 'Ref No:' : 'रेफरेन्स:'} #{trackedOrder.vendor_reference_id}
+                          </span>
                         )}
                       </div>
-                      <div>
-                        <div style={{ fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase', color: 'var(--brand-primary)', letterSpacing: '0.4px' }}>
-                          Sender
+
+                      {/* Status Badge */}
+                      {(() => {
+                        const badge = getStatusBadge(trackedOrder.status, lang);
+                        const IconComp = badge.icon;
+                        return (
+                          <div
+                            className="rtc-home-track-status-pill"
+                            style={{
+                              background: badge.bg,
+                              color: badge.color,
+                              border: `1px solid ${badge.border}`,
+                            }}
+                          >
+                            <IconComp size={14} strokeWidth={2.5} />
+                            <span style={{ fontWeight: 800 }}>{badge.label}</span>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Route Banner */}
+                    <div className="rtc-home-track-route-strip">
+                      <div className="rtc-home-track-route-point">
+                        <Building size={14} color="#ffffff" style={{ flexShrink: 0 }} />
+                        <span className="rtc-home-track-route-hub">{trackedOrder.origin_branch_name || 'Central Hub'}</span>
+                      </div>
+                      <div className="rtc-home-track-route-arrow-line">
+                        <span className="rtc-home-track-route-transit-tag">
+                          {lang === 'en' ? 'RTC Express Linehaul' : 'एक्सप्रेस लाइनहल'}
+                        </span>
+                        <ChevronRight size={14} color="#ffffff" />
+                      </div>
+                      <div className="rtc-home-track-route-point">
+                        <MapPin size={14} color="#ffffff" style={{ flexShrink: 0 }} />
+                        <span className="rtc-home-track-route-hub">
+                          {trackedOrder.destination_branch_name || trackedOrder.destination_city || 'Destination Hub'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Delivery Address Strip */}
+                  {(trackedOrder.delivery_address ||
+                    trackedOrder.receiver_address ||
+                    trackedOrder.destination_branch_name ||
+                    trackedOrder.destination_city) && (
+                    <div className="rtc-home-track-address-card">
+                      <div className="rtc-home-track-address-icon">
+                        <MapPin size={16} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="rtc-home-track-address-lbl">
+                          {lang === 'en' ? 'Delivery Address' : 'डेलिभरी ठेगाना'}
                         </div>
-                        <div style={{ fontWeight: 800, color: '#18181b', marginTop: '2px' }}>
-                          {trackedOrder.sender_name_masked || 'RTC Registered Merchant'}
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: '#52525b' }}>
-                          {trackedOrder.origin_label || 'Origin Hub'}
+                        <div className="rtc-home-track-address-val">
+                          {trackedOrder.delivery_address ||
+                            trackedOrder.receiver_address ||
+                            trackedOrder.destination_branch_name ||
+                            trackedOrder.destination_city}
                         </div>
                       </div>
                     </div>
                   )}
 
-                  {/* Chronological Events (Latest on Top) */}
-                  <div className="rtc-web-track-timeline">
-                    {[...(trackedOrder.events || [])].reverse().map((ev, i) => (
-                      <div key={i} className="rtc-web-track-ev">
-                        <span className="rtc-web-track-ev-dot" />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                            <strong style={{ color: '#0f172a' }}>{ev.status_label}</strong>
-                            <span style={{ color: '#64748b', fontSize: '11px' }}>{fmtPublicDate(ev.event_time)}</span>
+                  {/* Visual 5-Stage Stepper Progress Bar */}
+                  <div className="rtc-home-track-stepper-card">
+                    <div className="rtc-home-track-stepper-head">
+                      <Clock size={15} color="#dc2626" />
+                      <span>{lang === 'en' ? 'Delivery Milestone Progress' : 'डेलिभरी चरणहरू'}</span>
+                    </div>
+                    <div className="rtc-home-track-stepper-steps">
+                      {getMilestoneSteps(trackedOrder, lang).map((step, idx) => (
+                        <div
+                          key={step.id}
+                          className={`rtc-home-track-step-node ${step.completed ? 'completed' : ''} ${step.active ? 'active' : ''} ${step.deliveredComplete ? 'delivered-complete' : ''}`}
+                        >
+                          <div className="rtc-home-track-step-dot">
+                            {step.completed ? <Check size={12} strokeWidth={3} /> : <span>{step.id}</span>}
                           </div>
-                          <div style={{ color: '#475569', fontSize: '11.5px', marginTop: '2px' }}>
-                            {ev.location_label}
-                            {ev.remarks ? ` · ${ev.remarks}` : ''}
+                          {idx < 4 && (
+                            <div className={`rtc-home-track-step-line ${step.completed && !step.active ? 'completed' : ''}`} />
+                          )}
+                          <div className="rtc-home-track-step-meta">
+                            <div className="rtc-home-track-step-name">{step.title}</div>
+                            {step.time && <div className="rtc-home-track-step-time">{step.time}</div>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Order Details Grid */}
+                  <div className="rtc-home-track-details-grid">
+                    {trackedOrder.is_public_safe ? (
+                      <>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <User size={13} color={siteConfig.primary_color} />
+                            <span>{lang === 'en' ? 'Recipient' : 'प्राप्तकर्ता'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">
+                            {trackedOrder.receiver_name || (lang === 'en' ? 'Recipient on File' : 'प्राप्तकर्ता')}
+                          </div>
+                          {trackedOrder.receiver_phone_masked && (
+                            <div className="rtc-home-track-detail-sub" style={{ fontWeight: 700, color: '#334155' }}>
+                              {trackedOrder.receiver_phone_masked}
+                            </div>
+                          )}
+                          {trackedOrder.destination_branch_name && (
+                            <div className="rtc-home-track-detail-sub">{trackedOrder.destination_branch_name}</div>
+                          )}
+                        </div>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <Building size={13} color={siteConfig.primary_color} />
+                            <span>{lang === 'en' ? 'Sender' : 'पठाउने व्यक्ति / बिक्रेता'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">
+                            {trackedOrder.sender_name_masked ||
+                              (lang === 'en' ? 'RTC Registered Merchant' : 'दर्ता भएको बिक्रेता')}
+                          </div>
+                          {trackedOrder.origin_branch_name && (
+                            <div className="rtc-home-track-detail-sub">{trackedOrder.origin_branch_name}</div>
+                          )}
+                        </div>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <Truck size={13} color={siteConfig.primary_color} />
+                            <span>{lang === 'en' ? 'Service Type' : 'सेवा प्रकार'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">{trackedOrder.service_type || 'Express Courier'}</div>
+                          <div className="rtc-home-track-detail-sub">
+                            {trackedOrder.shipment_mode === 'INTERNATIONAL'
+                              ? 'International Air Courier'
+                              : 'Domestic Express Network'}
+                          </div>
+                        </div>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <Clock size={13} color="#16a34a" />
+                            <span>{lang === 'en' ? 'Last Updated' : 'अन्तिम अपडेट'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">
+                            {formatStepDateTime(trackedOrder.updated_at || trackedOrder.created_at) || '—'}
+                          </div>
+                          {trackedOrder.estimated_transit && (
+                            <div className="rtc-home-track-detail-sub">Est. Transit: {trackedOrder.estimated_transit}</div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <User size={13} color="#dc2626" />
+                            <span>{lang === 'en' ? 'Recipient' : 'प्राप्तकर्ता'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">{trackedOrder.receiver_name}</div>
+                          {trackedOrder.receiver_phone_masked && (
+                            <div className="rtc-home-track-detail-sub">{trackedOrder.receiver_phone_masked}</div>
+                          )}
+                        </div>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <Building size={13} color="#dc2626" />
+                            <span>{lang === 'en' ? 'Sender' : 'पठाउने व्यक्ति / बिक्रेता'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">
+                            {(() => {
+                              const raw = trackedOrder.sender_name_masked || trackedOrder.sender_name || '';
+                              const cl = String(raw).trim();
+                              if (!cl) return lang === 'en' ? 'RTC Registered Merchant' : 'दर्ता भएको बिक्रेता';
+                              if (cl.includes('****')) return cl;
+                              if (cl.length <= 2) return cl[0] + '****';
+                              if (cl.length <= 5) return cl.slice(0, 2) + '****' + cl.slice(-1);
+                              if (cl.length < 8) return cl.slice(0, 3) + '****' + cl.slice(-2);
+                              return cl.slice(0, 4) + '****' + cl.slice(-2);
+                            })()}
+                          </div>
+                          {trackedOrder.sender_address || trackedOrder.pickup_address ? (
+                            <div
+                              className="rtc-home-track-detail-sub"
+                              title={trackedOrder.sender_address || trackedOrder.pickup_address}
+                            >
+                              {trackedOrder.sender_address || trackedOrder.pickup_address}
+                            </div>
+                          ) : trackedOrder.origin_branch_name ? (
+                            <div className="rtc-home-track-detail-sub">{trackedOrder.origin_branch_name}</div>
+                          ) : null}
+                        </div>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <Truck size={13} color="#dc2626" />
+                            <span>{lang === 'en' ? 'Delivery Service Types' : 'डेलिभरी सेवा प्रकार'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val">
+                            {trackedOrder.service_type ||
+                              trackedOrder.order_type ||
+                              (lang === 'en' ? 'Door to Door Delivery' : 'घरदैलो डेलिभरी')}
+                          </div>
+                          <div className="rtc-home-track-detail-sub">
+                            {trackedOrder.weight ? `${trackedOrder.weight} kg` : '1.0 kg'}{' '}
+                            {trackedOrder.package_description ? `• ${trackedOrder.package_description}` : '• Standard Express'}
+                          </div>
+                        </div>
+                        <div className="rtc-home-track-detail-box">
+                          <div className="rtc-home-track-detail-lbl">
+                            <Banknote size={13} color="#16a34a" />
+                            <span>{lang === 'en' ? 'COD Amount' : 'COD भुक्तानी रकम'}</span>
+                          </div>
+                          <div className="rtc-home-track-detail-val" style={{ color: '#15803d', fontWeight: 800 }}>
+                            {trackedOrder.cod_amount > 0
+                              ? `Rs. ${Number(trackedOrder.cod_amount).toLocaleString('en-IN')}`
+                              : lang === 'en'
+                              ? 'Prepaid / Rs. 0'
+                              : 'प्रिपेड'}
+                          </div>
+                          <div className="rtc-home-track-detail-sub">
+                            {trackedOrder.cod_amount > 0
+                              ? lang === 'en'
+                                ? 'Pay upon delivery'
+                                : 'सामान पाएपछि बुझाउने'
+                              : lang === 'en'
+                              ? 'No COD payment needed'
+                              : 'भुक्तानी भइसकेको'}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Rider Contact Banner if Out for Delivery */}
+                  {(trackedOrder.status === 'out_for_delivery' || trackedOrder.rider_name) && (
+                    <div className="rtc-home-track-rider-banner">
+                      <div className="rtc-home-track-rider-left">
+                        <div className="rtc-home-track-rider-avatar">
+                          <Truck size={17} color="#dc2626" />
+                        </div>
+                        <div>
+                          <div className="rtc-home-track-rider-title">
+                            {lang === 'en' ? 'Delivery Rider Assigned' : 'डेलिभरी राइडर खटाइएको'}
+                          </div>
+                          <div className="rtc-home-track-rider-name">
+                            {trackedOrder.rider_name || 'RTC Field Courier Rider'}
+                            {trackedOrder.rider_phone_masked ? ` (${trackedOrder.rider_phone_masked})` : ''}
                           </div>
                         </div>
                       </div>
-                    ))}
+                      {trackedOrder.rider_phone_masked && (
+                        <div className="rtc-home-track-rider-call-tag">
+                          <Phone size={13} />
+                          <span>{lang === 'en' ? 'On The Way' : 'बाटोमा हुनुहुन्छ'}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Detailed Activity Timeline */}
+                  <div className="rtc-home-track-timeline-card">
+                    <div className="rtc-home-track-timeline-head">
+                      <Clock size={15} color="#dc2626" />
+                      <span>{lang === 'en' ? 'Real-Time Activity Scan Log' : 'प्रत्यक्ष गतिविधि विवरण'}</span>
+                    </div>
+                    <div className="rtc-home-track-timeline-list">
+                      {[...(trackedOrder.tracking_events || [])]
+                        .sort((a, b) => {
+                          const da = parseEventDate(a?.at || a?.timestamp || a?.time);
+                          const db = parseEventDate(b?.at || b?.timestamp || b?.time);
+                          if (da && db) return da.getTime() - db.getTime();
+                          return 0;
+                        })
+                        .map((ev, i) => (
+                          <div key={i} className="rtc-home-track-event-item">
+                            <div className="rtc-home-track-event-bullet" />
+                            <div className="rtc-home-track-event-content">
+                              <div className="rtc-home-track-event-row">
+                                <span className="rtc-home-track-event-title">
+                                  {ev.title
+                                    ? `${ev.title}${ev.notes && ev.notes !== ev.title ? ` — ${ev.notes}` : ''}`
+                                    : ev.notes || ev.status}
+                                </span>
+                                {(ev.at || ev.timestamp || ev.time) && (
+                                  <span className="rtc-home-track-event-time">
+                                    {formatStepDateTime(ev.at || ev.timestamp || ev.time) || ev.at}
+                                  </span>
+                                )}
+                              </div>
+                              {ev.location && (
+                                <div className="rtc-home-track-event-loc">
+                                  <MapPin size={11} />
+                                  <span>{ev.location}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+
+                  {/* Bottom Action Buttons */}
+                  <div className="rtc-home-track-footer-actions">
+                    <button
+                      type="button"
+                      className="rtc-home-track-action-btn secondary"
+                      onClick={() => {
+                        setTrackQuery('');
+                        setTrackedOrder(null);
+                        setTrackError('');
+                        setTimeout(() => trackInputRef.current?.focus(), 50);
+                      }}
+                    >
+                      <Search size={14} />
+                      <span>{lang === 'en' ? 'Track Another Order' : 'अर्को अर्डर खोज्नुहोस्'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="rtc-home-track-action-btn primary"
+                      onClick={() => handleCopyShareLink(trackedOrder.tracking_number)}
+                    >
+                      {copiedLink ? <Check size={14} /> : <Share2 size={14} />}
+                      <span>
+                        {copiedLink
+                          ? lang === 'en'
+                            ? 'Link Copied!'
+                            : 'लिंक कपी भयो!'
+                          : lang === 'en'
+                          ? 'Share Tracking Link'
+                          : 'ट्र्याकिङ लिंक सेयर'}
+                      </span>
+                    </button>
                   </div>
                 </div>
               )}
