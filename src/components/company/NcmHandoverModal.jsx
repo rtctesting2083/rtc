@@ -90,23 +90,39 @@ export function NcmHandoverModal({ shipment, onClose, onSuccess }) {
 
   const matchNcmBranch = (branches, candidates) => {
     const list = candidates.map((c) => String(c || '').trim().toLowerCase()).filter(Boolean);
+    // 1. Exact branch name match
     for (const c of list) {
       const exact = branches.find((b) => String(b.branch_name || '').toLowerCase() === c);
       if (exact) return exact;
     }
+    // 2. Branch name appears as a word/phrase inside candidate (e.g. "Tinkune Kathmandu" -> "TINKUNE")
+    for (const c of list) {
+      if (c.length < 3) continue;
+      const tokens = c.split(/[\s,/\-()]+/).filter((t) => t.length >= 3);
+      for (const tok of tokens) {
+        const tokExact = branches.find((b) => String(b.branch_name || '').toLowerCase() === tok);
+        if (tokExact) return tokExact;
+      }
+      const contained = branches.find((b) => {
+        const bn = String(b.branch_name || '').toLowerCase();
+        return bn.length >= 4 && c.includes(bn);
+      });
+      if (contained) return contained;
+    }
+    // 3. Covered areas match for specific locality words (e.g. "Baneshwor" -> "TINKUNE")
+    for (const c of list) {
+      if (c.length < 4) continue;
+      const tokens = c.split(/[\s,/\-()]+/).filter((t) => t.length >= 4);
+      for (const tok of tokens) {
+        const areaMatch = branches.find((b) => String(b.areas_covered || '').toLowerCase().includes(tok));
+        if (areaMatch) return areaMatch;
+      }
+    }
+    // 4. Generic district fallback
     for (const c of list) {
       if (c.length < 3) continue;
       const distMatch = branches.find((b) => String(b.district || '').toLowerCase() === c);
       if (distMatch) return distMatch;
-    }
-    for (const c of list) {
-      if (c.length < 4) continue;
-      const partial = branches.find((b) => {
-        const bn = String(b.branch_name || '').toLowerCase();
-        const ar = String(b.areas_covered || '').toLowerCase();
-        return (bn.length >= 4 && (c.includes(bn) || bn.includes(c))) || ar.includes(c);
-      });
-      if (partial) return partial;
     }
     return null;
   };
@@ -149,9 +165,9 @@ export function NcmHandoverModal({ shipment, onClose, onSuccess }) {
           const destObj =
             shipment?.destination_branch_id && findBranch ? findBranch(shipment.destination_branch_id) : null;
           const toCands = [
+            shipment?.delivery_address || shipment?.receiver_address || '',
             cleanTitle(shipment?.dest_branch_name || destObj?.name),
             destObj?.district || shipment?.dest_branch_district || '',
-            shipment?.delivery_address || shipment?.receiver_address || '',
           ];
           const toMatch = matchNcmBranch(branches, toCands);
           if (toMatch) {
@@ -275,10 +291,12 @@ export function NcmHandoverModal({ shipment, onClose, onSuccess }) {
           onSuccess?.(res.dispatched[0]);
         }, 900);
       } else {
-        setErrorMsg(res?.errors?.[0]?.error || res?.message || 'NCM dispatch failed.');
+        const rawErr = res?.errors?.[0]?.error || res?.message || 'NCM dispatch failed.';
+        setErrorMsg(typeof rawErr === 'string' ? rawErr : JSON.stringify(rawErr));
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Failed to dispatch order to NCM.');
+      const msg = err?.message;
+      setErrorMsg(typeof msg === 'string' && msg !== '[object Object]' ? msg : 'Failed to dispatch order to NCM.');
     } finally {
       setIsSubmitting(false);
     }

@@ -260,6 +260,89 @@ function sanitizeNcmPhone(raw) {
   return digits;
 }
 
+/**
+ * Safely converts any NCM API error response shape (string, array, or nested object
+ * such as {"Message": {}, "Error": {"branch": "Invalid/Empty Branch"}}) into a clean,
+ * human-readable message — never returning "[object Object]".
+ */
+export function formatNcmApiError(parsed, status = 0) {
+  const flatten = (val) => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'string') return val.trim();
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+    if (Array.isArray(val)) {
+      return val.map(flatten).filter(Boolean).join('; ');
+    }
+    if (typeof val === 'object') {
+      const entries = Object.entries(val)
+        .map(([k, v]) => {
+          const text = flatten(v);
+          return text ? `${k}: ${text}` : '';
+        })
+        .filter(Boolean);
+      return entries.join('; ');
+    }
+    return '';
+  };
+
+  if (!parsed) return status ? `NCM API HTTP ${status}` : 'Unknown NCM API error';
+  if (typeof parsed === 'string') return parsed.trim() || (status ? `NCM API HTTP ${status}` : 'Unknown NCM API error');
+
+  const candidates = [
+    parsed.Error,
+    parsed.error,
+    parsed.errors,
+    parsed.detail,
+    parsed.message,
+    parsed.Message,
+    parsed.non_field_errors,
+    parsed.raw,
+  ];
+  for (const c of candidates) {
+    const msg = flatten(c);
+    if (msg) return msg;
+  }
+
+  const whole = flatten(parsed);
+  if (whole) return whole;
+  return status ? `NCM API HTTP ${status}` : 'Unknown NCM API error';
+}
+
+/**
+ * Builds the exact JSON payload required by NCM POST /api/v1/order/create.
+ * Note: NCM expects `fbranch` (origin) and `branch` (destination) — NOT `tbranch`.
+ */
+export function buildNcmCreateOrderPayload(item = {}, { isPrepaid = false, defaultFromBranch = 'BUTWAL', defaultDeliveryType = 'Door2Door' } = {}) {
+  const internalId = String(item.internal_shipment_id || item.shipment_id || '').trim();
+  const refId = String(item.order_reference_id || item.vref_id || item.tracking_number || `RTC-${internalId}`).trim();
+  const orderType = ['delivery_order', 'return_order', 'exchange_order'].includes(item.order_type)
+    ? item.order_type
+    : 'delivery_order';
+  const fromBranch = String(item.from_branch || item.fbranch || defaultFromBranch || 'BUTWAL').trim().toUpperCase();
+  const toBranch = String(item.to_branch || item.branch || item.tbranch || '').trim().toUpperCase();
+  const deliveryType = String(item.delivery_type || defaultDeliveryType || 'Door2Door').trim();
+  const codAmount =
+    isPrepaid || orderType === 'return_order'
+      ? 0
+      : Math.max(0, Number(item.cod_amount ?? item.cod_charge ?? 0));
+  const weight = Math.max(0.1, Number(item.weight || 1));
+
+  return {
+    name: String(item.receiver_name || item.name || 'Customer').trim(),
+    phone: sanitizeNcmPhone(item.receiver_phone || item.phone),
+    phone2: sanitizeNcmPhone(item.receiver_phone2 || item.phone2 || ''),
+    cod_charge: String(codAmount),
+    address: String(item.delivery_address || item.address || toBranch).trim(),
+    fbranch: fromBranch,
+    branch: toBranch,
+    package: String(item.package_description || item.package || 'Parcel').trim(),
+    vref_id: refId,
+    instruction: String(item.instruction || item.client_note || '').trim(),
+    delivery_type: deliveryType,
+    weight: String(weight),
+  };
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // 1. Idempotent D1 Schema Bootstrap
 // ───────────────────────────────────────────────────────────────────────────
@@ -816,9 +899,7 @@ async function callNcmApi(db, {
       parsed = { raw: rawText.slice(0, 2000) };
     }
 
-    const errMsg = !resp.ok
-      ? parsed?.detail || parsed?.error || parsed?.message || parsed?.Error || `NCM API HTTP ${status}`
-      : null;
+    const errMsg = !resp.ok ? formatNcmApiError(parsed, status) : null;
 
     await recordNcmApiLog(db, {
       type: 'OUTBOUND_API',
@@ -1095,7 +1176,10 @@ export async function syncNcmBranches(db) {
     }
   }
 
+  const syncStamp = new Date().toISOString();
   let synced = 0;
+  const statements = [];
+
   for (const item of rawList) {
     let branchName = '';
     let branchCode = '';
@@ -1117,9 +1201,9 @@ export async function syncNcmBranches(db) {
     } else if (item && typeof item === 'object') {
       branchName = String(item.name || item.branch_name || item.branch || '').trim().toUpperCase();
       branchCode = String(item.code || item.branch_code || '').trim();
-      district = String(item.district || '').trim();
-      municipality = String(item.municipality || item.local_level || '').trim();
-      province = String(item.province || item.state || '').trim();
+      district = String(item.district_name || item.district || '').trim();
+      municipality = String(item.municipality || item.local_level || item.address || '').trim();
+      province = String(item.province_name || item.province || item.state || '').trim();
       phone = String(item.phone || item.contact || '').trim();
       areas = Array.isArray(item.areas)
         ? item.areas.join(', ')
@@ -1130,23 +1214,47 @@ export async function syncNcmBranches(db) {
 
     if (!branchName) continue;
 
-    await db.prepare(`
-      INSERT INTO ncm_cached_branches (
-        branch_name, branch_code, district, municipality, province, phone, areas_covered, is_pickup_branch, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))
-      ON CONFLICT(branch_name) DO UPDATE SET
-        branch_code = COALESCE(NULLIF(excluded.branch_code, ''), ncm_cached_branches.branch_code),
-        district = COALESCE(NULLIF(excluded.district, ''), ncm_cached_branches.district),
-        municipality = COALESCE(NULLIF(excluded.municipality, ''), ncm_cached_branches.municipality),
-        province = COALESCE(NULLIF(excluded.province, ''), ncm_cached_branches.province),
-        phone = COALESCE(NULLIF(excluded.phone, ''), ncm_cached_branches.phone),
-        areas_covered = COALESCE(NULLIF(excluded.areas_covered, ''), ncm_cached_branches.areas_covered),
-        updated_at = datetime('now')
-    `).bind(branchName, branchCode, district, municipality, province, phone, areas).run().catch(() => {});
+    statements.push(
+      db.prepare(`
+        INSERT INTO ncm_cached_branches (
+          branch_name, branch_code, district, municipality, province, phone, areas_covered, is_pickup_branch, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+        ON CONFLICT(branch_name) DO UPDATE SET
+          branch_code = COALESCE(NULLIF(excluded.branch_code, ''), ncm_cached_branches.branch_code),
+          district = COALESCE(NULLIF(excluded.district, ''), ncm_cached_branches.district),
+          municipality = COALESCE(NULLIF(excluded.municipality, ''), ncm_cached_branches.municipality),
+          province = COALESCE(NULLIF(excluded.province, ''), ncm_cached_branches.province),
+          phone = COALESCE(NULLIF(excluded.phone, ''), ncm_cached_branches.phone),
+          areas_covered = COALESCE(NULLIF(excluded.areas_covered, ''), ncm_cached_branches.areas_covered),
+          updated_at = excluded.updated_at
+      `).bind(branchName, branchCode, district, municipality, province, phone, areas, syncStamp)
+    );
     synced++;
   }
 
-  const syncedAt = new Date().toISOString();
+  // Execute in fast D1 batches of 100
+  if (typeof db.batch === 'function') {
+    for (let i = 0; i < statements.length; i += 100) {
+      await db.batch(statements.slice(i, i + 100)).catch(() => {});
+    }
+  } else {
+    for (const stmt of statements) {
+      await stmt.run().catch(() => {});
+    }
+  }
+
+  // Purge stale seed/deprecated branches when a full live NCM directory was synced
+  let pruned = 0;
+  if (synced >= 50) {
+    const delRes = await db
+      .prepare('DELETE FROM ncm_cached_branches WHERE updated_at != ?')
+      .bind(syncStamp)
+      .run()
+      .catch(() => null);
+    pruned = Number(delRes?.meta?.changes || 0);
+  }
+
+  const syncedAt = syncStamp;
   await db.prepare(`
     UPDATE integration_ncm_settings SET last_reference_sync_at = ?, updated_at = datetime('now') WHERE company_id = 1
   `).bind(syncedAt).run().catch(() => {});
@@ -1156,13 +1264,14 @@ export async function syncNcmBranches(db) {
     success: true,
     endpointUsed,
     branchesSynced: synced,
+    prunedStaleBranches: pruned,
     totalBranches: Number(totalRow?.cnt || synced),
     syncedAt,
-    message: `Synced ${synced} live branches from NCM (${endpointUsed}) into Cloudflare D1.`,
+    message: `Synced ${synced} live branches from NCM (${endpointUsed}) into Cloudflare D1${pruned ? ` (removed ${pruned} obsolete entries)` : ''}.`,
   };
 }
 
-export async function listNcmBranches(db, { search = '', province = '', limit = 500 } = {}) {
+export async function listNcmBranches(db, { search = '', province = '', limit = 1000 } = {}) {
   await ensureNcmTables(db);
   let q = 'SELECT * FROM ncm_cached_branches WHERE 1=1';
   const params = [];
@@ -1172,10 +1281,10 @@ export async function listNcmBranches(db, { search = '', province = '', limit = 
     params.push(t, t, t, t, t);
   }
   if (province && province !== 'all') {
-    q += ' AND province = ?';
+    q += ' AND UPPER(province) = UPPER(?)';
     params.push(province);
   }
-  q += ` ORDER BY branch_name ASC LIMIT ${Math.min(1000, Math.max(1, Number(limit || 500)))}`;
+  q += ` ORDER BY branch_name ASC LIMIT ${Math.min(2000, Math.max(1, Number(limit || 1000)))}`;
   const { results = [] } = await db.prepare(q).bind(...params).all().catch(() => ({ results: [] }));
   return results;
 }
@@ -1242,7 +1351,7 @@ export async function dispatchOrdersToNcm(db, ordersInput) {
       ? item.order_type
       : 'delivery_order';
     const fromBranch = String(item.from_branch || item.fbranch || 'BUTWAL').trim().toUpperCase();
-    const toBranch = String(item.to_branch || item.tbranch || '').trim().toUpperCase();
+    const toBranch = String(item.to_branch || item.branch || item.tbranch || '').trim().toUpperCase();
     const deliveryType = String(item.delivery_type || 'Door2Door').trim();
 
     if (!internalId || !toBranch) {
@@ -1270,26 +1379,12 @@ export async function dispatchOrdersToNcm(db, ordersInput) {
       senderAccountId: item.sender_account_id,
     });
 
-    const codAmount =
-      cfg.isPrepaid || orderType === 'return_order'
-        ? 0
-        : Math.max(0, Number(item.cod_amount ?? item.cod_charge ?? 0));
-    const weight = Math.max(0.1, Number(item.weight || 1));
-
-    const ncmPayload = {
-      name: String(item.receiver_name || item.name || 'Customer').trim(),
-      phone: sanitizeNcmPhone(item.receiver_phone || item.phone),
-      phone2: sanitizeNcmPhone(item.receiver_phone2 || item.phone2 || ''),
-      cod_charge: String(codAmount),
-      address: String(item.delivery_address || item.address || toBranch).trim(),
-      fbranch: fromBranch,
-      tbranch: toBranch,
-      package: String(item.package_description || item.package || 'Parcel').trim(),
-      vref_id: refId,
-      instruction: String(item.instruction || item.client_note || '').trim(),
-      delivery_type: deliveryType,
-      weight: String(weight),
-    };
+    const ncmPayload = buildNcmCreateOrderPayload(item, {
+      isPrepaid: cfg.isPrepaid,
+      defaultFromBranch: fromBranch,
+      defaultDeliveryType: deliveryType,
+    });
+    const codAmount = Number(ncmPayload.cod_charge || 0);
 
     try {
       let endpoint = '/v1/order/create';
@@ -1326,7 +1421,7 @@ export async function dispatchOrdersToNcm(db, ordersInput) {
       ).trim();
 
       if (!ncmOrderId) {
-        throw new Error(respData.Error || respData.message || 'NCM did not return an order ID.');
+        throw new Error(formatNcmApiError(respData, apiRes.status) || 'NCM did not return an order ID.');
       }
 
       const estCharge = Number(item.estimated_delivery_charge || respData.delivery_charge || 0);

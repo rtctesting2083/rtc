@@ -168,6 +168,36 @@ test('v1.4 Test Ping & Unknown Future Event handling', () => {
   assert.equal(futureEv.isKnownEvent, false);
 });
 
+test('NCM error formatter & create-order payload use official branch field and never produce [object Object]', () => {
+  const errStr = ncm.formatNcmApiError({ Message: {}, Error: { branch: 'Invalid/Empty Branch' } }, 400);
+  assert.equal(errStr, 'branch: Invalid/Empty Branch');
+  assert.ok(!errStr.includes('[object Object]'));
+
+  const multiErr = ncm.formatNcmApiError({ Error: { phone: ['Invalid phone'], fbranch: 'Required' } }, 400);
+  assert.ok(multiErr.includes('phone: Invalid phone'));
+  assert.ok(multiErr.includes('fbranch: Required'));
+
+  const payload = ncm.buildNcmCreateOrderPayload({
+    internal_shipment_id: '53',
+    order_reference_id: 'RTC-20261219-53',
+    from_branch: 'BUTWAL',
+    to_branch: 'TINKUNE',
+    receiver_name: 'Jafar Ali',
+    receiver_phone: '+977-9847060846',
+    delivery_address: 'Tinkune Kathmandu',
+    cod_amount: 1000,
+    weight: 1,
+    package_description: 'Clothing and Apparels',
+    delivery_type: 'Door2Door',
+  });
+  assert.equal(payload.fbranch, 'BUTWAL');
+  assert.equal(payload.branch, 'TINKUNE');
+  assert.equal(payload.tbranch, undefined);
+  assert.equal(payload.phone, '9847060846');
+  assert.equal(payload.cod_charge, '1000');
+  assert.equal(payload.vref_id, 'RTC-20261219-53');
+});
+
 test('Frontend NCM types & status metadata complete', () => {
   assert.ok(NCM_ENVIRONMENTS.STAGING.baseUrl.includes('demo.nepalcanmove.com'));
   assert.ok(NCM_ENVIRONMENTS.PRODUCTION.baseUrl.includes('portal.nepalcanmove.com'));

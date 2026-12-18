@@ -7,6 +7,23 @@
 
 const BASE_URL = '/api/admin/ncm';
 
+function extractErrorMessage(val) {
+  if (!val) return '';
+  if (typeof val === 'string') return val.trim();
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) return val.map(extractErrorMessage).filter(Boolean).join('; ');
+  if (typeof val === 'object') {
+    return Object.entries(val)
+      .map(([k, v]) => {
+        const msg = extractErrorMessage(v);
+        return msg ? `${k}: ${msg}` : '';
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+  return '';
+}
+
 async function fetchJson(endpoint, options = {}) {
   const url = `${BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
   const res = await fetch(url, {
@@ -19,7 +36,13 @@ async function fetchJson(endpoint, options = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const errorMsg = data?.error || data?.detail || data?.message || `HTTP ${res.status}`;
+    const errorMsg =
+      extractErrorMessage(data?.errors?.[0]?.error) ||
+      extractErrorMessage(data?.error) ||
+      extractErrorMessage(data?.Error) ||
+      extractErrorMessage(data?.detail) ||
+      extractErrorMessage(data?.message) ||
+      `HTTP ${res.status}`;
     const err = new Error(errorMsg);
     err.status = res.status;
     err.data = data;
