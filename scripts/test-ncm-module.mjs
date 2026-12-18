@@ -198,6 +198,36 @@ test('NCM error formatter & create-order payload use official branch field and n
   assert.equal(payload.vref_id, 'RTC-20261219-53');
 });
 
+test('NCM live status formatter, Nepal timestamp normalizer & vendor-safe tracking events', () => {
+  assert.equal(ncm.formatNcmStatusLabel('pickup-order-created'), 'Pickup Order Created');
+  assert.equal(ncm.formatNcmStatusLabel('sent_for_delivery'), 'Sent For Delivery');
+  assert.equal(ncm.formatNcmStatusLabel('delivery_completed'), 'Delivered');
+  assert.equal(ncm.normalizeNcmTimestampToNepalISO('2026-12-19 10:15:30'), '2026-12-19T10:15:30+05:45');
+
+  const events = ncm.buildSanitizedNcmEvents(
+    {
+      fromBranch: 'BUTWAL',
+      toBranch: 'TINKUNE',
+      trackingHistory: [
+        { status: 'Sent for Delivery', createdAt: '2026-12-19 11:00:00', hubName: 'TINKUNE', actionRemarks: 'NCM rider assigned' },
+        { status: 'Pickup Order Created', createdAt: '2026-12-19 09:00:00', hubName: 'BUTWAL', actionRemarks: 'Ready at hub' },
+      ],
+    },
+    'sent-for-delivery',
+    '2026-12-19 11:00:00',
+    [{ status: 'pending', notes: 'Order created via Vendor portal.', at: '2026-12-19T08:00:00+05:45' }]
+  );
+
+  assert.equal(events.length, 3);
+  assert.equal(events[0].status, 'pending');
+  assert.equal(events[1].title, 'Pickup Order Created');
+  assert.equal(events[1].source, 'carrier_tracking');
+  assert.equal(events[2].title, 'Sent For Delivery');
+  assert.equal(events[2].status, 'out_for_delivery');
+  assert.equal(events[2].location, 'TINKUNE');
+  assert.ok(!/ncm/i.test(events[2].notes), 'Sanitized notes must not contain raw 3PL name');
+});
+
 test('Frontend NCM types & status metadata complete', () => {
   assert.ok(NCM_ENVIRONMENTS.STAGING.baseUrl.includes('demo.nepalcanmove.com'));
   assert.ok(NCM_ENVIRONMENTS.PRODUCTION.baseUrl.includes('portal.nepalcanmove.com'));

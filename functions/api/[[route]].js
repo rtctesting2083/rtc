@@ -8732,7 +8732,7 @@ export async function onRequest(context) {
 
       // GET /api/comments
       if (method === 'GET') {
-        // Sync live Upaya comments if this order was dispatched to Upaya 3PL
+        // Sync live Upaya & NCM comments if this order was dispatched to a 3PL
         if (trackingNumber || shipmentId) {
           try {
             const upaya = await import('./upayaService.js');
@@ -8743,6 +8743,16 @@ export async function onRequest(context) {
             });
           } catch (upayaErr) {
             console.warn('Upaya comment sync skipped on GET /api/comments:', upayaErr.message);
+          }
+          try {
+            const ncmSvc = await import('./ncmService.js');
+            await ncmSvc.getSyncedNcmCommentsForOrder(db, {
+              trackingNumber: trackingNumber || '',
+              shipmentId: shipmentId || null,
+              refreshLive: true,
+            });
+          } catch (ncmErr) {
+            console.warn('NCM comment sync skipped on GET /api/comments:', ncmErr.message);
           }
         }
 
@@ -8830,7 +8840,7 @@ export async function onRequest(context) {
           } catch (e) {}
         }
 
-        // Also forward comment to Upaya operations if this order is dispatched to Upaya & active
+        // Also forward comment to Upaya or NCM operations if this order is dispatched & active
         try {
           const upaya = await import('./upayaService.js');
           await upaya.forwardCommentToUpayaIfLinked(db, {
@@ -8840,6 +8850,18 @@ export async function onRequest(context) {
           });
         } catch (upayaErr) {
           console.warn('Upaya comment forward skipped:', upayaErr.message);
+        }
+        try {
+          const ncmSvc = await import('./ncmService.js');
+          await ncmSvc.forwardCommentToNcmIfLinked(db, {
+            trackingNumber: tNumber,
+            shipmentId: sId,
+            comment: commentText,
+            authorName,
+            authorType,
+          });
+        } catch (ncmErr) {
+          console.warn('NCM comment forward skipped:', ncmErr.message);
         }
 
         return jsonResponse({
@@ -10188,20 +10210,31 @@ export async function onRequest(context) {
             };
           });
 
+          let enrichedList = formatted;
           try {
             const upaya = await import('./upayaService.js');
-            const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
+            enrichedList = await upaya.enrichOrdersWithUpayaTracking(db, enrichedList, {
               isSingleLookup: Boolean(trackingNumber),
               stripThirdParty: false,
               waitUntil,
               forceLive: url.searchParams.get('refresh_live') === '1',
             });
-            return jsonResponse(enriched);
           } catch (upayaErr) {
             console.warn('Shipments Upaya enrichment skipped:', upayaErr.message);
           }
+          try {
+            const ncmSvc = await import('./ncmService.js');
+            enrichedList = await ncmSvc.enrichOrdersWithNcmTracking(db, enrichedList, {
+              isSingleLookup: Boolean(trackingNumber),
+              stripThirdParty: false,
+              waitUntil,
+              forceLive: url.searchParams.get('refresh_live') === '1',
+            });
+          } catch (ncmErr) {
+            console.warn('Shipments NCM enrichment skipped:', ncmErr.message);
+          }
 
-          return jsonResponse(formatted);
+          return jsonResponse(enrichedList);
         }
 
         // POST /api/shipments (Create shipment)
@@ -11467,18 +11500,30 @@ export async function onRequest(context) {
               third_party_courier_name: null,
               third_party_order_id: null,
             });
+            let enrichedSingle = baseSingle;
             try {
               const upaya = await import('./upayaService.js');
-              const [enrichedSingle] = await upaya.enrichOrdersWithUpayaTracking(db, [baseSingle], {
+              const [uSingle] = await upaya.enrichOrdersWithUpayaTracking(db, [enrichedSingle], {
+                isSingleLookup: true,
+                stripThirdParty: false,
+                sourceTable: 'vendor_order',
+              });
+              if (uSingle) enrichedSingle = uSingle;
+            } catch (upayaErr) {
+              console.warn('Vendor order single Upaya enrichment skipped:', upayaErr.message);
+            }
+            try {
+              const ncmSvc = await import('./ncmService.js');
+              const [nSingle] = await ncmSvc.enrichOrdersWithNcmTracking(db, [enrichedSingle], {
                 isSingleLookup: true,
                 stripThirdParty: true,
                 sourceTable: 'vendor_order',
               });
-              return jsonResponse(strip3plSingle(enrichedSingle || baseSingle));
-            } catch (upayaErr) {
-              console.warn('Vendor order single Upaya enrichment skipped:', upayaErr.message);
+              if (nSingle) enrichedSingle = nSingle;
+            } catch (ncmErr) {
+              console.warn('Vendor order single NCM enrichment skipped:', ncmErr.message);
             }
-            return jsonResponse(strip3plSingle(baseSingle));
+            return jsonResponse(strip3plSingle(enrichedSingle));
           }
 
           let query = 'SELECT * FROM vendor_order WHERE company_id = ?';
@@ -11566,21 +11611,33 @@ export async function onRequest(context) {
             third_party_order_id: null,
           });
 
+          let enrichedVendorList = formatted;
           try {
             const upaya = await import('./upayaService.js');
-            const enriched = await upaya.enrichOrdersWithUpayaTracking(db, formatted, {
+            enrichedVendorList = await upaya.enrichOrdersWithUpayaTracking(db, enrichedVendorList, {
+              isSingleLookup: Boolean(trackingNumber),
+              stripThirdParty: false,
+              sourceTable: fromShipmentsFallback ? 'shipments' : 'vendor_order',
+              waitUntil,
+              forceLive: url.searchParams.get('refresh_live') === '1',
+            });
+          } catch (upayaErr) {
+            console.warn('Vendor orders Upaya enrichment skipped:', upayaErr.message);
+          }
+          try {
+            const ncmSvc = await import('./ncmService.js');
+            enrichedVendorList = await ncmSvc.enrichOrdersWithNcmTracking(db, enrichedVendorList, {
               isSingleLookup: Boolean(trackingNumber),
               stripThirdParty: true,
               sourceTable: fromShipmentsFallback ? 'shipments' : 'vendor_order',
               waitUntil,
               forceLive: url.searchParams.get('refresh_live') === '1',
             });
-            return jsonResponse(enriched.map(strip3plRow));
-          } catch (upayaErr) {
-            console.warn('Vendor orders Upaya enrichment skipped:', upayaErr.message);
+          } catch (ncmErr) {
+            console.warn('Vendor orders NCM enrichment skipped:', ncmErr.message);
           }
 
-          return jsonResponse(formatted.map(strip3plRow));
+          return jsonResponse(enrichedVendorList.map(strip3plRow));
         }
 
         // POST /api/vendor-orders
@@ -14761,20 +14818,22 @@ export async function onRequest(context) {
                   commentText, commentType, commentFollowup, display
                 ).run().catch(() => {});
 
-                // Mirror inbound NCM comment into shipment order_comments for unified visibility
-                if (matchedShip?.id && matchedShip?.tracking_number) {
-                  const authorLabel = commentType === 'Action' ? 'NCM Office (Action Required)' : 'NCM Courier / Ops';
-                  await db.prepare(`
-                    INSERT INTO order_comments (
-                      company_id, shipment_id, tracking_number, author_type, author_name, comment, created_at
-                    ) VALUES (?, ?, ?, 'branch', ?, ?, datetime('now'))
-                  `).bind(
-                    matchedShip.company_id || companyId,
-                    matchedShip.id,
-                    matchedShip.tracking_number,
-                    authorLabel,
-                    commentText
-                  ).run().catch(() => {});
+                // Mirror inbound NCM comment into unified order_comments idempotently (Admin, Branch & Vendor visibility)
+                if (extOrderId) {
+                  const authorLabel = commentType === 'Action' ? 'Delivery Hub (Action Required)' : 'Delivery Hub Operations';
+                  await ncmSvc.syncNcmCommentsToOrderComments(
+                    db,
+                    extOrderId,
+                    [
+                      {
+                        comment: commentText,
+                        userName: authorLabel,
+                        isClient: false,
+                        commentedAt: parsed.timestamp || new Date().toISOString(),
+                      },
+                    ],
+                    matchedShip?.tracking_number || null
+                  );
                 }
               }
 

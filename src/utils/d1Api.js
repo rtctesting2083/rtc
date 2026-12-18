@@ -2279,6 +2279,7 @@ export const d1Api = {
       if (vendorId) params.append('vendor_id', String(vendorId));
       if (filters.status && filters.status !== 'all') params.append('status', filters.status);
       if (filters.tracking_number) params.append('tracking_number', filters.tracking_number);
+      if (filters.refresh_live) params.append('refresh_live', '1');
       const res = await fetch(`/api/vendor-orders?${params.toString()}`);
       if (!res.ok) return [];
       const contentType = res.headers.get('content-type') || '';

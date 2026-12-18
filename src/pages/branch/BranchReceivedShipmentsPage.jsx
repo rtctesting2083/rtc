@@ -5,6 +5,7 @@ import { useModal } from '../../context/ModalContext';
 import { StatStrip } from '../../components/common/StatStrip';
 import { StatusPill } from '../../components/common/StatusPill';
 import { ShipmentDetailModal } from '../../components/common/ShipmentDetailModal';
+import { OrderCommentsModal } from '../../components/common/OrderCommentsSection';
 import { AssignRiderModal } from '../../components/company/AssignRiderModal';
 import { ForwardShipmentModal } from '../../components/company/ForwardShipmentModal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
@@ -157,6 +158,14 @@ export function BranchReceivedShipmentsPage() {
       <ShipmentDetailModal shipment={shipment} onClose={closeModal} />,
       'xxwide',
       { hideHeader: true }
+    );
+  };
+
+  const handleOpenComments = (shipment) => {
+    openModal(
+      `Order Comments (D1) — ${shipment.tracking_number}`,
+      <OrderCommentsModal order={shipment} onClose={closeModal} />,
+      'wide'
     );
   };
 
@@ -815,6 +824,16 @@ export function BranchReceivedShipmentsPage() {
                         type="button"
                         className="btn-secondary"
                         style={{ fontSize: '11.5px', padding: '4px 9px' }}
+                        onClick={() => handleOpenComments(s)}
+                        title="View & Add Order Comments (D1 & Live Carrier Sync)"
+                      >
+                        💬 Comment
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ fontSize: '11.5px', padding: '4px 9px' }}
                         onClick={() => handleOpenDetail(s)}
                       >
                         Details
@@ -966,6 +985,15 @@ export function BranchReceivedShipmentsPage() {
                       ✓ Counter Pickup
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => handleOpenComments(s)}
+                    style={{ minHeight: '38px', fontSize: '12px' }}
+                  >
+                    💬 Comment
+                  </button>
 
                   <button
                     type="button"

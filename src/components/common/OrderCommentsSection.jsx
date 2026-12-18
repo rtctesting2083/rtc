@@ -415,12 +415,14 @@ export function OrderCommentsSection({
             comments.map((c) => {
               const rType = (c.author_type || 'staff').toLowerCase();
               const isExternalUpaya = c.external_source === 'upaya';
-              const isExternalOps = isExternalUpaya && rType !== 'admin' && rType !== 'vendor';
+              const isExternalNcm = c.external_source === 'ncm';
+              const isExternalCarrier = isExternalUpaya || isExternalNcm;
+              const isExternalOps = isExternalCarrier && rType !== 'admin' && rType !== 'vendor';
               const rawAuthor = c.author_name || 'Staff';
               const displayAuthor =
                 isVendorSession && isExternalOps
                   ? 'Hub Operations'
-                  : isVendorSession && /upaya|3pl/i.test(rawAuthor)
+                  : isVendorSession && /upaya|\bncm\b|nepal\s*can|3pl/i.test(rawAuthor)
                   ? 'Hub Operations'
                   : rawAuthor;
               const initialLetter = displayAuthor.trim().charAt(0).toUpperCase() || 'H';
@@ -718,10 +720,12 @@ export function OrderCommentsSection({
             const rType = (c.author_type || 'admin').toLowerCase();
             const rCfg = ROLE_CONFIG[rType] || ROLE_CONFIG.admin;
             const isExternalUpaya = c.external_source === 'upaya';
-            const isExternalOps = isExternalUpaya && rType !== 'admin' && rType !== 'vendor';
+            const isExternalNcm = c.external_source === 'ncm';
+            const isExternalCarrier = isExternalUpaya || isExternalNcm;
+            const isExternalOps = isExternalCarrier && rType !== 'admin' && rType !== 'vendor';
             const rawAuthor = c.author_name || rCfg.label;
             const displayAuthor =
-              isVendorSession && (isExternalOps || /upaya|3pl/i.test(rawAuthor))
+              isVendorSession && (isExternalOps || /upaya|\bncm\b|nepal\s*can|3pl/i.test(rawAuthor))
                 ? 'Hub Operations'
                 : rawAuthor;
             const isMe = !isExternalOps && rType === detectedType;
@@ -779,7 +783,11 @@ export function OrderCommentsSection({
                       border: `1px solid ${rCfg.bubbleBorder}`,
                     }}
                   >
-                    {!isVendorSession && isExternalUpaya ? 'Upaya Ops' : rCfg.label}
+                    {!isVendorSession && isExternalUpaya
+                      ? 'Upaya Ops'
+                      : !isVendorSession && isExternalNcm
+                      ? 'NCM Ops'
+                      : rCfg.label}
                   </span>
                 </div>
 
@@ -1077,8 +1085,13 @@ export function OrderCommentsModal({ order, onClose }) {
                 fontSize: '11px',
               }}
             >
-              {order.status_label || order.status || 'Pending'}
+              {order.live_tracking_status || order.status_label || order.status || 'Pending'}
             </span>
+            {order.live_tracking_hub && (
+              <span style={{ marginLeft: '6px', fontSize: '11px', color: '#475569', fontWeight: 600 }}>
+                @ {order.live_tracking_hub}
+              </span>
+            )}
           </div>
         </div>
       </div>

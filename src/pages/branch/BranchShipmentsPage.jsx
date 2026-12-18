@@ -524,7 +524,7 @@ export function BranchShipmentsPage() {
             type="button"
             onClick={() => {
               loadPickupRequests();
-              if (refreshData) refreshData();
+              if (refreshData) refreshData({ forceLive: true });
             }}
             style={{
               padding: '7px 14px',

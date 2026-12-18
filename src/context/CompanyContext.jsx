@@ -2974,13 +2974,14 @@ export function CompanyProvider({ children }) {
     return await d1Api.permanentDeleteTrashRecord(entity, backupId, companyId);
   };
 
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (opts = {}) => {
     if (!companyId) return;
     try {
+      const shipFilters = opts && opts.forceLive ? { refresh_live: true } : {};
       const [remoteRiders, remoteBranches, remoteShipments] = await Promise.all([
         d1Api.getRiders(companyId).catch(() => []),
         d1Api.getBranches(companyId).catch(() => []),
-        d1Api.getShipments(companyId).catch(() => []),
+        d1Api.getShipments(companyId, shipFilters).catch(() => []),
       ]);
 
       setData((prev) => {

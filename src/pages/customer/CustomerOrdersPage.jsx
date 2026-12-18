@@ -454,19 +454,19 @@ export function CustomerOrdersPage() {
   }, [searchParams, handleOpenCreateOrder, setSearchParams]);
 
   // Robust loader for vendor orders from Cloudflare D1
-  const fetchOrders = React.useCallback(async (targetCustId) => {
+  const fetchOrders = React.useCallback(async (targetCustId, { forceLive = false } = {}) => {
     const custId = targetCustId || effectiveCustId;
     if (!custId) return;
 
     setLoading(true);
     const safetyTimer = setTimeout(() => {
       setLoading(false);
-    }, 4000);
+    }, forceLive ? 8000 : 4000);
 
     try {
       const [voList, sList] = await Promise.all([
-        d1Api.getVendorOrders(custId, company?.id || 1).catch(() => []),
-        d1Api.getShipments(company?.id || 1, { customer_id: custId }).catch(() => []),
+        d1Api.getVendorOrders(custId, company?.id || 1, forceLive ? { refresh_live: true } : {}).catch(() => []),
+        d1Api.getShipments(company?.id || 1, { customer_id: custId, ...(forceLive ? { refresh_live: true } : {}) }).catch(() => []),
       ]);
 
       if (typeof loadVendorOrders === 'function') {
@@ -526,11 +526,11 @@ export function CustomerOrdersPage() {
     fetchOrders(custId);
   }, [effectiveCustId, fetchOrders]);
 
-  // Manual reload from Cloudflare D1
+  // Manual reload from Cloudflare D1 (forces live NCM/Upaya tracking sync)
   const handleRefreshOrders = async () => {
     const custId = effectiveCustId;
     if (custId) {
-      await fetchOrders(custId);
+      await fetchOrders(custId, { forceLive: true });
     }
   };
 

@@ -206,18 +206,19 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
 
   // Fetch live events directly from Cloudflare D1 (including live carrier tracking if dispatched)
   // Admin/Branch/Rider portals query authoritative /api/shipments first; Vendor portal queries sanitized /api/vendor-orders first.
-  const fetchLiveTrackingFromD1 = async () => {
+  const fetchLiveTrackingFromD1 = async (forceRefresh = false) => {
     if (!shipment?.tracking_number) return;
     setIsRefreshingTracking(true);
     try {
       const cid = company?.id || 1;
       const encodedTrk = encodeURIComponent(shipment.tracking_number);
+      const refreshQs = forceRefresh ? '&refresh_live=1' : '';
       const primaryUrl = isVendorPortal
-        ? `/api/vendor-orders?company_id=${cid}&tracking_number=${encodedTrk}`
-        : `/api/shipments?company_id=${cid}&tracking_number=${encodedTrk}`;
+        ? `/api/vendor-orders?company_id=${cid}&tracking_number=${encodedTrk}${refreshQs}`
+        : `/api/shipments?company_id=${cid}&tracking_number=${encodedTrk}${refreshQs}`;
       const fallbackUrl = isVendorPortal
-        ? `/api/shipments?company_id=${cid}&tracking_number=${encodedTrk}`
-        : `/api/vendor-orders?company_id=${cid}&tracking_number=${encodedTrk}`;
+        ? `/api/shipments?company_id=${cid}&tracking_number=${encodedTrk}${refreshQs}`
+        : `/api/vendor-orders?company_id=${cid}&tracking_number=${encodedTrk}${refreshQs}`;
 
       let fresh = null;
       const res = await fetch(primaryUrl);
@@ -1214,7 +1215,7 @@ export function ShipmentDetailModal({ shipment, onClose, onEditOrder, isAdmin = 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <button
                     type="button"
-                    onClick={fetchLiveTrackingFromD1}
+                    onClick={() => fetchLiveTrackingFromD1(true)}
                     disabled={isRefreshingTracking}
                     title="Refresh live tracking status"
                     style={{

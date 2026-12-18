@@ -1530,8 +1530,751 @@ export async function dispatchOrdersToNcm(db, ordersInput) {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// 8. Live Tracking, Comments, Return, Unlink & 48h Stale Reconciliation
+// 8. Live Tracking, Comments, Core Sync, Enrichment, Return & Reconciliation
 // ───────────────────────────────────────────────────────────────────────────
+
+const NCM_STATUS_LABELS = {
+  'pickup-order-created': 'Pickup Order Created',
+  'pickup-completed': 'Pickup Completed',
+  'dispatched': 'Dispatched (In Transit)',
+  'arrived-at-destination': 'Arrived At Destination Hub',
+  'sent-for-delivery': 'Sent For Delivery',
+  'returned-to-warehouse': 'Returned To Warehouse',
+  'delivered': 'Delivered',
+  'marked-for-rtv': 'Marked For Return',
+  'send-to-vendor': 'Returning To Vendor',
+  'returned-to-vendor': 'Returned To Vendor',
+  'rtv-delivered': 'RTV Delivered',
+  'cancelled': 'Cancelled',
+  'refunded': 'Refund Initiated',
+  'exchange-initiated': 'Exchange Initiated',
+  'on-hold': 'On Hold',
+};
+
+export function formatNcmStatusLabel(rawStatusOrSlug) {
+  const raw = String(rawStatusOrSlug || '').trim();
+  if (!raw) return 'Pickup Order Created';
+  const norm = normalizeNcmStatus(raw);
+  if (NCM_STATUS_LABELS[norm]) return NCM_STATUS_LABELS[norm];
+  return raw
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : ''))
+    .join(' ');
+}
+
+export function normalizeNcmTimestampToNepalISO(raw) {
+  if (!raw) return new Date().toISOString();
+  const str = String(raw).trim();
+  if (!str) return new Date().toISOString();
+
+  // Already ISO with explicit timezone
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(str)) {
+    return str;
+  }
+
+  // "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DDTHH:MM:SS" -> Nepal +05:45
+  const ymd = str.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?$/);
+  if (ymd) {
+    const timePart = ymd[2].length === 5 ? `${ymd[2]}:00` : ymd[2];
+    return `${ymd[1]}T${timePart}+05:45`;
+  }
+
+  // "03-Dec-2026, 10:29:47" or "03 Dec 2026 10:29:47"
+  const dmy = str.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (dmy) {
+    const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+    const mStr = months[dmy[2].toLowerCase()];
+    if (mStr) {
+      const dd = String(dmy[1]).padStart(2, '0');
+      const hh = String(dmy[4]).padStart(2, '0');
+      const mm = String(dmy[5]).padStart(2, '0');
+      const ss = String(dmy[6] || '00').padStart(2, '0');
+      return `${dmy[3]}-${mStr}-${dd}T${hh}:${mm}:${ss}+05:45`;
+    }
+  }
+
+  return str;
+}
+
+function sanitizeNcmRemark(text, fallbackHub = '') {
+  const raw = String(text || '').trim();
+  if (raw && !/\bncm\b|nepal\s*can\s*move|3pl|third[- ]?party|waybill|external/i.test(raw)) {
+    return fallbackHub ? `${fallbackHub} — ${raw}` : raw;
+  }
+  return fallbackHub ? `Processed at ${fallbackHub}` : '';
+}
+
+function sanitizeNcmAuthorName(rawAuthor, isClient = false) {
+  const raw = String(rawAuthor || '').trim();
+  if (isClient) {
+    return raw && !/\bncm\b|nepal\s*can\s*move/i.test(raw) ? raw : 'R.T.C. Operations';
+  }
+  if (!raw || /^(ncm\s*staff|ncm\s*operations|ncm\s*courier.*|ncm)$/i.test(raw)) {
+    return 'Delivery Hub Operations';
+  }
+  return raw.replace(/\bncm\b|nepal\s*can\s*move/gi, 'Hub').replace(/\s+/g, ' ').trim() || 'Delivery Hub Operations';
+}
+
+/**
+ * Build chronological (oldest -> newest) clean tracking events from NCM trackingHistory
+ * so Branch, Vendor, Admin, and Public Tracking all render live checkpoints cleanly.
+ */
+export function buildSanitizedNcmEvents(rawDetails, fallbackStatus = '', fallbackUpdatedAt = '', baseEvents = []) {
+  const history = Array.isArray(rawDetails?.trackingHistory) ? rawDetails.trackingHistory : [];
+
+  const carrierEvents = history
+    .map((item, idx) => {
+      const rawStatus = item.status || item.last_delivery_status || 'Update';
+      const title = formatNcmStatusLabel(rawStatus);
+      const internalStatus = mapNcmStatusToInternal(rawStatus) || 'assigned';
+      const hub = String(item.hubName || item.location || item.branch || rawDetails?.toBranch || rawDetails?.fromBranch || '').trim();
+      const notes = sanitizeNcmRemark(item.actionRemarks || item.remarks || item.description, hub);
+      const isoAt = normalizeNcmTimestampToNepalISO(item.createdAt || item.added_time || fallbackUpdatedAt || new Date().toISOString());
+      const ms = Date.parse(isoAt);
+      return {
+        ev: {
+          status: internalStatus,
+          title,
+          preserve_title: true,
+          source: 'carrier_tracking',
+          location: hub,
+          notes,
+          at: isoAt,
+        },
+        ms: Number.isFinite(ms) ? ms : null,
+        idx,
+      };
+    })
+    .sort((a, b) => {
+      if (a.ms !== null && b.ms !== null && a.ms !== b.ms) return a.ms - b.ms;
+      // NCM usually returns newest-first -> reverse original order if timestamps equal/missing
+      return b.idx - a.idx;
+    })
+    .map((x) => x.ev);
+
+  if (carrierEvents.length === 0 && (rawDetails?.status || fallbackStatus)) {
+    const rawSt = rawDetails?.status || fallbackStatus;
+    const title = formatNcmStatusLabel(rawSt);
+    const hub = String(rawDetails?.toBranch || rawDetails?.fromBranch || '').trim();
+    carrierEvents.push({
+      status: mapNcmStatusToInternal(rawSt) || 'assigned',
+      title,
+      preserve_title: true,
+      source: 'carrier_tracking',
+      location: hub,
+      notes: hub ? `Updated at ${hub}` : 'Order status updated.',
+      at: normalizeNcmTimestampToNepalISO(rawDetails?.latestUpdateDate || fallbackUpdatedAt || new Date().toISOString()),
+    });
+  }
+
+  const preservedBase = (Array.isArray(baseEvents) ? baseEvents : []).filter((ev) => {
+    if (!ev) return false;
+    if (ev.source === 'carrier_tracking' || ev.partner) return false;
+    const notes = String(ev.notes || '');
+    if (/3pl|third[- ]?party|\bncm\b|nepal\s*can\s*move|external courier|external waybill/i.test(notes)) return false;
+    if (carrierEvents.length > 0) {
+      const st = String(ev.status || '').toLowerCase().trim();
+      return (
+        st === 'pending' ||
+        /order created|shipment booked|order received in system|booked via/i.test(notes)
+      );
+    }
+    return true;
+  });
+
+  return [...preservedBase, ...carrierEvents];
+}
+
+async function ensureOrderCommentsTable(db) {
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS order_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      shipment_id INTEGER,
+      tracking_number TEXT NOT NULL,
+      company_id INTEGER DEFAULT 1,
+      author_type TEXT NOT NULL,
+      author_id INTEGER,
+      author_name TEXT NOT NULL,
+      comment TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      created_at_formatted TEXT,
+      external_source TEXT
+    )
+  `).run().catch(() => {});
+  await db.prepare('ALTER TABLE order_comments ADD COLUMN external_source TEXT').run().catch(() => {});
+}
+
+async function resolveNcmLinkForOrder(db, { trackingNumber = '', shipmentId = null, sourceTable = '' } = {}) {
+  await ensureNcmTables(db);
+  const trk = String(trackingNumber || '').trim();
+  const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+
+  let link = null;
+  if (trk) {
+    link = await db.prepare(`
+      SELECT * FROM ncm_shipment_links
+      WHERE order_reference_id = ? OR order_reference_id = ? OR internal_shipment_id = ?
+      ORDER BY id DESC LIMIT 1
+    `).bind(trk, trkUnderscore, trk).first().catch(() => null);
+  }
+
+  if (!link && shipmentId && sourceTable !== 'vendor_order') {
+    const cand = await db.prepare(`
+      SELECT * FROM ncm_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+    `).bind(String(shipmentId)).first().catch(() => null);
+    if (cand) {
+      const candRef = String(cand.order_reference_id || '').trim().replace(/_/g, '-').toUpperCase();
+      const reqRef = trk.replace(/_/g, '-').toUpperCase();
+      if (!reqRef || !candRef || candRef === reqRef) {
+        link = cand;
+      }
+    }
+  }
+
+  if (!link && trk) {
+    const ship = await db.prepare(`
+      SELECT id, third_party_courier_name, third_party_order_id FROM shipments WHERE tracking_number = ? LIMIT 1
+    `).bind(trk).first().catch(() => null);
+    if (ship?.third_party_order_id && /ncm|nepal\s*can/i.test(String(ship.third_party_courier_name || ''))) {
+      link = await db.prepare(`
+        SELECT * FROM ncm_shipment_links WHERE ncm_order_id = ? ORDER BY id DESC LIMIT 1
+      `).bind(String(ship.third_party_order_id)).first().catch(() => null);
+      if (!link) {
+        // Synthesize lightweight link for manually linked NCM orders
+        link = {
+          internal_shipment_id: String(ship.id),
+          order_reference_id: trk,
+          ncm_order_id: String(ship.third_party_order_id),
+          is_final_status: 0,
+          current_status: 'pickup-order-created',
+        };
+      }
+    }
+    if (!link && ship?.id) {
+      link = await db.prepare(`
+        SELECT * FROM ncm_shipment_links WHERE internal_shipment_id = ? ORDER BY id DESC LIMIT 1
+      `).bind(String(ship.id)).first().catch(() => null);
+    }
+  }
+
+  return link;
+}
+
+/**
+ * Sync NCM live status & sanitized tracking timeline into core D1 tables ('shipments' & 'vendor_order')
+ */
+export async function syncNcmTrackingToCoreTables(db, ncmOrderId, trackingData = {}) {
+  const orderId = String(ncmOrderId || '').trim();
+  if (!orderId) return;
+
+  const normalizedStatus = normalizeNcmStatus(trackingData.normalizedStatus || trackingData.status || '');
+  const internalStatus = mapNcmStatusToInternal(normalizedStatus);
+  const latestUpdate = normalizeNcmTimestampToNepalISO(
+    trackingData.latestUpdateDate ||
+    trackingData.trackingHistory?.[0]?.createdAt ||
+    new Date().toISOString()
+  );
+
+  const link = await db
+    .prepare('SELECT internal_shipment_id, order_reference_id FROM ncm_shipment_links WHERE ncm_order_id = ? LIMIT 1')
+    .bind(orderId)
+    .first()
+    .catch(() => null);
+
+  let shipmentRow = await db
+    .prepare("SELECT id, company_id, tracking_number, status, branch_id, destination_branch_id, delivery_fee, tracking_events_json FROM shipments WHERE third_party_order_id = ? AND UPPER(COALESCE(third_party_courier_name, 'NCM')) LIKE '%NCM%' LIMIT 1")
+    .bind(orderId)
+    .first()
+    .catch(() => null);
+
+  if (!shipmentRow && link?.internal_shipment_id) {
+    shipmentRow = await db
+      .prepare('SELECT id, company_id, tracking_number, status, branch_id, destination_branch_id, delivery_fee, tracking_events_json FROM shipments WHERE id = ? OR tracking_number = ? LIMIT 1')
+      .bind(link.internal_shipment_id, link.internal_shipment_id)
+      .first()
+      .catch(() => null);
+  }
+
+  const refWithDash = link?.order_reference_id ? String(link.order_reference_id).replace(/_/g, '-') : null;
+  const targetTrackingNumber = shipmentRow?.tracking_number || trackingData.refId || refWithDash || link?.order_reference_id || null;
+
+  // 1. Update 'shipments' table
+  if (shipmentRow?.id) {
+    let existingShipEvents = [];
+    if (shipmentRow.tracking_events_json) {
+      try { existingShipEvents = JSON.parse(shipmentRow.tracking_events_json); } catch {}
+    }
+    const mergedShipEvents = buildSanitizedNcmEvents(trackingData, normalizedStatus, latestUpdate, existingShipEvents);
+    const latestMergedEv = mergedShipEvents.length > 0 ? mergedShipEvents[mergedShipEvents.length - 1] : null;
+    const resolvedStatusUpdatedAt = normalizeNcmTimestampToNepalISO(latestMergedEv?.at || latestUpdate);
+    const effectiveStatus = internalStatus || shipmentRow.status || 'assigned';
+    const carrierDeliveredEv = [...mergedShipEvents]
+      .reverse()
+      .find((ev) => String(ev?.status || '').toLowerCase() === 'delivered');
+    const resolvedDeliveredAt = carrierDeliveredEv?.at || resolvedStatusUpdatedAt;
+
+    try {
+      if (effectiveStatus === 'delivered') {
+        await db.prepare(`
+          UPDATE shipments SET
+            status = ?,
+            tracking_events_json = ?,
+            status_updated_at = ?,
+            delivered_at = COALESCE(delivered_at, ?),
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(effectiveStatus, JSON.stringify(mergedShipEvents), resolvedStatusUpdatedAt, resolvedDeliveredAt, shipmentRow.id).run();
+
+        if (String(shipmentRow.status || '').toLowerCase() !== 'delivered' && Number(shipmentRow.delivery_fee || 0) > 0) {
+          try {
+            const bw = await import('./services/BranchWalletLedgerService.js');
+            await bw.recordBranchShipmentDeliveredCommissions(db, {
+              companyId: shipmentRow.company_id || 1,
+              shipmentId: shipmentRow.id,
+              trackingNumber: shipmentRow.tracking_number,
+              originBranchId: shipmentRow.branch_id,
+              destinationBranchId: shipmentRow.destination_branch_id || shipmentRow.branch_id,
+              deliveryFee: Number(shipmentRow.delivery_fee || 0),
+              actor: 'NCM_LIVE_DELIVERED',
+            });
+          } catch {}
+        }
+      } else {
+        await db.prepare(`
+          UPDATE shipments SET
+            status = CASE WHEN status IN ('delivered', 'cancelled') THEN status ELSE ? END,
+            tracking_events_json = ?,
+            status_updated_at = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(effectiveStatus, JSON.stringify(mergedShipEvents), resolvedStatusUpdatedAt, shipmentRow.id).run();
+      }
+    } catch (e) {
+      console.warn('Could not sync NCM tracking into shipments:', e.message);
+    }
+  }
+
+  // 2. Update 'vendor_order' table
+  try {
+    let voRow = null;
+    if (targetTrackingNumber) {
+      voRow = await db
+        .prepare('SELECT id, status, tracking_events_json FROM vendor_order WHERE tracking_number = ? OR third_party_order_id = ? LIMIT 1')
+        .bind(targetTrackingNumber, orderId)
+        .first()
+        .catch(() => null);
+    } else {
+      voRow = await db
+        .prepare('SELECT id, status, tracking_events_json FROM vendor_order WHERE third_party_order_id = ? LIMIT 1')
+        .bind(orderId)
+        .first()
+        .catch(() => null);
+    }
+
+    if (voRow?.id) {
+      let existingVoEvents = [];
+      if (voRow.tracking_events_json) {
+        try { existingVoEvents = JSON.parse(voRow.tracking_events_json); } catch {}
+      }
+      const mergedVoEvents = buildSanitizedNcmEvents(trackingData, normalizedStatus, latestUpdate, existingVoEvents);
+      const effectiveVoStatus = internalStatus || voRow.status || 'assigned';
+      if (effectiveVoStatus === 'delivered') {
+        await db.prepare(`
+          UPDATE vendor_order SET
+            status = ?,
+            tracking_events_json = ?,
+            status_updated_at = ?,
+            delivered_at = COALESCE(delivered_at, datetime('now')),
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(effectiveVoStatus, JSON.stringify(mergedVoEvents), latestUpdate, voRow.id).run();
+      } else {
+        await db.prepare(`
+          UPDATE vendor_order SET
+            status = CASE WHEN status IN ('delivered', 'cancelled') THEN status ELSE ? END,
+            tracking_events_json = ?,
+            status_updated_at = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(effectiveVoStatus, JSON.stringify(mergedVoEvents), latestUpdate, voRow.id).run();
+      }
+    }
+  } catch (e) {
+    console.warn('Could not sync NCM tracking into vendor_order:', e.message);
+  }
+}
+
+/**
+ * Sync NCM comments into unified D1 'order_comments' table idempotently (no duplicates),
+ * making them immediately visible on Admin, Branch, and Vendor order comment views.
+ */
+export async function syncNcmCommentsToOrderComments(db, ncmOrderId, commentsArray = [], fallbackTrackingNumber = null) {
+  const orderId = String(ncmOrderId || '').trim();
+  if (!orderId || !Array.isArray(commentsArray) || commentsArray.length === 0) return;
+
+  try {
+    await ensureOrderCommentsTable(db);
+
+    const link = await db
+      .prepare('SELECT internal_shipment_id, order_reference_id FROM ncm_shipment_links WHERE ncm_order_id = ? LIMIT 1')
+      .bind(orderId)
+      .first()
+      .catch(() => null);
+
+    let shipmentRow = await db
+      .prepare("SELECT id, tracking_number, company_id FROM shipments WHERE third_party_order_id = ? AND UPPER(COALESCE(third_party_courier_name, 'NCM')) LIKE '%NCM%' LIMIT 1")
+      .bind(orderId)
+      .first()
+      .catch(() => null);
+
+    if (!shipmentRow && link?.internal_shipment_id) {
+      shipmentRow = await db
+        .prepare('SELECT id, tracking_number, company_id FROM shipments WHERE id = ? OR tracking_number = ? LIMIT 1')
+        .bind(link.internal_shipment_id, link.internal_shipment_id)
+        .first()
+        .catch(() => null);
+    }
+
+    const refWithDash = link?.order_reference_id ? String(link.order_reference_id).replace(/_/g, '-') : null;
+    const targetTrackingNumber =
+      shipmentRow?.tracking_number || fallbackTrackingNumber || refWithDash || link?.order_reference_id || null;
+    const targetShipmentId =
+      shipmentRow?.id ||
+      (link?.internal_shipment_id && /^\d+$/.test(String(link.internal_shipment_id)) ? Number(link.internal_shipment_id) : null);
+    const companyId = shipmentRow?.company_id || 1;
+
+    if (!targetTrackingNumber) return;
+
+    const { results: existingRows = [] } = await db
+      .prepare('SELECT comment FROM order_comments WHERE tracking_number = ?')
+      .bind(targetTrackingNumber)
+      .all()
+      .catch(() => ({ results: [] }));
+
+    const existingTexts = new Set(
+      existingRows.map((r) => String(r.comment || '').trim().toLowerCase())
+    );
+
+    let latestCommentText = null;
+    for (const c of commentsArray) {
+      const commentText = String(c?.comment || c?.comments || c?.comment_text || c?.text || '').trim();
+      if (!commentText) continue;
+
+      const normKey = commentText.toLowerCase();
+      if (existingTexts.has(normKey)) continue;
+      existingTexts.add(normKey);
+
+      const isClient = Boolean(c?.isClient);
+      const authorType = isClient ? 'admin' : 'branch';
+      const authorName = sanitizeNcmAuthorName(c?.userName || c?.addedBy || c?.added_by || '', isClient);
+      const createdAtRaw = c?.commentedAt || c?.added_time || c?.created_at || null;
+      const isoCreatedAt = createdAtRaw ? normalizeNcmTimestampToNepalISO(createdAtRaw) : null;
+
+      await db.prepare(`
+        INSERT INTO order_comments (
+          shipment_id, tracking_number, company_id,
+          author_type, author_id, author_name,
+          comment, created_at, created_at_formatted, external_source
+        ) VALUES (?, ?, ?, ?, NULL, ?, ?, COALESCE(?, datetime('now')), ?, 'ncm')
+      `).bind(
+        targetShipmentId,
+        targetTrackingNumber,
+        companyId,
+        authorType,
+        authorName,
+        commentText,
+        isoCreatedAt,
+        createdAtRaw || new Date().toISOString()
+      ).run().catch(() => {});
+
+      latestCommentText = commentText;
+    }
+
+    if (latestCommentText) {
+      await db.prepare(`
+        UPDATE vendor_order SET notes = ?, updated_at = datetime('now') WHERE tracking_number = ?
+      `).bind(latestCommentText, targetTrackingNumber).run().catch(() => {});
+      await db.prepare(`
+        UPDATE shipments SET notes = ?, updated_at = datetime('now') WHERE tracking_number = ?
+      `).bind(latestCommentText, targetTrackingNumber).run().catch(() => {});
+    }
+  } catch (err) {
+    console.warn('syncNcmCommentsToOrderComments warning:', err.message);
+  }
+}
+
+/**
+ * Pull live NCM comments for an order when opening Order Comments on Admin, Branch, or Vendor portal
+ */
+export async function getSyncedNcmCommentsForOrder(db, { trackingNumber = '', shipmentId = null, refreshLive = true } = {}) {
+  try {
+    const link = await resolveNcmLinkForOrder(db, { trackingNumber, shipmentId });
+    if (!link || !link.ncm_order_id) return null;
+
+    let fetchedLive = false;
+    if (refreshLive) {
+      try {
+        await trackNcmOrder(db, link.ncm_order_id);
+        fetchedLive = true;
+      } catch (e) {
+        console.warn('Live NCM comment sync fell back to cached D1 data:', e.message);
+      }
+    }
+
+    if (!fetchedLive) {
+      // Fallback 1: cached comments from raw_details_json
+      if (link.raw_details_json) {
+        try {
+          const parsed = JSON.parse(link.raw_details_json);
+          if (Array.isArray(parsed?.comments) && parsed.comments.length > 0) {
+            await syncNcmCommentsToOrderComments(db, link.ncm_order_id, parsed.comments, trackingNumber);
+          }
+        } catch {}
+      }
+      // Fallback 2: webhook-ingested comments from shipment_external_comments
+      const { results: extComments = [] } = await db.prepare(`
+        SELECT comment_text, comment_type, display, created_at
+        FROM shipment_external_comments
+        WHERE partner_name = 'NCM' AND external_order_id = ?
+        ORDER BY id ASC
+      `).bind(String(link.ncm_order_id)).all().catch(() => ({ results: [] }));
+      if (extComments.length > 0) {
+        await syncNcmCommentsToOrderComments(
+          db,
+          link.ncm_order_id,
+          extComments.map((c) => ({
+            comment: c.comment_text,
+            userName: c.comment_type === 'Action' ? 'Delivery Hub (Action Required)' : 'Delivery Hub Operations',
+            isClient: c.display === 'Outbound',
+            commentedAt: c.created_at,
+          })),
+          trackingNumber
+        );
+      }
+    }
+
+    return { ncmOrderId: link.ncm_order_id, synced: true };
+  } catch (err) {
+    console.warn('getSyncedNcmCommentsForOrder warning:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Forward a comment posted from Admin, Branch, or Vendor portal to NCM if order is linked & active
+ */
+export async function forwardCommentToNcmIfLinked(db, { trackingNumber = '', shipmentId = null, comment = '', authorName = '', authorType = '' } = {}) {
+  const text = String(comment || '').trim();
+  if (!text) return null;
+  try {
+    const link = await resolveNcmLinkForOrder(db, { trackingNumber, shipmentId });
+    if (!link?.ncm_order_id || link.is_final_status) return null;
+
+    const prefix = authorType === 'vendor' && authorName
+      ? `[Vendor: ${authorName}] `
+      : authorType === 'branch' && authorName
+      ? `[Branch: ${authorName}] `
+      : '';
+    return await addNcmOrderComment(db, link.ncm_order_id, `${prefix}${text}`, { skipLocalSync: true });
+  } catch (err) {
+    console.warn('Forwarding comment to NCM skipped:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Batch-enrich a list of shipments or vendor_order rows with live NCM tracking status, hub & sanitized timeline.
+ * Mirrors Upaya's enrichOrdersWithUpayaTracking so Branch, Vendor, and Admin portals display live NCM status automatically.
+ */
+export async function enrichOrdersWithNcmTracking(
+  db,
+  rows = [],
+  { isSingleLookup = false, stripThirdParty = false, waitUntil = null, forceLive = false, sourceTable = 'shipments' } = {}
+) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  const sanitizeOutput = (r) =>
+    stripThirdParty ? { ...r, third_party_courier_name: null, third_party_order_id: null } : r;
+
+  try {
+    await ensureNcmTables(db);
+    const { results: links = [] } = await db
+      .prepare(`
+        SELECT id, internal_shipment_id, order_reference_id, ncm_order_id,
+               from_branch, to_branch, current_status, is_final_status,
+               raw_details_json, last_synced_at
+        FROM ncm_shipment_links
+        ORDER BY id DESC
+        LIMIT 500
+      `)
+      .all()
+      .catch(() => ({ results: [] }));
+
+    if (!links || links.length === 0) return rows.map(sanitizeOutput);
+
+    const normalizeRefKey = (val) =>
+      String(val || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .toUpperCase();
+
+    const byRef = new Map();
+    const byShipId = new Map();
+    const byNcmOrderId = new Map();
+
+    for (const l of links) {
+      if (l.order_reference_id) {
+        const ref = String(l.order_reference_id).trim();
+        byRef.set(ref, l);
+        byRef.set(ref.replace(/_/g, '-'), l);
+        byRef.set(ref.replace(/[^a-zA-Z0-9_ ]/g, '_'), l);
+        const normKey = normalizeRefKey(ref);
+        if (normKey) byRef.set(normKey, l);
+      }
+      if (l.internal_shipment_id) {
+        byShipId.set(String(l.internal_shipment_id).trim(), l);
+      }
+      if (l.ncm_order_id) {
+        byNcmOrderId.set(String(l.ncm_order_id).trim(), l);
+      }
+    }
+
+    const matchedPairs = rows.map((row) => {
+      const trk = String(row.tracking_number || '').trim();
+      const trkUnderscore = trk.replace(/[^a-zA-Z0-9_ ]/g, '_');
+      const trkNorm = normalizeRefKey(trk);
+      const isNcmRow = !row.third_party_courier_name || /ncm|nepal\s*can/i.test(String(row.third_party_courier_name));
+      const byWaybill = isNcmRow && row.third_party_order_id ? byNcmOrderId.get(String(row.third_party_order_id).trim()) : null;
+      const byReference = trk
+        ? (byRef.get(trk) || byRef.get(trkUnderscore) || (trkNorm ? byRef.get(trkNorm) : null) || byShipId.get(trk))
+        : null;
+
+      let link = byWaybill || byReference || null;
+
+      if (!link && sourceTable === 'shipments' && row.id) {
+        const candidateById = byShipId.get(String(row.id));
+        if (candidateById) {
+          const candRefNorm = normalizeRefKey(candidateById.order_reference_id);
+          if (!trkNorm || !candRefNorm || candRefNorm === trkNorm) {
+            link = candidateById;
+          }
+        }
+      }
+      return { row, link };
+    });
+
+    const nowMs = Date.now();
+    const toRefresh = [];
+    const seenIds = new Set();
+    for (const { link } of matchedPairs) {
+      if (!link || !link.ncm_order_id || seenIds.has(link.ncm_order_id)) continue;
+      let hasHistory = false;
+      if (link.raw_details_json) {
+        try {
+          const parsed = JSON.parse(link.raw_details_json);
+          hasHistory = Array.isArray(parsed?.trackingHistory) && parsed.trackingHistory.length > 0;
+        } catch {}
+      }
+      const lastSyncMs = link.last_synced_at
+        ? Date.parse(String(link.last_synced_at).replace(' ', 'T') + (String(link.last_synced_at).includes('Z') ? '' : 'Z'))
+        : 0;
+      const staleWindowMs = isSingleLookup || forceLive ? 45 * 1000 : 3 * 60 * 1000;
+      const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || nowMs - lastSyncMs > staleWindowMs;
+
+      if ((isSingleLookup || forceLive) && (!link.is_final_status || !hasHistory || forceLive)) {
+        seenIds.add(link.ncm_order_id);
+        toRefresh.push(link);
+      } else if (!isSingleLookup && !link.is_final_status && (isStale || !hasHistory) && toRefresh.length < 6) {
+        seenIds.add(link.ncm_order_id);
+        toRefresh.push(link);
+      }
+    }
+
+    if (toRefresh.length > 0) {
+      const runRefresh = () =>
+        Promise.allSettled(
+          toRefresh.map(async (lnk) => {
+            try {
+              const live = await trackNcmOrder(db, lnk.ncm_order_id);
+              if (live) {
+                lnk.current_status = live.normalizedStatus || lnk.current_status;
+                lnk.is_final_status = isNcmFinalStatus(lnk.current_status) ? 1 : 0;
+                lnk.raw_details_json = JSON.stringify(live);
+                lnk.last_synced_at = new Date().toISOString();
+              }
+            } catch (err) {
+              console.warn(`Live NCM refresh skipped for #${lnk.ncm_order_id}:`, err.message);
+            }
+          })
+        );
+
+      if (isSingleLookup || forceLive) {
+        await runRefresh();
+      } else if (typeof waitUntil === 'function') {
+        waitUntil(runRefresh());
+      }
+    }
+
+    return matchedPairs.map(({ row, link }) => {
+      if (!link) return sanitizeOutput(row);
+
+      let rawDetails = null;
+      if (link.raw_details_json) {
+        try { rawDetails = JSON.parse(link.raw_details_json); } catch {}
+      }
+
+      const rawNorm = normalizeNcmStatus(rawDetails?.normalizedStatus || rawDetails?.status || '');
+      const linkNorm = normalizeNcmStatus(link.current_status || '');
+      const normalizedStatus = linkNorm && linkNorm !== rawNorm ? linkNorm : (rawNorm || linkNorm || 'pickup-order-created');
+      const liveStatusLabel = formatNcmStatusLabel(
+        linkNorm && linkNorm !== rawNorm ? linkNorm : (rawDetails?.status || link.current_status || 'Pickup Order Created')
+      );
+      const internalStatus = mapNcmStatusToInternal(normalizedStatus) || row.status || 'assigned';
+      const latestHistoryItem = Array.isArray(rawDetails?.trackingHistory) && rawDetails.trackingHistory.length > 0
+        ? rawDetails.trackingHistory[0]
+        : null;
+      const latestUpdateDate = normalizeNcmTimestampToNepalISO(
+        latestHistoryItem?.createdAt || rawDetails?.latestUpdateDate || link.last_synced_at || row.status_updated_at || ''
+      );
+      const currentHub = String(
+        latestHistoryItem?.hubName || rawDetails?.toBranch || link.to_branch || rawDetails?.fromBranch || link.from_branch || ''
+      ).trim();
+
+      const existingEvents = Array.isArray(row.tracking_events) ? row.tracking_events : [];
+      const mergedEvents = buildSanitizedNcmEvents(
+        {
+          ...(rawDetails || {}),
+          fromBranch: rawDetails?.fromBranch || link.from_branch || '',
+          toBranch: rawDetails?.toBranch || link.to_branch || '',
+        },
+        normalizedStatus,
+        latestUpdateDate,
+        existingEvents
+      );
+
+      const enrichedRow = {
+        ...row,
+        status: internalStatus,
+        live_tracking_status: liveStatusLabel,
+        live_tracking_hub: currentHub || undefined,
+        status_updated_at: latestUpdateDate || row.status_updated_at,
+        tracking_events: mergedEvents,
+      };
+
+      if (stripThirdParty) {
+        enrichedRow.third_party_courier_name = null;
+        enrichedRow.third_party_order_id = null;
+      }
+
+      return enrichedRow;
+    });
+  } catch (err) {
+    console.warn('enrichOrdersWithNcmTracking warning:', err.message);
+    return rows.map(sanitizeOutput);
+  }
+}
 
 export async function trackNcmOrder(db, ncmOrderId) {
   await ensureNcmTables(db);
@@ -1589,8 +2332,8 @@ export async function trackNcmOrder(db, ncmOrderId) {
   const normalizedHistory = historyList.map((h) => ({
     status: h.status || h.last_delivery_status || 'Update',
     createdAt: h.added_time || h.created_at || h.date || '',
-    hubName: h.location || h.branch || detail.destination_branch || '',
-    activityBy: h.added_by || 'NCM Operations',
+    hubName: h.location || h.branch || detail.destination_branch || link?.to_branch || '',
+    activityBy: h.added_by || 'Hub Operations',
     actionRemarks: h.remarks || h.description || '',
   }));
 
@@ -1602,17 +2345,23 @@ export async function trackNcmOrder(db, ncmOrderId) {
     commentedAt: c.added_time || c.created_at || '',
   }));
 
+  const latestUpdateDate =
+    normalizedHistory[0]?.createdAt ||
+    detail.updated_at ||
+    new Date().toISOString();
+
   const mergedPayload = {
     orderId,
     ncmOrderId: orderId,
     refId: detail.vendor_reference_id || detail.vref_id || link?.order_reference_id || '',
     status: latestStatusStr,
     normalizedStatus,
+    latestUpdateDate,
     codAmount,
     serviceCharge: deliveryCharge,
     codSettlementStatus: paymentStatus,
-    fromBranch: detail.branch || detail.fbranch || link?.from_branch || '',
-    toBranch: detail.destination_branch || detail.tbranch || link?.to_branch || '',
+    fromBranch: detail.fbranch || link?.from_branch || '',
+    toBranch: detail.destination_branch || detail.branch || detail.tbranch || link?.to_branch || '',
     receiverName: detail.customer_name || detail.name || '',
     receiverPhone: detail.customer_phone || detail.phone || '',
     deliveryAddress: detail.address || '',
@@ -1645,23 +2394,21 @@ export async function trackNcmOrder(db, ncmOrderId) {
       link.id
     ).run().catch(() => {});
 
-    // Auto-sync internal RTC shipment status if enabled
-    if (cfg.settings.auto_sync_order_status && Number(link.internal_shipment_id)) {
-      const mappedInternal = mapNcmStatusToInternal(normalizedStatus);
-      if (mappedInternal) {
-        await db.prepare(`
-          UPDATE shipments
-          SET status = ?, updated_at = datetime('now')
-          WHERE id = ? AND status NOT IN ('delivered', 'cancelled')
-        `).bind(mappedInternal, Number(link.internal_shipment_id)).run().catch(() => {});
-      }
+    // Sync status & sanitized tracking timeline into core shipments & vendor_order tables
+    if (cfg.settings.auto_sync_order_status) {
+      await syncNcmTrackingToCoreTables(db, orderId, mergedPayload);
     }
+  }
+
+  // Sync live NCM comments into unified order_comments table (for Admin, Branch & Vendor portals)
+  if (normalizedComments.length > 0) {
+    await syncNcmCommentsToOrderComments(db, orderId, normalizedComments, mergedPayload.refId);
   }
 
   return mergedPayload;
 }
 
-export async function addNcmOrderComment(db, ncmOrderId, commentText) {
+export async function addNcmOrderComment(db, ncmOrderId, commentText, { skipLocalSync = false } = {}) {
   await ensureNcmTables(db);
   const orderId = String(ncmOrderId || '').trim();
   const text = String(commentText || '').trim();
@@ -1679,7 +2426,7 @@ export async function addNcmOrderComment(db, ncmOrderId, commentText) {
 
   // Record locally in shipment_external_comments too
   const link = await db
-    .prepare('SELECT internal_shipment_id FROM ncm_shipment_links WHERE ncm_order_id = ? LIMIT 1')
+    .prepare('SELECT internal_shipment_id, order_reference_id FROM ncm_shipment_links WHERE ncm_order_id = ? LIMIT 1')
     .bind(orderId)
     .first()
     .catch(() => null);
@@ -1690,6 +2437,22 @@ export async function addNcmOrderComment(db, ncmOrderId, commentText) {
       comment_text, comment_type, followup_status, display, created_at
     ) VALUES (1, 'NCM', ?, ?, ?, 'Info', 'None', 'Outbound', datetime('now'))
   `).bind(orderId, link?.internal_shipment_id ? Number(link.internal_shipment_id) : null, text).run().catch(() => {});
+
+  if (!skipLocalSync) {
+    await syncNcmCommentsToOrderComments(
+      db,
+      orderId,
+      [
+        {
+          userName: 'R.T.C. Operations',
+          comment: text,
+          isClient: true,
+          commentedAt: new Date().toISOString(),
+        },
+      ],
+      link?.order_reference_id || null
+    );
+  }
 
   return res.data;
 }
@@ -1855,6 +2618,11 @@ export async function syncInboundNcmWebhookToSuite(db, {
               last_synced_at = datetime('now')
             WHERE ncm_order_id = ?
           `).bind(item.delivery_charge, item.order_id).run().catch(() => {});
+          await syncNcmTrackingToCoreTables(db, item.order_id, {
+            status: parsed.statusLabel || 'RTV Delivered',
+            normalizedStatus: 'rtv-delivered',
+            latestUpdateDate: parsed.timestamp,
+          }).catch(() => {});
         }
         return;
       }
@@ -1879,6 +2647,11 @@ export async function syncInboundNcmWebhookToSuite(db, {
           isFinal,
           cleanId
         ).run().catch(() => {});
+        await syncNcmTrackingToCoreTables(db, cleanId, {
+          status: parsed.statusLabel || parsed.event,
+          normalizedStatus: parsed.normalizedStatus,
+          latestUpdateDate: parsed.timestamp,
+        }).catch(() => {});
       }
     }
   } catch (e) {

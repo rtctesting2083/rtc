@@ -1834,7 +1834,7 @@ export function CompanyShipmentsPage({ view }) {
             type="button"
             className="btn-secondary"
             onClick={() => {
-              if (typeof refreshData === 'function') refreshData();
+              if (typeof refreshData === 'function') refreshData({ forceLive: true });
             }}
             title="Fetch latest live shipment statuses from Cloudflare D1 and 3PL carriers"
             style={{
