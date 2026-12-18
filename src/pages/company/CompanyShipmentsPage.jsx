@@ -47,6 +47,7 @@ import { ConfirmSoftDeleteModal } from '../../components/common/ConfirmSoftDelet
 import { CancelOrderModal } from '../../components/company/CancelOrderModal';
 import { RestoreDeletedOrdersModal } from '../../components/company/RestoreDeletedOrdersModal';
 import { UpayaHandoverModal } from '../../components/company/UpayaHandoverModal';
+import { NcmHandoverModal } from '../../components/company/NcmHandoverModal';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { SearchableBranchFilter } from '../../components/common/SearchableBranchFilter';
 import { printShipmentLabel } from '../../utils/print';
@@ -3999,6 +4000,7 @@ function SetTagModal({ shipment, onSet, customStatuses = [] }) {
 export function QuickThirdPartyModal({ shipment, onClose, onUpdated }) {
   const { refreshData } = useCompany();
   const [showUpayaDirect, setShowUpayaDirect] = useState(false);
+  const [showNcmDirect, setShowNcmDirect] = useState(false);
   const [courierName, setCourierName] = useState(shipment?.third_party_courier_name || '');
   const [orderId, setOrderId] = useState(shipment?.third_party_order_id || '');
   const [isCustomCourier, setIsCustomCourier] = useState(() => {
@@ -4091,6 +4093,21 @@ export function QuickThirdPartyModal({ shipment, onClose, onUpdated }) {
         onClose={() => setShowUpayaDirect(false)}
         onSuccess={() => {
           setShowUpayaDirect(false);
+          if (typeof onUpdated === 'function') onUpdated();
+          if (typeof refreshData === 'function') refreshData();
+          if (typeof onClose === 'function') onClose();
+        }}
+      />
+    );
+  }
+
+  if (showNcmDirect) {
+    return (
+      <NcmHandoverModal
+        shipment={shipment}
+        onClose={() => setShowNcmDirect(false)}
+        onSuccess={() => {
+          setShowNcmDirect(false);
           if (typeof onUpdated === 'function') onUpdated();
           if (typeof refreshData === 'function') refreshData();
           if (typeof onClose === 'function') onClose();
@@ -4196,6 +4213,22 @@ export function QuickThirdPartyModal({ shipment, onClose, onUpdated }) {
               <button
                 type="button"
                 onClick={() => setShowUpayaDirect(true)}
+                style={{ padding: '6px 12px', background: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '4px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+              >
+                <Truck size={13} /> Open API Dispatch
+              </button>
+            </div>
+          )}
+
+          {courierName === 'NCM' && (
+            <div style={{ marginTop: '8px', padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <strong style={{ fontSize: '12px', color: '#dc2626' }}>NCM (Nepal Can Move) API Integrated</strong>
+                <div style={{ fontSize: '11px', color: '#64748b' }}>Automated API dispatch with NCM branch lookup, rate estimation &amp; duplicate protection.</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNcmDirect(true)}
                 style={{ padding: '6px 12px', background: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '4px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
               >
                 <Truck size={13} /> Open API Dispatch

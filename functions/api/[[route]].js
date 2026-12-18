@@ -14618,6 +14618,11 @@ export async function onRequest(context) {
                 ) VALUES (?, 'DELIVERY', ?, ?, ?, 0, 'PROCESSED', ?, datetime('now'))
               `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
 
+              try {
+                const ncmSvc = await import('./ncmService.js');
+                await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload });
+              } catch {}
+
               return jsonResponse({ status: 'received' }, 200);
             } catch (err) {
               return jsonResponse({ status: 'received', warning: err.message }, 200);
@@ -14702,6 +14707,11 @@ export async function onRequest(context) {
                   company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, idempotency_key, received_at
                 ) VALUES (?, 'COMMENT', ?, ?, ?, 0, 'PROCESSED', ?, datetime('now'))
               `).bind(companyId, eventType, JSON.stringify([extOrderId]), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+
+              try {
+                const ncmSvc = await import('./ncmService.js');
+                await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds: extOrderId ? [extOrderId] : [], payload });
+              } catch {}
 
               return jsonResponse({ status: 'received' }, 200);
             } catch (err) {
@@ -14886,40 +14896,285 @@ export async function onRequest(context) {
 
         // 9. ADMIN POST: /api/admin/ncm/register-webhook (Remote Call NCM API)
         if (path === 'admin/ncm/register-webhook' && method === 'POST') {
-          const body = await request.json().catch(() => ({}));
-          const settings = await db.prepare(`SELECT * FROM integration_ncm_settings WHERE company_id = ? LIMIT 1`).bind(companyId).first().catch(() => null);
-          const apiToken = body.ncm_api_token || settings?.ncm_api_token;
-          const secretToken = settings?.webhook_secret_token || 'rtc_ncm_sec_8f912e7a3b4c';
-
-          if (!apiToken) {
-            return jsonResponse({ success: false, error: 'NCM API Token is not configured' }, 400);
-          }
-
-          const origin = url.origin;
-          const deliveryUrl = `${origin}/api/webhooks/ncm/delivery?token=${encodeURIComponent(secretToken)}`;
-
           try {
-            const ncmRes = await fetch('https://api.nepalcanmove.com/api/v2/vendor/webhook', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Token ${apiToken}`,
-              },
-              body: JSON.stringify({ webhook_url: deliveryUrl }),
+            const ncmSvc = await import('./ncmService.js');
+            const body = await request.json().catch(() => ({}));
+            const currentSettings = await ncmSvc.getNcmSettings(db, true, companyId);
+            const secretToken = currentSettings?.webhook_secret_token || 'rtc_ncm_sec_8f912e7a3b4c';
+            const origin = url.origin;
+            const deliveryUrl = body.delivery_webhook_url || body.webhook_url || `${origin}/api/webhooks/ncm/delivery?token=${encodeURIComponent(secretToken)}`;
+            const commentUrl = body.comment_webhook_url || `${origin}/api/webhooks/ncm/comments?token=${encodeURIComponent(secretToken)}`;
+            const regRes = await ncmSvc.registerNcmWebhookOnRemote(db, {
+              deliveryWebhookUrl: deliveryUrl,
+              commentWebhookUrl: commentUrl,
+              companyId,
             });
-
-            const data = await ncmRes.json().catch(() => ({}));
-            return jsonResponse({
-              success: ncmRes.ok,
-              status_code: ncmRes.status,
-              ncm_response: data,
-              message: ncmRes.ok
-                ? 'Delivery webhook URL successfully registered with NCM API!'
-                : `NCM API responded with status ${ncmRes.status}`,
-            });
+            return jsonResponse(regRes);
           } catch (e) {
-            return jsonResponse({ success: false, error: 'Failed to contact NCM API: ' + e.message }, 500);
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
           }
+        }
+
+        // ─────────────────────────────────────────────────────────────────────
+        // 10. FULL NCM 3PL SUITE (Upaya Client API v1 Functional Parity)
+        // ─────────────────────────────────────────────────────────────────────
+        const ncmSvc = await import('./ncmService.js');
+
+        // 10a. Full Settings (Environments, Masked Tokens, Policies)
+        if (path === 'admin/ncm/settings') {
+          if (method === 'GET') {
+            const settings = await ncmSvc.getNcmSettings(db, false, companyId);
+            return jsonResponse({ success: true, settings });
+          }
+          if (method === 'PUT' || method === 'POST') {
+            const body = await request.json().catch(() => ({}));
+            const updated = await ncmSvc.updateNcmSettings(db, body, companyId);
+            return jsonResponse({ success: true, settings: updated });
+          }
+        }
+
+        // 10b. Regenerate Webhook Secret Token
+        if (path === 'admin/ncm/regenerate-token' && method === 'POST') {
+          const newToken = await ncmSvc.regenerateNcmWebhookToken(db, companyId);
+          return jsonResponse({ success: true, token: newToken, webhook_secret_token: newToken });
+        }
+
+        // 10c. Sync NCM Branches Reference Cache
+        if (path === 'admin/ncm/sync-references' && method === 'POST') {
+          try {
+            const syncRes = await ncmSvc.syncNcmBranches(db);
+            return jsonResponse(syncRes);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10d. Browse Cached NCM Branches
+        if ((path === 'admin/ncm/branches' || path === 'admin/ncm/hubs') && method === 'GET') {
+          const q = (url.searchParams.get('q') || '').trim();
+          const province = (url.searchParams.get('province') || '').trim();
+          const branches = await ncmSvc.listNcmBranches(db, { search: q, province });
+          return jsonResponse({ success: true, branches, hubs: branches, total: branches.length });
+        }
+
+        // 10e. Rate Estimator
+        if (path === 'admin/ncm/estimate-rate' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const rateResult = await ncmSvc.estimateNcmRate(db, body);
+            return jsonResponse({ success: true, data: rateResult });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10f. Duplicate-Safe Order Dispatch
+        if (path === 'admin/ncm/dispatch-orders' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const dispatchRes = await ncmSvc.dispatchOrdersToNcm(db, body.orders || body);
+            return jsonResponse(dispatchRes, dispatchRes.success || dispatchRes.partial ? 200 : 400);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10g. Live Track Order: GET /api/admin/ncm/orders/:ncmOrderId/track
+        if (path.startsWith('admin/ncm/orders/') && path.endsWith('/track') && method === 'GET') {
+          try {
+            const orderId = decodeURIComponent(path.split('/')[3] || '');
+            const trackRes = await ncmSvc.trackNcmOrder(db, orderId);
+            return jsonResponse({ success: true, data: trackRes });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10h. Add Order Comment: POST /api/admin/ncm/orders/:ncmOrderId/comments
+        if (path.startsWith('admin/ncm/orders/') && path.endsWith('/comments') && method === 'POST') {
+          try {
+            const orderId = decodeURIComponent(path.split('/')[3] || '');
+            const body = await request.json().catch(() => ({}));
+            const cRes = await ncmSvc.addNcmOrderComment(db, orderId, body.comment || body.comments);
+            return jsonResponse({ success: true, data: cRes });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10i. Initiate Order Return (RTO): POST /api/admin/ncm/orders/:ncmOrderId/return
+        if (path.startsWith('admin/ncm/orders/') && path.endsWith('/return') && method === 'POST') {
+          try {
+            const orderId = decodeURIComponent(path.split('/')[3] || '');
+            const body = await request.json().catch(() => ({}));
+            const rRes = await ncmSvc.initiateNcmReturn(db, orderId, body.reason);
+            return jsonResponse({ success: true, data: rRes });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10j. 48-Hour Stale Reconciliation Trigger
+        if (path === 'admin/ncm/reconcile-stale' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const recRes = await ncmSvc.reconcileNcmStaleOrders(db, body.limit || 50);
+            return jsonResponse({ success: true, ...recRes });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, e.status || 400);
+          }
+        }
+
+        // 10k. Shipment Links & Unlink for Re-dispatch
+        if (path === 'admin/ncm/links' && method === 'GET') {
+          await ncmSvc.ensureNcmTables(db);
+          const code = (url.searchParams.get('ncm_order_id') || url.searchParams.get('tracking_code') || '').trim();
+          let q = 'SELECT * FROM ncm_shipment_links';
+          let params = [];
+          if (code) {
+            q += ' WHERE ncm_order_id = ? OR order_reference_id = ? OR internal_shipment_id = ?';
+            params = [code, code, code];
+          } else {
+            q += ' ORDER BY id DESC LIMIT 100';
+          }
+          const { results = [] } = await db.prepare(q).bind(...params).all().catch(() => ({ results: [] }));
+          return jsonResponse({ success: true, links: results });
+        }
+
+        if (path.startsWith('admin/ncm/links/') && (method === 'DELETE' || method === 'POST')) {
+          try {
+            const code = decodeURIComponent(path.replace(/^admin\/ncm\/links\//, '').split('/')[0] || '');
+            const res = await ncmSvc.unlinkNcmOrderForRedispatch(db, code);
+            return jsonResponse(res);
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        // 10l. Multi-Branch NCM Sender Accounts & Default Origin Detection
+        if (path === 'admin/ncm/sender-accounts' && method === 'GET') {
+          const envParam = url.searchParams.get('environment') || null;
+          const accounts = await ncmSvc.listNcmSenderAccounts(db, { environment: envParam, includeSecrets: false });
+          return jsonResponse({ success: true, accounts });
+        }
+
+        if (path === 'admin/ncm/sender-accounts' && (method === 'POST' || method === 'PUT')) {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const saved = await ncmSvc.upsertNcmSenderAccount(db, body);
+            return jsonResponse({ success: true, ...saved });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        if (path.startsWith('admin/ncm/sender-accounts/') && method === 'DELETE') {
+          const accId = Number(path.split('/')[3] || 0);
+          if (!accId) return jsonResponse({ success: false, error: 'Sender account ID required' }, 400);
+          const delRes = await ncmSvc.deleteNcmSenderAccount(db, accId);
+          return jsonResponse({ success: true, ...delRes });
+        }
+
+        if (path === 'admin/ncm/detect-default-origin' && method === 'POST') {
+          try {
+            const detected = await ncmSvc.detectDefaultNcmOrigin(db);
+            return jsonResponse({ success: true, ...detected });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        // 10m. Unified API & Webhook Audit Logs
+        if (path === 'admin/ncm/api-logs' && method === 'GET') {
+          const type = url.searchParams.get('type') || '';
+          const status = url.searchParams.get('status') || '';
+          const ncm_order_id = url.searchParams.get('ncm_order_id') || url.searchParams.get('tracking_code') || '';
+          const limit = Number(url.searchParams.get('limit') || 50);
+          const offset = Number(url.searchParams.get('offset') || 0);
+          const logs = await ncmSvc.getNcmLogs(db, { type, status, ncm_order_id, limit, offset });
+          return jsonResponse({ success: true, logs });
+        }
+
+        // 10n. NCM COD Settlement Requests & Reconciliation Suite
+        if (path === 'admin/ncm/cod-requests' && method === 'GET') {
+          const dashboard = await ncmSvc.getNcmCodDashboard(db);
+          return jsonResponse({ success: true, ...dashboard });
+        }
+
+        if (path === 'admin/ncm/cod-requests' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const created = await ncmSvc.createNcmCodRequest(db, body);
+            return jsonResponse({ success: true, ...created });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        if (path === 'admin/ncm/cod-requests/sync-status' && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const synced = await ncmSvc.syncNcmCodStatuses(db, body.limit || 30, {
+              senderBranch: body.sender_branch || '',
+            });
+            return jsonResponse({ success: true, ...synced });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        const ncmCodBatchSyncMatch = path.match(/^admin\/ncm\/cod-requests\/(\d+)\/sync-status$/);
+        if (ncmCodBatchSyncMatch && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const synced = await ncmSvc.syncSingleNcmCodRequest(db, ncmCodBatchSyncMatch[1], body.actor || 'Super Administrator');
+            return jsonResponse({ success: true, ...synced });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        const ncmCodNotifyMatch = path.match(/^admin\/ncm\/cod-requests\/(\d+)\/notify-comments$/);
+        if (ncmCodNotifyMatch && method === 'POST') {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const res = await ncmSvc.pushCommentsForNcmCodRequest(db, ncmCodNotifyMatch[1], body);
+            return jsonResponse({ success: true, ...res });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        if (path.startsWith('admin/ncm/cod-requests/') && (method === 'PUT' || method === 'PATCH')) {
+          try {
+            const reqId = path.split('/')[3];
+            const body = await request.json().catch(() => ({}));
+            const updated = await ncmSvc.updateNcmCodRequest(db, reqId, body);
+            return jsonResponse({ success: true, request: updated });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        if (path === 'admin/ncm/cod-bank-profiles' && method === 'GET') {
+          const profiles = await ncmSvc.listNcmCodBankProfiles(db);
+          return jsonResponse({ success: true, profiles });
+        }
+
+        if (path === 'admin/ncm/cod-bank-profiles' && (method === 'POST' || method === 'PUT')) {
+          try {
+            const body = await request.json().catch(() => ({}));
+            const res = await ncmSvc.saveNcmCodBankProfile(db, body);
+            return jsonResponse({ success: true, ...res });
+          } catch (e) {
+            return jsonResponse({ success: false, error: e.message }, 400);
+          }
+        }
+
+        const ncmBankDelMatch = path.match(/^admin\/ncm\/cod-bank-profiles\/(\d+)$/);
+        if (ncmBankDelMatch && method === 'DELETE') {
+          const res = await ncmSvc.deleteNcmCodBankProfile(db, ncmBankDelMatch[1]);
+          return jsonResponse({ success: true, ...res });
         }
       }
 

@@ -1,1 +1,0 @@
-import{j as r}from"./vendor-react-pHS8ZDsC.js";import{a8 as i}from"./index-BVMhf5bw.js";import"./vendor-misc-BjkcW6tZ.js";import"./vendor-icons-1Y5pdQ7o.js";import"./vendor-qrcode-DYHp6Oyq.js";function d(){return r.jsx("div",{style:{padding:"4px 0 24px"},children:r.jsx(i,{portalType:"rider",title:"Rider Notice Board & Announcements (सूचना)"})})}export{d as RiderNoticesPage};
