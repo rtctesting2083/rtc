@@ -92,6 +92,7 @@ export function NcmSettingsPage() {
   const [customDomainInput, setCustomDomainInput] = useState('');
   const [isRegisteringWebhook, setIsRegisteringWebhook] = useState(false);
   const [webhookRegSuccess, setWebhookRegSuccess] = useState('');
+  const [testingWebhook, setTestingWebhook] = useState('');
 
   const effectiveOrigin =
     selectedDomain === 'custom' ? customDomainInput.trim() || defaultHost : selectedDomain;
@@ -439,13 +440,59 @@ export function NcmSettingsPage() {
         delivery_webhook_url: deliveryWebhookUrl,
         comment_webhook_url: commentWebhookUrl,
       });
-      const msg = res?.message || 'Webhook URL successfully registered on NCM!';
+      const msg = res?.message || 'Order Delivery Webhook URL successfully registered on NCM!';
       setWebhookRegSuccess(msg);
       showToast('success', msg);
     } catch (err) {
       showToast('error', 'Failed to register webhook on NCM: ' + err.message, 0);
     } finally {
       setIsRegisteringWebhook(false);
+    }
+  };
+
+  const handleTestLocalWebhook = async (kind) => {
+    setTestingWebhook(kind);
+    try {
+      const endpoint =
+        kind === 'comment'
+          ? `/api/webhooks/ncm/comments${webhookSecretToken ? `?token=${encodeURIComponent(webhookSecretToken)}` : ''}`
+          : `/api/webhooks/ncm/delivery${webhookSecretToken ? `?token=${encodeURIComponent(webhookSecretToken)}` : ''}`;
+      const body =
+        kind === 'comment'
+          ? {
+              order_id: 'TEST-123456',
+              comment_id: '789000',
+              comment: 'Customer not answering the phone (Test Ping)',
+              comment_type: 'Info',
+              display: 'External',
+              status: 'None',
+              timestamp: new Date().toISOString(),
+              event: 'comment_added',
+              test: true,
+            }
+          : {
+              event: 'order.status.changed',
+              order_id: 'TEST-123456',
+              status: 'In Transit',
+              timestamp: new Date().toISOString(),
+              test: true,
+            };
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        showToast('success', `NCM ${kind === 'comment' ? 'Comment' : 'Delivery'} Webhook test returned HTTP ${resp.status} (${json.status || 'success'}). Check API & Webhook Logs!`);
+        loadLogs();
+      } else {
+        showToast('error', `Webhook test returned HTTP ${resp.status}: ${json.error || 'Error'}`, 0);
+      }
+    } catch (err) {
+      showToast('error', 'Webhook test failed: ' + err.message, 0);
+    } finally {
+      setTestingWebhook('');
     }
   };
 
@@ -1953,15 +2000,35 @@ export function NcmSettingsPage() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '16px', flexWrap: 'wrap', gap: '10px' }}>
-              <button
-                type="button"
-                onClick={handleRegisterWebhookRemote}
-                disabled={isRegisteringWebhook}
-                className="upaya-btn upaya-btn-green"
-              >
-                {isRegisteringWebhook ? <RefreshCw className="animate-spin" size={15} /> : <Send size={15} />}
-                <span>{isRegisteringWebhook ? 'Registering on NCM...' : 'Register Webhook URL on NCM'}</span>
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handleRegisterWebhookRemote}
+                  disabled={isRegisteringWebhook}
+                  className="upaya-btn upaya-btn-green"
+                >
+                  {isRegisteringWebhook ? <RefreshCw className="animate-spin" size={15} /> : <Send size={15} />}
+                  <span>{isRegisteringWebhook ? 'Registering on NCM...' : 'Auto-Register Delivery URL (API v2)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTestLocalWebhook('delivery')}
+                  disabled={Boolean(testingWebhook)}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  <Zap size={13} />
+                  <span>{testingWebhook === 'delivery' ? 'Testing...' : 'Test Delivery Webhook'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTestLocalWebhook('comment')}
+                  disabled={Boolean(testingWebhook)}
+                  className="upaya-btn upaya-btn-secondary upaya-btn-sm"
+                >
+                  <MessageSquare size={13} />
+                  <span>{testingWebhook === 'comment' ? 'Testing...' : 'Test Comment Webhook'}</span>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -1979,6 +2046,9 @@ export function NcmSettingsPage() {
                 Regenerate Secret Token
               </button>
             </div>
+            <div style={{ marginTop: '10px', fontSize: '11.5px', color: '#94a3b8' }}>
+              Per NCM Webhook Spec v1.4: <code>POST /api/v2/vendor/webhook</code> sets the <strong>Order Delivery Webhook URL</strong>; paste the <strong>Order Comment Webhook URL</strong> manually in NCM Portal &rarr; <code>/accounts/vendor/api</code>.
+            </div>
           </div>
 
           {webhookRegSuccess && (
@@ -1987,15 +2057,37 @@ export function NcmSettingsPage() {
             </div>
           )}
 
+          {/* NCM Webhook v1.4 Supported Events Matrix */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+            <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12px' }}>
+              <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>Delivery Journey (Order Delivery URL)</div>
+              <div style={{ color: '#475569', lineHeight: 1.7 }}>
+                <code>pickup_completed</code> · <code>dropoff_collected</code> · <code>order_dispatched</code> · <code>order_arrived</code> · <code>sent_for_delivery</code> · <code>returned_to_warehouse</code> (with <code>returnReason</code>) · <code>delivery_completed</code> (single, with <code>cod_charge</code> &amp; <code>delivery_charge</code>)
+              </div>
+            </div>
+            <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12px' }}>
+              <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>Return (RTV), Refunds &amp; Exchanges</div>
+              <div style={{ color: '#475569', lineHeight: 1.7 }}>
+                <code>order_marked_rtv</code> (with <code>returnReason</code>) · <code>send_to_vendor</code> · <code>rtv_delivery</code> (with per-order <code>orders[].delivery_charge</code>) · <code>refund_initiated</code> (<code>customer_order</code> + <code>refund_order</code>) · <code>exchange_initiated</code> (<code>customer_order</code> + <code>exchange_order</code>)
+              </div>
+            </div>
+            <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12px' }}>
+              <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>Comment Events (Order Comment URL)</div>
+              <div style={{ color: '#475569', lineHeight: 1.7 }}>
+                <code>comment_added</code> (<code>comment_id</code>, <code>comment_type</code>: <code>Action</code>/<code>Info</code>, <code>status</code>: <code>None</code>/<code>Pending</code>/<code>Completed</code>, <code>display</code>: <code>External</code>) · <code>exchange_initiated</code> (carries exchange comment)
+              </div>
+            </div>
+          </div>
+
           {/* Safeguards + Cloudflare 1010 Tip */}
           <div style={{ padding: '16px 18px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px', fontSize: '12.5px', color: '#78350f', lineHeight: 1.6 }}>
             <div style={{ fontWeight: 800, color: '#92400e', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <AlertTriangle size={15} />
-              <span>Webhook Reliability &amp; Cloudflare 403 (Error 1010) Tip</span>
+              <span>Webhook v1.4 Compliance &amp; Cloudflare 403 (Error 1010) Tip</span>
             </div>
             <ul style={{ margin: 0, paddingLeft: '18px' }}>
-              <li>Use your custom domain (<code>rtccourier.com.np</code>) with Cloudflare <strong>Browser Integrity Check</strong> turned OFF for <code>/api/webhooks/ncm/*</code> so NCM&apos;s automated webhook client always receives <code>200 OK</code>.</li>
-              <li>Handles <code>delivery_completed</code>, <code>pickup_completed</code>, <code>order_dispatched</code>, <code>order_arrived</code>, <code>sent_for_delivery</code>, <code>returned_to_warehouse</code>, <code>order_marked_rtv</code>, <code>rtv_delivery</code>, <code>refund_initiated</code>, <code>exchange_initiated</code> &amp; <code>comment_added</code> idempotently.</li>
+              <li><strong>Idempotency &amp; Fast 2xx Ack:</strong> Duplicate payloads are automatically deduplicated via <code>idempotency_key</code>; unrecognized future events return <code>200 OK</code> without error; test pings return <code>{`{"status":"success"}`}</code>.</li>
+              <li><strong>Cloudflare Error 1010 Fix:</strong> Use your custom domain (<code>rtccourier.com.np</code>) with Cloudflare <strong>Browser Integrity Check</strong> OFF for <code>/api/webhooks/ncm/*</code> so <code>User-Agent: NCM-Webhook/1.0</code> always passes cleanly.</li>
             </ul>
           </div>
         </div>

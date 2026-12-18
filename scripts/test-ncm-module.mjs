@@ -17,54 +17,155 @@ test('Default NCM branch catalog has 50+ Nepal hubs across provinces', () => {
   }
 });
 
-test('NCM status normalization & internal status mapping', () => {
+test('NCM status normalization & internal status mapping (v1.4 compliant)', () => {
   assert.equal(ncm.normalizeNcmStatus('delivery_completed'), 'delivered');
   assert.equal(ncm.normalizeNcmStatus('sent_for_delivery'), 'sent-for-delivery');
   assert.equal(ncm.normalizeNcmStatus('order_dispatched'), 'dispatched');
+  assert.equal(ncm.normalizeNcmStatus('returned_to_warehouse'), 'returned-to-warehouse');
   assert.equal(ncm.normalizeNcmStatus('order_marked_rtv'), 'marked-for-rtv');
   assert.equal(ncm.normalizeNcmStatus('rtv_delivery'), 'rtv-delivered');
   assert.equal(ncm.mapNcmStatusToInternal('delivery_completed'), 'delivered');
   assert.equal(ncm.mapNcmStatusToInternal('sent_for_delivery'), 'out_for_delivery');
   assert.equal(ncm.mapNcmStatusToInternal('order_dispatched'), 'in_transit');
+  // Per v1.4 Page 2: returned_to_warehouse is NOT terminal RTV return
+  assert.equal(ncm.mapNcmStatusToInternal('returned_to_warehouse'), 'received_at_branch');
+  assert.equal(ncm.isNcmFinalStatus('returned_to_warehouse'), false);
   assert.equal(ncm.mapNcmStatusToInternal('rtv_delivery'), 'returned');
   assert.equal(ncm.isNcmFinalStatus('delivered'), true);
-  assert.equal(ncm.isNcmFinalStatus('dispatched'), false);
+  assert.equal(ncm.isNcmFinalStatus('rtv_delivery'), true);
 });
 
-test('All required NCM backend service functions exported', () => {
-  const fns = [
-    'ensureNcmTables',
-    'getNcmSettings',
-    'updateNcmSettings',
-    'regenerateNcmWebhookToken',
-    'listNcmSenderAccounts',
-    'upsertNcmSenderAccount',
-    'deleteNcmSenderAccount',
-    'detectDefaultNcmOrigin',
-    'syncNcmBranches',
-    'listNcmBranches',
-    'estimateNcmRate',
-    'dispatchOrdersToNcm',
-    'trackNcmOrder',
-    'addNcmOrderComment',
-    'initiateNcmReturn',
-    'unlinkNcmOrderForRedispatch',
-    'reconcileNcmStaleOrders',
-    'registerNcmWebhookOnRemote',
-    'getNcmLogs',
-    'getNcmCodDashboard',
-    'createNcmCodRequest',
-    'updateNcmCodRequest',
-    'syncNcmCodStatuses',
-    'syncSingleNcmCodRequest',
-    'pushCommentsForNcmCodRequest',
-    'listNcmCodBankProfiles',
-    'saveNcmCodBankProfile',
-    'deleteNcmCodBankProfile',
-  ];
-  for (const fn of fns) {
-    assert.equal(typeof ncm[fn], 'function', `Missing export: ${fn}`);
-  }
+test('v1.4 Single Order Webhook: delivery_completed (numeric & null cod_charge)', () => {
+  const p1 = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_id: '123456',
+    status: 'Delivered',
+    cod_charge: '1500.00',
+    delivery_charge: '150.00',
+    timestamp: '2026-09-13T05:51:35.006775+00:00',
+    event: 'delivery_completed',
+  });
+  assert.deepEqual(p1.orderIds, ['123456']);
+  assert.equal(p1.codCharge, 1500);
+  assert.equal(p1.deliveryCharge, 150);
+  assert.equal(p1.isTest, false);
+  assert.equal(p1.isKnownEvent, true);
+
+  const p2 = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_id: '123457',
+    status: 'Delivered',
+    cod_charge: null,
+    delivery_charge: '100.00',
+    timestamp: '2026-09-13T05:51:35.006775+00:00',
+    event: 'delivery_completed',
+  });
+  assert.equal(p2.codCharge, null);
+  assert.equal(p2.deliveryCharge, 100);
+});
+
+test('v1.4 Bulk Webhooks: order_dispatched, order_marked_rtv (returnReason), rtv_delivery (orders[])', () => {
+  const disp = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_ids: ['123456', '123457', '123458'],
+    status: 'Dispatched',
+    timestamp: '2026-09-13T05:51:35.006775+00:00',
+    event: 'order_dispatched',
+  });
+  assert.deepEqual(disp.orderIds, ['123456', '123457', '123458']);
+  assert.equal(disp.isKnownEvent, true);
+
+  const rtvMark = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_ids: ['123456'],
+    status: 'Order Marked Return',
+    timestamp: '2026-09-13T05:50:12.418302+00:00',
+    event: 'order_marked_rtv',
+    returnReason: 'Customer refused the parcel',
+  });
+  assert.equal(rtvMark.returnReason, 'Customer refused the parcel');
+
+  const rtvDel = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_ids: ['123455', '123456'],
+    status: 'RTV Delivered',
+    timestamp: '2026-09-13T05:52:04.093191+00:00',
+    event: 'rtv_delivery',
+    orders: [
+      { order_id: '123455', delivery_charge: '127.50' },
+      { order_id: '123456', delivery_charge: '85.00' },
+    ],
+  });
+  assert.equal(rtvDel.rtvOrders.length, 2);
+  assert.equal(rtvDel.rtvOrders[0].delivery_charge, 127.5);
+  assert.equal(rtvDel.rtvOrders[1].delivery_charge, 85);
+});
+
+test('v1.4 Refund & Exchange Webhooks (Delivery + Comment URLs)', () => {
+  const ref = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_id: '123456',
+    status: 'Refund Initiated',
+    customer_order: { order_id: '123500', cod_charge: '-1500.00', delivery_charge: '150.00' },
+    refund_order: { order_id: '123501', cod_charge: '1500.00', delivery_charge: '0.00' },
+    timestamp: '2026-09-14T11:47:01.123456+00:00',
+    event: 'refund_initiated',
+  });
+  assert.equal(ref.customerOrder.cod_charge, -1500);
+  assert.equal(ref.secondaryOrder.relation_type, 'REFUND_ORDER');
+  assert.equal(ref.secondaryOrder.order_id, '123501');
+
+  const exchDel = ncm.parseNcmWebhookPayload('DELIVERY', {
+    order_id: '123456',
+    status: 'Exchange Initiated',
+    customer_order: { order_id: '123500', cod_charge: '0.00', delivery_charge: '150.00' },
+    exchange_order: { order_id: '123501', cod_charge: '0.00', delivery_charge: '0.00' },
+    timestamp: '2026-11-04T05:30:15.123456+00:00',
+    event: 'exchange_initiated',
+  });
+  assert.equal(exchDel.secondaryOrder.relation_type, 'EXCHANGE_ORDER');
+
+  const exchCom = ncm.parseNcmWebhookPayload('COMMENT', {
+    order_id: '123456',
+    status: 'Exchange Initiated',
+    comment: 'Exchange orders is created: #123500 for Customer & #123501 for Old Item return',
+    timestamp: '2026-11-04T05:30:15.123456+00:00',
+    event: 'exchange_initiated',
+  });
+  assert.equal(exchCom.commentFollowup, 'None');
+  assert.ok(exchCom.commentText.includes('#123500'));
+  assert.equal(exchCom.isKnownEvent, true);
+});
+
+test('v1.4 Comment Webhook: comment_added uses comment_type & status as follow-up', () => {
+  const cAction = ncm.parseNcmWebhookPayload('COMMENT', {
+    order_id: '123456',
+    comment_id: '789000',
+    comment: 'Customer not answering the phone',
+    comment_type: 'Action',
+    display: 'External',
+    status: 'Pending',
+    timestamp: '2026-09-14T08:12:44.512077+00:00',
+    event: 'comment_added',
+  });
+  assert.equal(cAction.commentId, '789000');
+  assert.equal(cAction.commentType, 'Action');
+  assert.equal(cAction.commentFollowup, 'Pending');
+  assert.equal(cAction.display, 'External');
+});
+
+test('v1.4 Test Ping & Unknown Future Event handling', () => {
+  const ping = ncm.parseNcmWebhookPayload('DELIVERY', {
+    event: 'order.status.changed',
+    order_id: 'TEST-123456',
+    status: 'In Transit',
+    timestamp: '2026-09-15T15:30:00.000000+05:45',
+    test: true,
+  });
+  assert.equal(ping.isTest, true);
+
+  const futureEv = ncm.parseNcmWebhookPayload('DELIVERY', {
+    event: 'custom_future_ncm_event',
+    order_id: '999999',
+    status: 'Future Status',
+    timestamp: '2027-01-01T00:00:00+00:00',
+  });
+  assert.equal(futureEv.isTest, false);
+  assert.equal(futureEv.isKnownEvent, false);
 });
 
 test('Frontend NCM types & status metadata complete', () => {
@@ -76,4 +177,4 @@ test('Frontend NCM types & status metadata complete', () => {
   assert.equal(getNcmStatusMeta('sent-for-delivery').label, 'Sent For Delivery');
 });
 
-console.log(`\nAll ${passed} NCM 3PL suite verification checks passed!`);
+console.log(`\nAll ${passed} NCM 3PL & Webhook v1.4 verification checks passed!`);

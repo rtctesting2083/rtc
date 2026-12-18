@@ -114,11 +114,139 @@ export function mapNcmStatusToInternal(ncmStatus) {
   const s = normalizeNcmStatus(ncmStatus);
   if (s === 'delivered') return 'delivered';
   if (s === 'sent-for-delivery') return 'out_for_delivery';
-  if (s === 'dispatched' || s === 'arrived-at-destination') return 'in_transit';
+  if (s === 'dispatched') return 'in_transit';
+  if (s === 'arrived-at-destination' || s === 'returned-to-warehouse') return 'received_at_branch';
   if (s === 'pickup-completed') return 'picked_up';
-  if (s === 'returned-to-vendor' || s === 'rtv-delivered' || s === 'marked-for-rtv' || s === 'send-to-vendor' || s === 'returned-to-warehouse') return 'returned';
+  if (s === 'returned-to-vendor' || s === 'rtv-delivered' || s === 'marked-for-rtv' || s === 'send-to-vendor') return 'returned';
   if (s === 'cancelled' || s === 'refunded') return 'cancelled';
   return null;
+}
+
+/**
+ * Pure parser for all official NCM Webhook Integration Documentation v1.4 payloads.
+ * Handles Delivery Journey (7 events), Return Journey RTV (3 events),
+ * Refunds & Exchanges (2 events), Comment Events (comment_added & exchange_initiated),
+ * Test Webhooks, and unknown future events gracefully.
+ */
+export function parseNcmWebhookPayload(endpointType = 'DELIVERY', payload = {}) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const ep = String(endpointType || 'DELIVERY').toUpperCase();
+  const event = String(p.event || (ep === 'COMMENT' ? 'comment_added' : 'order.status.changed')).trim();
+  const statusLabel = String(p.status || '').trim();
+  const timestamp = String(p.timestamp || new Date().toISOString()).trim();
+
+  // Order IDs extraction (supports both order_id and order_ids per v1.4 spec)
+  let orderIds = [];
+  if (Array.isArray(p.order_ids) && p.order_ids.length > 0) {
+    orderIds = p.order_ids.map((x) => String(x).trim()).filter(Boolean);
+  } else if (p.order_id !== undefined && p.order_id !== null && String(p.order_id).trim() !== '') {
+    orderIds = [String(p.order_id).trim()];
+  }
+
+  // Test webhook detection (v1.4 Page 8-9)
+  const isTest =
+    Boolean(p.test) ||
+    event === 'order.status.changed' ||
+    orderIds.some((id) => /^TEST/i.test(id));
+
+  // Parse decimal string or null safely (e.g. "1500.00", "-1500.00", "127.50", null)
+  const parseMoney = (val) => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  // Per-order charges for rtv_delivery (v1.4 Page 5: orders: [{ order_id, delivery_charge }])
+  const rtvOrders = Array.isArray(p.orders)
+    ? p.orders
+        .filter((o) => o && o.order_id !== undefined && o.order_id !== null)
+        .map((o) => ({
+          order_id: String(o.order_id).trim(),
+          delivery_charge: parseMoney(o.delivery_charge),
+        }))
+    : [];
+
+  // Refund & Exchange child orders (v1.4 Page 5-6)
+  const customerOrder = p.customer_order && p.customer_order.order_id
+    ? {
+        order_id: String(p.customer_order.order_id).trim(),
+        cod_charge: parseMoney(p.customer_order.cod_charge),
+        delivery_charge: parseMoney(p.customer_order.delivery_charge),
+      }
+    : null;
+
+  const secondaryRaw = p.refund_order || p.exchange_order || null;
+  const secondaryOrder = secondaryRaw && secondaryRaw.order_id
+    ? {
+        relation_type: p.refund_order ? 'REFUND_ORDER' : 'EXCHANGE_ORDER',
+        order_id: String(secondaryRaw.order_id).trim(),
+        cod_charge: parseMoney(secondaryRaw.cod_charge),
+        delivery_charge: parseMoney(secondaryRaw.delivery_charge),
+      }
+    : null;
+
+  // Comment fields (v1.4 Page 6-7: comment_type is Action|Info, status is None|Pending|Completed for comment_added)
+  const rawCommentType = String(p.comment_type || p.type || 'Info').trim();
+  const commentType = rawCommentType.toLowerCase() === 'action' ? 'Action' : 'Info';
+  const commentFollowup =
+    event === 'comment_added' && ['None', 'Pending', 'Completed'].includes(statusLabel)
+      ? statusLabel
+      : p.followup_status && ['None', 'Pending', 'Completed'].includes(String(p.followup_status))
+      ? String(p.followup_status)
+      : 'None';
+
+  const commentText = String(p.comment || p.comment_text || '').trim();
+  const commentId = p.comment_id !== undefined && p.comment_id !== null ? String(p.comment_id).trim() : '';
+  const display = String(p.display || 'External').trim();
+  const returnReason = p.returnReason !== undefined && p.returnReason !== null && String(p.returnReason).trim() !== ''
+    ? String(p.returnReason).trim()
+    : null;
+
+  // Idempotency key deterministic per endpoint, event, order(s), comment_id & timestamp
+  const idempotencyKey =
+    ep === 'COMMENT'
+      ? `COMMENT_${event}_${orderIds.join(',')}_${commentId || commentText.slice(0, 32)}_${timestamp}`
+      : `DELIVERY_${event}_${orderIds.join(',')}_${timestamp}`;
+
+  const KNOWN_DELIVERY_EVENTS = new Set([
+    'pickup_completed',
+    'dropoff_collected',
+    'order_dispatched',
+    'order_arrived',
+    'sent_for_delivery',
+    'returned_to_warehouse',
+    'delivery_completed',
+    'order_marked_rtv',
+    'send_to_vendor',
+    'rtv_delivery',
+    'refund_initiated',
+    'exchange_initiated',
+  ]);
+  const KNOWN_COMMENT_EVENTS = new Set(['comment_added', 'exchange_initiated']);
+  const isKnownEvent = ep === 'COMMENT' ? KNOWN_COMMENT_EVENTS.has(event) : KNOWN_DELIVERY_EVENTS.has(event);
+
+  return {
+    endpointType: ep,
+    event,
+    statusLabel,
+    normalizedStatus: normalizeNcmStatus(event || statusLabel),
+    timestamp,
+    orderIds,
+    isTest,
+    isKnownEvent,
+    codCharge: parseMoney(p.cod_charge),
+    deliveryCharge: parseMoney(p.delivery_charge),
+    returnReason,
+    rtvOrders,
+    customerOrder,
+    secondaryOrder,
+    commentId,
+    commentText,
+    commentType,
+    commentFollowup,
+    display,
+    idempotencyKey,
+  };
 }
 
 export function isNcmFinalStatus(ncmStatus) {
@@ -1564,8 +1692,10 @@ export async function reconcileNcmStaleOrders(db, limit = 50) {
 
 export async function registerNcmWebhookOnRemote(db, { deliveryWebhookUrl, commentWebhookUrl, companyId = 1 } = {}) {
   const cfg = await getActiveNcmConfig(db, { requireToken: true });
-  const payload = { webhook_url: deliveryWebhookUrl };
-  if (commentWebhookUrl) payload.comment_webhook_url = commentWebhookUrl;
+  // Per NCM Webhook Documentation v1.4 (Page 3):
+  // POST /api/v2/vendor/webhook sets or removes the Order Delivery Webhook URL.
+  // The Order Comment Webhook URL is configured separately in the NCM Vendor Portal (/accounts/vendor/api).
+  const payload = { webhook_url: deliveryWebhookUrl || '' };
 
   const res = await callNcmApi(db, {
     baseUrl: cfg.baseUrl,
@@ -1577,48 +1707,83 @@ export async function registerNcmWebhookOnRemote(db, { deliveryWebhookUrl, comme
 
   await db.prepare(`
     UPDATE integration_ncm_settings
-    SET delivery_webhook_url = ?, comment_webhook_url = ?, updated_at = datetime('now')
+    SET delivery_webhook_url = ?, comment_webhook_url = COALESCE(NULLIF(?, ''), comment_webhook_url), updated_at = datetime('now')
     WHERE company_id = ?
   `).bind(deliveryWebhookUrl || '', commentWebhookUrl || '', Number(companyId || 1)).run().catch(() => {});
 
   return {
     success: true,
     data: res.data,
-    message: 'Webhook URL registered with Nepal Can Move server successfully!',
+    message: 'Order Delivery Webhook URL registered on NCM via POST /api/v2/vendor/webhook! (Note: Order Comment Webhook URL must be pasted in NCM Vendor Portal > Account > API.)',
   };
 }
 
-// Mirror inbound NCM webhooks into ncm_shipment_links + ncm_api_and_webhook_logs
-export async function syncInboundNcmWebhookToSuite(db, { endpointType = 'DELIVERY', event = '', orderIds = [], payload = {} }) {
+// Mirror inbound NCM v1.4 webhooks into ncm_shipment_links + ncm_api_and_webhook_logs
+export async function syncInboundNcmWebhookToSuite(db, {
+  endpointType = 'DELIVERY',
+  event = '',
+  orderIds = [],
+  payload = {},
+  httpStatus = 200,
+  detailOverride = null,
+}) {
   try {
     await ensureNcmTables(db);
-    const primaryOrderId = orderIds[0] ? String(orderIds[0]) : null;
+    const parsed = parseNcmWebhookPayload(endpointType, payload);
+    const effectiveOrderIds = orderIds.length > 0 ? orderIds.map(String) : parsed.orderIds;
+    const primaryOrderId = effectiveOrderIds[0] || null;
+
     await recordNcmApiLog(db, {
       type: 'INBOUND_WEBHOOK',
-      endpoint: `/api/webhooks/ncm/${endpointType.toLowerCase()} (${event || 'event'})`,
+      endpoint: `/api/webhooks/ncm/${parsed.endpointType.toLowerCase()} (${parsed.event || event || 'event'})`,
       ncmOrderId: primaryOrderId,
-      httpStatus: 200,
+      httpStatus,
       payload,
-      errorDetail: payload.test ? 'Test Ping' : 'Processed',
+      errorDetail: detailOverride || (parsed.isTest ? 'Test Webhook Ping' : parsed.isKnownEvent ? 'Processed' : 'Acknowledged (Unknown Event)'),
     });
 
-    if (endpointType === 'DELIVERY' && !payload.test && orderIds.length > 0) {
-      const normStatus = normalizeNcmStatus(event || payload.status);
-      const isFinal = isNcmFinalStatus(normStatus) ? 1 : 0;
-      const codCharge = payload.cod_charge !== undefined ? Number(payload.cod_charge) : null;
-      const delCharge = payload.delivery_charge !== undefined ? Number(payload.delivery_charge) : null;
+    if (parsed.isTest || httpStatus >= 400 || detailOverride === 'Disabled' || detailOverride === 'Duplicate') {
+      return;
+    }
 
-      for (const oid of orderIds) {
+    if (parsed.endpointType === 'DELIVERY' && parsed.isKnownEvent) {
+      const isFinal = isNcmFinalStatus(parsed.normalizedStatus) ? 1 : 0;
+
+      // rtv_delivery carries per-order delivery_charge inside orders[]
+      if (parsed.event === 'rtv_delivery' && parsed.rtvOrders.length > 0) {
+        for (const item of parsed.rtvOrders) {
+          await db.prepare(`
+            UPDATE ncm_shipment_links SET
+              current_status = 'rtv-delivered',
+              final_delivery_charge = COALESCE(?, final_delivery_charge),
+              is_final_status = 1,
+              last_synced_at = datetime('now')
+            WHERE ncm_order_id = ?
+          `).bind(item.delivery_charge, item.order_id).run().catch(() => {});
+        }
+        return;
+      }
+
+      // Standard single, bulk, or parent order update
+      for (const oid of effectiveOrderIds) {
         const cleanId = String(oid);
         await db.prepare(`
           UPDATE ncm_shipment_links SET
             current_status = ?,
             cod_amount = COALESCE(?, cod_amount),
             final_delivery_charge = COALESCE(?, final_delivery_charge),
+            return_reason = COALESCE(?, return_reason),
             is_final_status = CASE WHEN ? = 1 THEN 1 ELSE is_final_status END,
             last_synced_at = datetime('now')
           WHERE ncm_order_id = ?
-        `).bind(normStatus, codCharge, delCharge, isFinal, cleanId).run().catch(() => {});
+        `).bind(
+          parsed.normalizedStatus,
+          parsed.codCharge,
+          parsed.deliveryCharge,
+          parsed.returnReason,
+          isFinal,
+          cleanId
+        ).run().catch(() => {});
       }
     }
   } catch (e) {

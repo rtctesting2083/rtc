@@ -14257,31 +14257,69 @@ export async function onRequest(context) {
           return { isAuthorized, settings };
         }
 
-        // Helper: Sync Internal RTC Shipment Status from NCM Status
-        async function syncInternalShipmentStatus(dbInst, extOrderId, ncmEvent, ncmStatus, returnReason, codCharge, deliveryCharge) {
+        // Helper: Resolve internal RTC shipment by NCM order ID (via links, third_party_order_id, tracking_number, or ref)
+        async function resolveInternalShipmentByNcmOrderId(dbInst, extOrderId) {
+          if (!extOrderId) return null;
+          const strId = String(extOrderId).trim();
+          const numId = !isNaN(Number(strId)) ? Number(strId) : -1;
+
+          // 1. Check ncm_shipment_links first
+          const ncmLink = await dbInst.prepare(`
+            SELECT internal_shipment_id FROM ncm_shipment_links WHERE ncm_order_id = ? LIMIT 1
+          `).bind(strId).first().catch(() => null);
+          if (ncmLink?.internal_shipment_id && Number(ncmLink.internal_shipment_id)) {
+            const byLink = await dbInst.prepare(`
+              SELECT id, company_id, tracking_number, status, cod_amount, delivery_fee, delivery_charge, total_charge,
+                     courier_id, destination_branch_id, branch_id, tracking_events_json, delivered_at
+              FROM shipments WHERE id = ? LIMIT 1
+            `).bind(Number(ncmLink.internal_shipment_id)).first().catch(() => null);
+            if (byLink) return byLink;
+          }
+
+          // 2. Check legacy shipment_external_links
+          const extLink = await dbInst.prepare(`
+            SELECT internal_shipment_id FROM shipment_external_links WHERE partner_name = 'NCM' AND external_order_id = ? LIMIT 1
+          `).bind(strId).first().catch(() => null);
+          if (extLink?.internal_shipment_id && Number(extLink.internal_shipment_id)) {
+            const byExt = await dbInst.prepare(`
+              SELECT id, company_id, tracking_number, status, cod_amount, delivery_fee, delivery_charge, total_charge,
+                     courier_id, destination_branch_id, branch_id, tracking_events_json, delivered_at
+              FROM shipments WHERE id = ? LIMIT 1
+            `).bind(Number(extLink.internal_shipment_id)).first().catch(() => null);
+            if (byExt) return byExt;
+          }
+
+          // 3. Direct match on shipments.third_party_order_id, tracking_number, vendor_reference_id, or id
+          return await dbInst.prepare(`
+            SELECT id, company_id, tracking_number, status, cod_amount, delivery_fee, delivery_charge, total_charge,
+                   courier_id, destination_branch_id, branch_id, tracking_events_json, delivered_at
+            FROM shipments
+            WHERE third_party_order_id = ?
+               OR UPPER(COALESCE(third_party_order_id, '')) = UPPER(?)
+               OR tracking_number = ?
+               OR UPPER(tracking_number) = UPPER(?)
+               OR vendor_reference_id = ?
+               OR UPPER(COALESCE(vendor_reference_id, '')) = UPPER(?)
+               OR id = ?
+            LIMIT 1
+          `).bind(strId, strId, strId, strId, strId, strId, numId).first().catch(() => null);
+        }
+
+        // Helper: Sync Internal RTC Shipment Status from NCM Webhook v1.4 Event
+        async function syncInternalShipmentStatus(dbInst, extOrderId, ncmEvent, ncmStatus, returnReason, codCharge, deliveryCharge, eventTimestamp) {
           try {
             if (!extOrderId) return null;
-            const strId = String(extOrderId).trim();
-            const numId = !isNaN(Number(strId)) ? Number(strId) : -1;
-
-            const match = await dbInst.prepare(`
-              SELECT id, tracking_number, status, cod_amount, delivery_fee, tracking_events_json, delivered_at
-              FROM shipments
-              WHERE tracking_number = ? 
-                 OR UPPER(tracking_number) = UPPER(?)
-                 OR vendor_reference_id = ?
-                 OR UPPER(vendor_reference_id) = UPPER(?)
-                 OR id = ?
-              LIMIT 1
-            `).bind(strId, strId, strId, strId, numId).first().catch(() => null);
-
-            let internalId = match?.id || null;
+            const match = await resolveInternalShipmentByNcmOrderId(dbInst, extOrderId);
+            const internalId = match?.id || null;
 
             let internalStatus = null;
             let note = `NCM Status Update: ${ncmStatus || ncmEvent}`;
-            if (ncmEvent === 'pickup_completed' || ncmEvent === 'dropoff_collected') {
+            if (ncmEvent === 'pickup_completed') {
               internalStatus = 'picked_up';
-              note = 'Parcel picked up and collected at NCM branch.';
+              note = 'Order picked up and received at NCM origin branch.';
+            } else if (ncmEvent === 'dropoff_collected') {
+              internalStatus = 'picked_up';
+              note = 'Drop-off order collected at NCM branch.';
             } else if (ncmEvent === 'order_dispatched') {
               internalStatus = 'in_transit';
               note = 'Dispatched from NCM origin branch.';
@@ -14290,44 +14328,50 @@ export async function onRequest(context) {
               note = 'Arrived at NCM destination branch hub.';
             } else if (ncmEvent === 'sent_for_delivery') {
               internalStatus = 'out_for_delivery';
-              note = 'Sent out for delivery with NCM courier.';
+              note = 'Sent out for delivery with NCM rider.';
+            } else if (ncmEvent === 'returned_to_warehouse') {
+              internalStatus = 'received_at_branch';
+              note = returnReason ? `Returned to NCM warehouse: ${returnReason}` : 'Taken back into NCM branch warehouse.';
             } else if (ncmEvent === 'delivery_completed') {
               internalStatus = 'delivered';
-              note = 'Delivered successfully by NCM courier.';
-            } else if (ncmEvent === 'returned_to_warehouse') {
-              internalStatus = 'returned';
-              note = returnReason ? `Returned to NCM warehouse: ${returnReason}` : 'Returned to NCM branch warehouse.';
+              note = 'Order delivered successfully by NCM.';
             } else if (ncmEvent === 'order_marked_rtv') {
               internalStatus = 'returned';
-              note = returnReason ? `Marked for return to vendor: ${returnReason}` : 'Marked for RTV return to vendor.';
+              note = returnReason ? `Order marked for return (RTV): ${returnReason}` : 'Order marked for return to vendor (RTV).';
             } else if (ncmEvent === 'send_to_vendor') {
               internalStatus = 'returned';
-              note = 'Parcel dispatched for final return to vendor.';
+              note = 'Return order on its way back to vendor with NCM rider.';
             } else if (ncmEvent === 'rtv_delivery') {
               internalStatus = 'returned';
-              note = 'Parcel successfully returned to vendor warehouse.';
+              note = deliveryCharge !== null && deliveryCharge !== undefined
+                ? `RTV delivered back to vendor (Return delivery charge: NPR ${deliveryCharge}).`
+                : 'RTV delivered back to vendor.';
             } else if (ncmEvent === 'refund_initiated') {
-              note = 'NCM: Customer refund initiated.';
+              note = 'NCM: Refund initiated (customer & return orders created).';
             } else if (ncmEvent === 'exchange_initiated') {
-              note = 'NCM: Order exchange initiated.';
+              note = 'NCM: Exchange initiated (replacement & return orders created).';
             }
 
-            if (match && internalStatus && internalStatus !== match.status) {
+            if (match && (internalStatus || ncmEvent === 'refund_initiated' || ncmEvent === 'exchange_initiated')) {
               let events = [];
               try {
                 events = JSON.parse(match.tracking_events_json || '[]');
-              } catch (e) {
+                if (!Array.isArray(events)) events = [];
+              } catch {
                 events = [];
               }
+
+              const nextStatus = internalStatus || match.status;
+              const statusChanged = Boolean(internalStatus && internalStatus !== match.status);
               events.push({
-                status: internalStatus,
-                timestamp: new Date().toISOString(),
+                status: nextStatus,
+                timestamp: eventTimestamp || new Date().toISOString(),
                 title: note,
-                note: `Synced automatically via NCM 3PL Webhook (Event: ${ncmEvent})`,
-                partner: 'NCM'
+                note: `Synced via NCM Webhook v1.4 (${ncmEvent})`,
+                partner: 'NCM',
               });
 
-              const deliveredAt = internalStatus === 'delivered' ? (match.delivered_at || new Date().toISOString()) : match.delivered_at;
+              const deliveredAt = nextStatus === 'delivered' ? (match.delivered_at || eventTimestamp || new Date().toISOString()) : match.delivered_at;
               const codVal = codCharge !== null && codCharge !== undefined ? codCharge : match.cod_amount;
 
               await dbInst.prepare(`
@@ -14339,9 +14383,9 @@ export async function onRequest(context) {
                     updated_at = datetime('now'),
                     status_updated_at = datetime('now')
                 WHERE id = ?
-              `).bind(internalStatus, JSON.stringify(events), deliveredAt, codVal, match.id).run().catch(() => {});
+              `).bind(nextStatus, JSON.stringify(events), deliveredAt, codVal, match.id).run().catch(() => {});
 
-              if (internalStatus === 'delivered') {
+              if (statusChanged && nextStatus === 'delivered') {
                 const fee = parseFloat(deliveryCharge !== undefined && deliveryCharge !== null ? deliveryCharge : (match.delivery_fee || match.delivery_charge || match.total_charge || 0));
                 if (fee > 0) {
                   await distributeDeliveryChargeCommissions(dbInst, {
@@ -14358,7 +14402,7 @@ export async function onRequest(context) {
             }
 
             return internalId;
-          } catch (e) {
+          } catch {
             return null;
           }
         }
@@ -14442,31 +14486,51 @@ export async function onRequest(context) {
           }
 
           if (method === 'POST') {
+            const ncmSvc = await import('./ncmService.js');
             const { isAuthorized, settings } = await verifyNcmToken(request, url, db);
             const payload = await request.json().catch(() => ({}));
-            const eventType = String(payload.event || 'order.status.changed');
-            const isTest = Boolean(payload.test) || eventType === 'order.status.changed' || String(payload.order_id || '').startsWith('TEST');
-            const timestamp = payload.timestamp || new Date().toISOString();
+            const parsed = ncmSvc.parseNcmWebhookPayload('DELIVERY', payload);
+            const { event: eventType, orderIds, isTest, timestamp, idempotencyKey } = parsed;
 
-            // Normalize order IDs
-            let orderIds = [];
-            if (Array.isArray(payload.order_ids)) {
-              orderIds = payload.order_ids.map(String);
-            } else if (payload.order_id) {
-              orderIds = [String(payload.order_id)];
-            }
-
-            const idempotencyKey = `DELIVERY_${eventType}_${orderIds.join(',')}_${timestamp}`;
-
-            // Always respond with 200 OK for test pings immediately
+            // Always respond 200 OK { status: 'success' } for NCM Test Webhook pings
             if (isTest) {
               await db.prepare(`
                 INSERT INTO ncm_webhook_logs (
                   company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, idempotency_key, received_at
                 ) VALUES (?, 'DELIVERY', ?, ?, ?, 1, 'PROCESSED', ?, datetime('now'))
               `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
-
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload, httpStatus: 200, detailOverride: 'Test Webhook Ping' });
               return jsonResponse({ status: 'success' }, 200);
+            }
+
+            if (!isAuthorized) {
+              await db.prepare(`
+                INSERT INTO ncm_webhook_logs (
+                  company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, error_message, idempotency_key, received_at
+                ) VALUES (?, 'DELIVERY', ?, ?, ?, 0, 'IGNORED', 'Invalid webhook secret token', ?, datetime('now'))
+              `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload, httpStatus: 401, detailOverride: 'Invalid webhook secret token' });
+              return jsonResponse({ error: 'Unauthorized webhook token' }, 401);
+            }
+
+            // Respect master enabled switch safely (return 200 OK without DB mutations)
+            if (settings && !settings.is_enabled) {
+              await db.prepare(`
+                INSERT INTO ncm_webhook_logs (
+                  company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, error_message, idempotency_key, received_at
+                ) VALUES (?, 'DELIVERY', ?, ?, ?, 0, 'IGNORED', 'NCM integration disabled', ?, datetime('now'))
+              `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload, httpStatus: 200, detailOverride: 'Disabled' });
+              return jsonResponse({ status: 'received', ignored: 'disabled' }, 200);
+            }
+
+            // Idempotency deduplication (NCM v1.4 Page 8)
+            const dupRow = await db.prepare(`
+              SELECT id FROM ncm_webhook_logs WHERE idempotency_key = ? AND processing_status = 'PROCESSED' LIMIT 1
+            `).bind(idempotencyKey).first().catch(() => null);
+            if (dupRow) {
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload, httpStatus: 200, detailOverride: 'Duplicate' });
+              return jsonResponse({ status: 'received', duplicate: true }, 200);
             }
 
             const autoSyncStatus = settings ? Boolean(settings.auto_sync_order_status) : true;
@@ -14474,143 +14538,120 @@ export async function onRequest(context) {
 
             try {
               if (eventType === 'delivery_completed') {
-                const singleOrderId = String(payload.order_id || '');
-                const codCharge = payload.cod_charge !== null && payload.cod_charge !== undefined ? Number(payload.cod_charge) : null;
-                const deliveryCharge = payload.delivery_charge !== null && payload.delivery_charge !== undefined ? Number(payload.delivery_charge) : null;
-
+                const singleOrderId = orderIds[0] || '';
                 let internalId = null;
-                if (autoSyncStatus) {
-                  internalId = await syncInternalShipmentStatus(db, singleOrderId, eventType, 'Delivered', null, autoSyncCod ? codCharge : null, deliveryCharge);
+                if (autoSyncStatus && singleOrderId) {
+                  internalId = await syncInternalShipmentStatus(
+                    db, singleOrderId, eventType, parsed.statusLabel || 'Delivered', null,
+                    autoSyncCod ? parsed.codCharge : null,
+                    parsed.deliveryCharge,
+                    timestamp
+                  );
                 }
 
                 await upsertExternalLink(db, {
                   company_id: companyId,
                   internal_shipment_id: internalId,
                   external_order_id: singleOrderId,
-                  ncm_status: 'Delivered',
-                  ncm_cod_charge: codCharge,
-                  ncm_delivery_charge: deliveryCharge,
-                  raw_details_json: JSON.stringify(payload)
+                  ncm_status: parsed.statusLabel || 'Delivered',
+                  ncm_cod_charge: parsed.codCharge,
+                  ncm_delivery_charge: parsed.deliveryCharge,
+                  raw_details_json: JSON.stringify(payload),
                 });
               } else if (['pickup_completed', 'dropoff_collected', 'order_dispatched', 'order_arrived', 'sent_for_delivery', 'returned_to_warehouse'].includes(eventType)) {
-                const returnReason = payload.returnReason || null;
-                const statusName = payload.status || eventType;
-
+                const statusName = parsed.statusLabel || eventType;
                 for (const oid of orderIds) {
                   let internalId = null;
                   if (autoSyncStatus) {
-                    internalId = await syncInternalShipmentStatus(db, oid, eventType, statusName, returnReason, null, null);
+                    internalId = await syncInternalShipmentStatus(db, oid, eventType, statusName, parsed.returnReason, null, null, timestamp);
                   }
-
                   await upsertExternalLink(db, {
                     company_id: companyId,
                     internal_shipment_id: internalId,
                     external_order_id: oid,
                     ncm_status: statusName,
-                    return_reason: returnReason,
-                    raw_details_json: JSON.stringify(payload)
+                    return_reason: parsed.returnReason,
+                    raw_details_json: JSON.stringify(payload),
                   });
                 }
               } else if (['order_marked_rtv', 'send_to_vendor', 'rtv_delivery'].includes(eventType)) {
-                const returnReason = payload.returnReason || null;
-                const ordersList = Array.isArray(payload.orders) ? payload.orders : [];
-
-                if (ordersList.length > 0) {
-                  for (const item of ordersList) {
-                    const oid = String(item.order_id || '');
-                    const dFee = item.delivery_charge !== undefined ? Number(item.delivery_charge) : null;
-
+                if (eventType === 'rtv_delivery' && parsed.rtvOrders.length > 0) {
+                  for (const item of parsed.rtvOrders) {
                     let internalId = null;
                     if (autoSyncStatus) {
-                      internalId = await syncInternalShipmentStatus(db, oid, eventType, payload.status || 'RTV Delivery', returnReason, null, dFee);
+                      internalId = await syncInternalShipmentStatus(db, item.order_id, eventType, parsed.statusLabel || 'RTV Delivered', parsed.returnReason, null, item.delivery_charge, timestamp);
                     }
-
                     await upsertExternalLink(db, {
                       company_id: companyId,
                       internal_shipment_id: internalId,
-                      external_order_id: oid,
-                      ncm_status: payload.status || 'RTV Delivery',
-                      ncm_delivery_charge: dFee,
-                      return_reason: returnReason,
-                      raw_details_json: JSON.stringify(item)
+                      external_order_id: item.order_id,
+                      ncm_status: parsed.statusLabel || 'RTV Delivered',
+                      ncm_delivery_charge: item.delivery_charge,
+                      return_reason: parsed.returnReason,
+                      raw_details_json: JSON.stringify(item),
                     });
                   }
                 } else {
                   for (const oid of orderIds) {
                     let internalId = null;
                     if (autoSyncStatus) {
-                      internalId = await syncInternalShipmentStatus(db, oid, eventType, payload.status || eventType, returnReason, null, null);
+                      internalId = await syncInternalShipmentStatus(db, oid, eventType, parsed.statusLabel || eventType, parsed.returnReason, null, null, timestamp);
                     }
-
                     await upsertExternalLink(db, {
                       company_id: companyId,
                       internal_shipment_id: internalId,
                       external_order_id: oid,
-                      ncm_status: payload.status || eventType,
-                      return_reason: returnReason,
-                      raw_details_json: JSON.stringify(payload)
+                      ncm_status: parsed.statusLabel || eventType,
+                      return_reason: parsed.returnReason,
+                      raw_details_json: JSON.stringify(payload),
                     });
                   }
                 }
               } else if (eventType === 'refund_initiated' || eventType === 'exchange_initiated') {
-                const parentOid = String(payload.order_id || '');
-                const custOrder = payload.customer_order || {};
-                const refOrder = payload.refund_order || payload.exchange_order || {};
-
+                const parentOid = orderIds[0] || '';
+                const defaultLabel = eventType === 'exchange_initiated' ? 'Exchange Initiated' : 'Refund Initiated';
                 let internalId = null;
                 if (autoSyncStatus && parentOid) {
-                  internalId = await syncInternalShipmentStatus(db, parentOid, eventType, payload.status || 'Refund Initiated', null, null, null);
+                  internalId = await syncInternalShipmentStatus(db, parentOid, eventType, parsed.statusLabel || defaultLabel, null, null, null, timestamp);
                 }
 
                 await upsertExternalLink(db, {
                   company_id: companyId,
                   internal_shipment_id: internalId,
                   external_order_id: parentOid,
-                  ncm_status: payload.status || 'Refund Initiated',
-                  raw_details_json: JSON.stringify(payload)
+                  ncm_status: parsed.statusLabel || defaultLabel,
+                  raw_details_json: JSON.stringify(payload),
                 });
 
-                if (custOrder?.order_id) {
-                  await upsertExternalLink(db, {
-                    company_id: companyId,
-                    external_order_id: String(custOrder.order_id),
-                    parent_external_order_id: parentOid,
-                    order_relation_type: 'CUSTOMER_ORDER',
-                    ncm_status: custOrder.status || 'Pending',
-                    ncm_cod_charge: custOrder.cod_charge !== undefined ? Number(custOrder.cod_charge) : null,
-                    ncm_delivery_charge: custOrder.delivery_charge !== undefined ? Number(custOrder.delivery_charge) : null,
-                    raw_details_json: JSON.stringify(custOrder)
-                  });
-                }
-
-                if (refOrder?.order_id) {
-                  await upsertExternalLink(db, {
-                    company_id: companyId,
-                    external_order_id: String(refOrder.order_id),
-                    parent_external_order_id: parentOid,
-                    order_relation_type: eventType === 'refund_initiated' ? 'REFUND_ORDER' : 'EXCHANGE_ORDER',
-                    ncm_status: refOrder.status || 'Pending',
-                    ncm_cod_charge: refOrder.cod_charge !== undefined ? Number(refOrder.cod_charge) : null,
-                    ncm_delivery_charge: refOrder.delivery_charge !== undefined ? Number(refOrder.delivery_charge) : null,
-                    raw_details_json: JSON.stringify(refOrder)
-                  });
-                }
-              } else {
-                for (const oid of orderIds) {
-                  let internalId = null;
-                  if (autoSyncStatus) {
-                    internalId = await syncInternalShipmentStatus(db, oid, eventType, payload.status || eventType, null, null, null);
-                  }
-
+                if (parsed.customerOrder?.order_id) {
                   await upsertExternalLink(db, {
                     company_id: companyId,
                     internal_shipment_id: internalId,
-                    external_order_id: oid,
-                    ncm_status: payload.status || eventType,
-                    raw_details_json: JSON.stringify(payload)
+                    external_order_id: parsed.customerOrder.order_id,
+                    parent_external_order_id: parentOid,
+                    order_relation_type: 'CUSTOMER_ORDER',
+                    ncm_status: defaultLabel,
+                    ncm_cod_charge: parsed.customerOrder.cod_charge,
+                    ncm_delivery_charge: parsed.customerOrder.delivery_charge,
+                    raw_details_json: JSON.stringify(payload.customer_order),
+                  });
+                }
+
+                if (parsed.secondaryOrder?.order_id) {
+                  await upsertExternalLink(db, {
+                    company_id: companyId,
+                    internal_shipment_id: internalId,
+                    external_order_id: parsed.secondaryOrder.order_id,
+                    parent_external_order_id: parentOid,
+                    order_relation_type: parsed.secondaryOrder.relation_type,
+                    ncm_status: defaultLabel,
+                    ncm_cod_charge: parsed.secondaryOrder.cod_charge,
+                    ncm_delivery_charge: parsed.secondaryOrder.delivery_charge,
+                    raw_details_json: JSON.stringify(payload.refund_order || payload.exchange_order),
                   });
                 }
               }
+              // Note: Per NCM v1.4 Page 8, unknown future events are logged and acknowledged with 200 OK (no error).
 
               await db.prepare(`
                 INSERT INTO ncm_webhook_logs (
@@ -14618,10 +14659,7 @@ export async function onRequest(context) {
                 ) VALUES (?, 'DELIVERY', ?, ?, ?, 0, 'PROCESSED', ?, datetime('now'))
               `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
 
-              try {
-                const ncmSvc = await import('./ncmService.js');
-                await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload });
-              } catch {}
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'DELIVERY', event: eventType, orderIds, payload, httpStatus: 200 });
 
               return jsonResponse({ status: 'received' }, 200);
             } catch (err) {
@@ -14653,65 +14691,100 @@ export async function onRequest(context) {
           }
 
           if (method === 'POST') {
+            const ncmSvc = await import('./ncmService.js');
+            const { isAuthorized, settings } = await verifyNcmToken(request, url, db);
             const payload = await request.json().catch(() => ({}));
-            const isTest = Boolean(payload.test) || String(payload.order_id || '').startsWith('TEST');
-            const eventType = String(payload.event || 'comment_added');
-            const extOrderId = String(payload.order_id || '');
-            const commentId = String(payload.comment_id || '');
-            const commentText = String(payload.comment || payload.comment_text || '');
-            const commentType = payload.type === 'Action' ? 'Action' : 'Info';
-            const followup = payload.followup_status || 'None';
-            const timestamp = payload.timestamp || new Date().toISOString();
-
-            const idempotencyKey = `COMMENT_${extOrderId}_${commentId}_${timestamp}`;
+            const parsed = ncmSvc.parseNcmWebhookPayload('COMMENT', payload);
+            const {
+              event: eventType,
+              orderIds,
+              isTest,
+              commentId,
+              commentText,
+              commentType,
+              commentFollowup,
+              display,
+              idempotencyKey,
+            } = parsed;
+            const extOrderId = orderIds[0] || '';
 
             if (isTest) {
               await db.prepare(`
                 INSERT INTO ncm_webhook_logs (
                   company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, idempotency_key, received_at
                 ) VALUES (?, 'COMMENT', ?, ?, ?, 1, 'PROCESSED', ?, datetime('now'))
-              `).bind(companyId, eventType, JSON.stringify([extOrderId]), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
-
+              `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds, payload, httpStatus: 200, detailOverride: 'Test Webhook Ping' });
               return jsonResponse({ status: 'success' }, 200);
             }
 
-            try {
-              let internalShipmentId = null;
-              if (extOrderId) {
-                const link = await db.prepare(`
-                  SELECT internal_shipment_id FROM shipment_external_links WHERE partner_name = 'NCM' AND external_order_id = ? LIMIT 1
-                `).bind(extOrderId).first().catch(() => null);
+            if (!isAuthorized) {
+              await db.prepare(`
+                INSERT INTO ncm_webhook_logs (
+                  company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, error_message, idempotency_key, received_at
+                ) VALUES (?, 'COMMENT', ?, ?, ?, 0, 'IGNORED', 'Invalid webhook secret token', ?, datetime('now'))
+              `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds, payload, httpStatus: 401, detailOverride: 'Invalid webhook secret token' });
+              return jsonResponse({ error: 'Unauthorized webhook token' }, 401);
+            }
 
-                if (link?.internal_shipment_id) {
-                  internalShipmentId = link.internal_shipment_id;
-                } else {
-                  const match = await db.prepare(`
-                    SELECT id FROM shipments WHERE tracking_number = ? OR vendor_reference_id = ? LIMIT 1
-                  `).bind(extOrderId, extOrderId).first().catch(() => null);
-                  internalShipmentId = match?.id || null;
+            if (settings && !settings.is_enabled) {
+              await db.prepare(`
+                INSERT INTO ncm_webhook_logs (
+                  company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, error_message, idempotency_key, received_at
+                ) VALUES (?, 'COMMENT', ?, ?, ?, 0, 'IGNORED', 'NCM integration disabled', ?, datetime('now'))
+              `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds, payload, httpStatus: 200, detailOverride: 'Disabled' });
+              return jsonResponse({ status: 'received', ignored: 'disabled' }, 200);
+            }
+
+            const dupRow = await db.prepare(`
+              SELECT id FROM ncm_webhook_logs WHERE idempotency_key = ? AND processing_status = 'PROCESSED' LIMIT 1
+            `).bind(idempotencyKey).first().catch(() => null);
+            if (dupRow) {
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds, payload, httpStatus: 200, detailOverride: 'Duplicate' });
+              return jsonResponse({ status: 'received', duplicate: true }, 200);
+            }
+
+            try {
+              const matchedShip = extOrderId ? await resolveInternalShipmentByNcmOrderId(db, extOrderId) : null;
+              const internalShipmentId = matchedShip?.id || null;
+
+              if (commentText) {
+                await db.prepare(`
+                  INSERT INTO shipment_external_comments (
+                    company_id, partner_name, external_order_id, internal_shipment_id, comment_id,
+                    comment_text, comment_type, followup_status, display, created_at
+                  ) VALUES (?, 'NCM', ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                `).bind(
+                  companyId, extOrderId, internalShipmentId, commentId,
+                  commentText, commentType, commentFollowup, display
+                ).run().catch(() => {});
+
+                // Mirror inbound NCM comment into shipment order_comments for unified visibility
+                if (matchedShip?.id && matchedShip?.tracking_number) {
+                  const authorLabel = commentType === 'Action' ? 'NCM Office (Action Required)' : 'NCM Courier / Ops';
+                  await db.prepare(`
+                    INSERT INTO order_comments (
+                      company_id, shipment_id, tracking_number, author_type, author_name, comment, created_at
+                    ) VALUES (?, ?, ?, 'branch', ?, ?, datetime('now'))
+                  `).bind(
+                    matchedShip.company_id || companyId,
+                    matchedShip.id,
+                    matchedShip.tracking_number,
+                    authorLabel,
+                    commentText
+                  ).run().catch(() => {});
                 }
               }
-
-              await db.prepare(`
-                INSERT INTO shipment_external_comments (
-                  company_id, partner_name, external_order_id, internal_shipment_id, comment_id,
-                  comment_text, comment_type, followup_status, display, created_at
-                ) VALUES (?, 'NCM', ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-              `).bind(
-                companyId, extOrderId, internalShipmentId, commentId,
-                commentText, commentType, followup, payload.display || 'External'
-              ).run().catch(() => {});
 
               await db.prepare(`
                 INSERT INTO ncm_webhook_logs (
                   company_id, endpoint_type, event, order_ids_json, payload_json, is_test, processing_status, idempotency_key, received_at
                 ) VALUES (?, 'COMMENT', ?, ?, ?, 0, 'PROCESSED', ?, datetime('now'))
-              `).bind(companyId, eventType, JSON.stringify([extOrderId]), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
+              `).bind(companyId, eventType, JSON.stringify(orderIds), JSON.stringify(payload), idempotencyKey).run().catch(() => {});
 
-              try {
-                const ncmSvc = await import('./ncmService.js');
-                await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds: extOrderId ? [extOrderId] : [], payload });
-              } catch {}
+              await ncmSvc.syncInboundNcmWebhookToSuite(db, { endpointType: 'COMMENT', event: eventType, orderIds, payload, httpStatus: 200 });
 
               return jsonResponse({ status: 'received' }, 200);
             } catch (err) {
